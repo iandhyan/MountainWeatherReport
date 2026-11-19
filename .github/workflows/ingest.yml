@@ -1,0 +1,55 @@
+name: ingest
+
+# The frequent data job for the hosted site: new forecast runs, HRRR, SNOTEL, radar frames, daily rollups, pruning.
+# One pass, then exit (see `python -m app.ingest_once --help`). Running it twice in a row does almost nothing.
+#
+# It only runs where you switch it on, so a fork of this repo never starts fetching data or touching your database:
+#   Settings -> Secrets and variables -> Actions
+#     Variables:  SNOW_INGEST_ENABLED = true        SNOW_SUPABASE_URL = https://<project>.supabase.co
+#                 (optional) SNOW_CONTACT, SNOW_RETENTION_DAYS, SNOW_ROLLUP_DAYS, SNOW_PATTERN_KEEP
+#     Secrets:    SNOW_DB_URL        the snow_ingest role's pooler connection string (from `python -m app.db_schema --set-passwords`)
+#                 SNOW_SUPABASE_KEY  the service_role key (Project settings -> API)
+# Secrets live encrypted in the repository settings, are masked in logs and are not given to pull requests from forks.
+# They reach the job only through `env:` below, never through a shell line.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cron can fire late or twice in a row; never let two passes overlap (they would race to store the same run).
+concurrency:
+  group: ingest
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    if: vars.SNOW_INGEST_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SNOW_ROLE: ingest
+      SNOW_DB_URL: ${{ secrets.SNOW_DB_URL }}
+      SNOW_DB_SCHEMA: snow
+      SNOW_STORAGE: supabase
+      SNOW_SUPABASE_URL: ${{ vars.SNOW_SUPABASE_URL }}
+      SNOW_SUPABASE_KEY: ${{ secrets.SNOW_SUPABASE_KEY }}
+      SNOW_CONTACT: ${{ vars.SNOW_CONTACT }}
+      SNOW_RETENTION_DAYS: ${{ vars.SNOW_RETENTION_DAYS || '14' }}
+      SNOW_ROLLUP_DAYS: ${{ vars.SNOW_ROLLUP_DAYS || '92' }}
+      SNOW_PATTERN_KEEP: ${{ vars.SNOW_PATTERN_KEEP || '2' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt
+      - name: Native ecCodes is found
+        run: python -c "import eccodes; print('ecCodes', eccodes.codes_get_api_version())"
+      # --lenient: a flaky side feed (SNOTEL, radar) shows up in the summary but does not fail the job; a forecast or database failure does
+      - name: Ingest
+        run: python -m app.ingest_once --fast --lenient --summary "$GITHUB_STEP_SUMMARY"

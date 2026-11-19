@@ -1,0 +1,9 @@
+# Everything needed to run the whole app locally (web + background ingest).
+-r requirements-web.txt
+
+# ingest only: GRIB decoding for radar / HRRR / GEFS pressure pattern (app/radar.py, app/pattern.py)
+xarray>=2023.1
+cfgrib>=0.9.10
+eccodes>=1.6
+pillow>=10
+h5py>=3.8

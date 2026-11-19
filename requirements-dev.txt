@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest>=8
+pyyaml>=6          # tests/test_workflows.py reads the GitHub workflow files
+# Starlette's TestClient (used by several tests) needs an HTTP client. Newer Starlette prefers `httpx2` and still accepts this one
+# (its own declared range is httpx>=0.27,<0.29), with a deprecation warning.
+httpx>=0.27,<0.29

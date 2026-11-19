@@ -1,0 +1,119 @@
+"""The GitHub Actions workflows keep the security properties the deployment plan promises."""
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+WF = ROOT / ".github" / "workflows"
+FILES = sorted(WF.glob("*.yml"))
+DATA = ("ingest.yml", "pattern.yml", "keepalive.yml")        # the scheduled workflows that act on the live site
+
+
+def load(name):
+    d = yaml.safe_load((WF / name).read_text(encoding="utf-8"))
+    d["on"] = d.pop(True, d.get("on"))                        # YAML reads the key `on` as boolean True
+    return d
+
+
+def steps_of(d):
+    return [s for j in d["jobs"].values() for s in j.get("steps", [])]
+
+
+def test_the_expected_workflows_exist():
+    assert {p.name for p in FILES} == {"ci.yml", "ingest.yml", "pattern.yml", "keepalive.yml"}
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda p: p.name)
+def test_no_dangerous_trigger_and_least_privilege_token(path):
+    d = load(path.name)
+    assert "pull_request_target" not in d["on"], "a fork's code would run with this repository's secrets"
+    assert "workflow_run" not in d["on"]
+    perms = d.get("permissions")
+    assert perms, "set permissions explicitly: the default token is broader than any of these jobs need"
+    allowed = {"contents": "read"} if path.name != "keepalive.yml" else {"actions": "write"}
+    assert perms == allowed
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda p: p.name)
+def test_secrets_only_reach_steps_through_env_never_a_shell_line(path):
+    d = load(path.name)
+    for s in steps_of(d):
+        assert "secrets." not in s.get("run", ""), f"{path.name}: a secret is interpolated into a shell command"
+        assert "secrets." not in str(s.get("with", "")), f"{path.name}: a secret is passed to an action input"
+        assert "echo" not in s.get("run", "") or "secrets" not in s.get("run", "")
+    text = path.read_text(encoding="utf-8")
+    for m in re.finditer(r"^(\s*)(\w+): .*\$\{\{ secrets\.", text, re.M):
+        assert m.group(2).startswith(("SNOW_", "GH_")), f"{path.name}: {m.group(2)} carries a secret outside the expected env vars"
+
+
+@pytest.mark.parametrize("name", DATA)
+def test_data_jobs_run_only_where_they_were_switched_on(name):
+    d = load(name)
+    for j in d["jobs"].values():
+        assert "SNOW_INGEST_ENABLED" in j["if"] and "== 'true'" in j["if"], "forks must not run the data jobs"
+    assert set(d["on"]) == {"schedule", "workflow_dispatch"}                         # never on push / pull request
+
+
+@pytest.mark.parametrize("name", ["ingest.yml", "pattern.yml"])
+def test_data_jobs_cannot_overlap_and_cannot_run_forever(name):
+    d = load(name)
+    assert d["concurrency"]["cancel-in-progress"] is False and d["concurrency"]["group"]
+    for j in d["jobs"].values():
+        assert 0 < j["timeout-minutes"] <= 30
+
+
+def test_pattern_job_gets_no_database_credentials():
+    text = (WF / "pattern.yml").read_text(encoding="utf-8")
+    assert "SNOW_DB_URL" not in text and "SNOW_DB_" not in text
+    assert "SNOW_SUPABASE_KEY" in text and "--only pattern" in text
+
+
+def test_ingest_job_configuration():
+    env = load("ingest.yml")["jobs"]["ingest"]["env"]
+    assert env["SNOW_ROLE"] == "ingest" and env["SNOW_STORAGE"] == "supabase" and env["SNOW_DB_SCHEMA"] == "snow"
+    assert env["SNOW_DB_URL"] == "${{ secrets.SNOW_DB_URL }}" and env["SNOW_SUPABASE_KEY"] == "${{ secrets.SNOW_SUPABASE_KEY }}"
+    assert env["SNOW_SUPABASE_URL"] == "${{ vars.SNOW_SUPABASE_URL }}"              # the project URL is not a secret
+    run = " ".join(s.get("run", "") for s in steps_of(load("ingest.yml")))
+    assert "app.ingest_once --fast --lenient" in run and '"$GITHUB_STEP_SUMMARY"' in run
+
+
+def test_cron_cadence():
+    cron = lambda n: load(n)["on"]["schedule"][0]["cron"]
+    assert cron("ingest.yml") == "*/30 * * * *" and cron("pattern.yml").split()[1] == "*/3"
+    assert cron("keepalive.yml").split()[2:] == ["1", "*", "*"]                      # monthly
+
+
+def test_ci_runs_on_push_and_pull_requests_with_postgres_and_no_secrets():
+    d = load("ci.yml")
+    assert set(d["on"]) == {"push", "pull_request"}
+    job = d["jobs"]["test"]
+    assert job["services"]["postgres"]["image"].startswith("postgres:") and "SNOW_TEST_PG_URL" in job["env"]
+    assert "secrets." not in (WF / "ci.yml").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda p: p.name)
+def test_actions_are_pinned_to_a_version_and_python_matches_the_project(path):
+    text = path.read_text(encoding="utf-8")
+    for ref in re.findall(r"uses: (\S+)", text):
+        assert re.search(r"@(v\d+|[0-9a-f]{40})$", ref), f"{ref} must be pinned to a major version or a commit"
+        assert ref.startswith("actions/"), f"{ref}: use only GitHub's own actions (they run with the job's secrets)"
+    wanted = (ROOT / ".python-version").read_text().strip()
+    for v in re.findall(r'python-version: "([^"]+)"', text):
+        assert v == wanted
+
+
+def test_every_snow_variable_a_workflow_sets_is_one_the_app_reads():
+    cfg = (ROOT / "app" / "config.py").read_text(encoding="utf-8")
+    for path in FILES:
+        for var in set(re.findall(r"\b(SNOW_[A-Z_]+)\b", path.read_text(encoding="utf-8"))):
+            if var in ("SNOW_INGEST_ENABLED", "SNOW_TEST_PG_URL"):                    # read by GitHub / the tests, not the app
+                continue
+            assert var in cfg, f"{path.name} sets {var} but app/config.py never reads it"
+
+
+def test_requirements_cover_what_the_data_jobs_import():
+    req = (ROOT / "requirements.txt").read_text(encoding="utf-8") + (ROOT / "requirements-web.txt").read_text(encoding="utf-8")
+    for pkg in ("eccodes", "cfgrib", "xarray", "pillow", "h5py", "psycopg", "scipy", "numpy", "requests"):
+        assert re.search(rf"^{pkg}", req, re.I | re.M), f"{pkg} missing from the requirements the data jobs install"

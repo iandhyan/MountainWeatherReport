@@ -1,0 +1,84 @@
+# Supabase setup
+
+The hosted site keeps its data in one Supabase project: **Postgres** for the forecast archive and a **public Storage bucket** for radar frames and pressure-pattern files. The free plan is enough (500 MB database, 1 GB storage). Nothing here is needed to run the app locally.
+
+```
+GitHub Actions (cron) --snow_ingest role + service key--> Supabase  <--web_ro role (read only), public bucket URLs-- web host
+```
+
+| Who | Holds | Can |
+|---|---|---|
+| the scheduled ingest job | `SNOW_DB_URL` (role `snow_ingest`), `SNOW_SUPABASE_KEY` (service_role key) | read and write the `snow` tables, write the bucket. Cannot create or drop tables |
+| the web host | `SNOW_DB_URL` (role `web_ro`) only | `SELECT` on the `snow` tables, read the public bucket. **Cannot change anything, and has no storage key** |
+| the browser | nothing | calls the app's own API; fetches public radar images |
+| you, once | the project's admin (`postgres`) connection | apply the schema, run the migration |
+
+The tables live in their own schema, `snow`, not `public`, so Supabase's auto-generated Data API never exposes them; row-level security is on as a second wall (`anon` and `authenticated` get nothing).
+
+## 1. Create the project
+
+1. [supabase.com](https://supabase.com) -> New project (free plan). Pick the region nearest the web host. Save the database password.
+2. **Connect** (top bar) -> **Connection string**. Choose the **pooler** string (the *Session pooler*, port 5432, works everywhere; the *Transaction pooler*, port 6543, suits a web host with many connections). Use a pooler, not the direct connection: the direct host is IPv6-only on the free plan and GitHub's runners are IPv4-only.
+   It looks like `postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres`. This is your **admin URL**: keep it on your own machine and never put it in a secret store the jobs can read.
+
+## 2. Create the tables, roles and bucket
+
+From the repository, on your machine:
+
+```bash
+python -m app.db_schema --apply "<ADMIN URL>" --set-passwords
+```
+
+This runs [`schema.sql`](schema.sql) and gives the two roles random passwords. It prints the two connection strings **once**: copy them now. (Prefer the SQL editor? Paste `schema.sql`, then `ALTER ROLE snow_ingest PASSWORD '...'; ALTER ROLE web_ro PASSWORD '...';` and build the URLs by swapping the user: pooler users are `snow_ingest.<project-ref>` and `web_ro.<project-ref>`.) It is safe to run again after an upgrade; `--set-passwords` rotates the passwords, so only add it when you mean to.
+
+## 3. Move your existing data (optional)
+
+```bash
+python -m app.migrate --from data/archive.db --to "<snow_ingest URL>" --schema snow --dry-run   # what would be copied, and the size
+python -m app.migrate --from data/archive.db --to "<snow_ingest URL>" --schema snow --days 14
+```
+
+Full forecast runs from the last 14 days and the newest run of every model are copied, with their original timestamps. Older days become daily rollups. Your SQLite file is only read. Repeating the command is harmless. The archive grows by about 5 MB a day, so a 14-day window is roughly 70 MB of the 500 MB free database; the dry run prints the size and warns above 80%, in which case lower `--days`.
+
+## 4. Storage key
+
+Project settings -> **API** -> copy the **Project URL** and the **service_role** key. The service_role key bypasses all access rules: only the ingest job gets it.
+
+## 5. GitHub (the ingest job)
+
+Repository -> Settings -> Secrets and variables -> Actions:
+
+| Kind | Name | Value |
+|---|---|---|
+| Secret | `SNOW_DB_URL` | the `snow_ingest` URL from step 2 |
+| Secret | `SNOW_SUPABASE_KEY` | the service_role key |
+| Variable | `SNOW_SUPABASE_URL` | the Project URL (not secret) |
+| Variable | `SNOW_INGEST_ENABLED` | `true` (the jobs do nothing without it, so forks never run them) |
+| Variable (optional) | `SNOW_CONTACT` | an email or your site URL, sent in the User-Agent to Open-Meteo / NOAA |
+
+The first runs: Actions -> **ingest** -> Run workflow, then **pattern**. Each run page shows a results table. The repository should be **public**: public repositories get free Actions minutes, while a private one has a monthly allowance (2,000 minutes on the free plan at the time of writing) that a job every 30 minutes would likely use up. In a private repo, change the cron in `ingest.yml` to hourly.
+
+Secrets are encrypted, masked in logs, and not given to pull requests from forks. Nothing sensitive is ever committed: `.env` is git-ignored and only `.env.example` (placeholders) is in the repo.
+
+## 6. The web host
+
+Give it only the read-only role and the public URL; **no storage key**:
+
+```
+SNOW_ROLE=web
+SNOW_DB_URL=<web_ro URL from step 2>
+SNOW_DB_SCHEMA=snow
+SNOW_STORAGE=supabase
+SNOW_SUPABASE_URL=<Project URL>
+SNOW_CONTACT=<same as above>
+```
+
+(`SNOW_ROLE=web` turns on the trimmed status, the rate limit and the closed refresh endpoints by itself.)
+
+## Things to know
+
+- **Free-plan pause:** a project with no activity for 7 days is paused. The 30-minute ingest keeps it active.
+- **Scheduled workflows** are switched off by GitHub after 60 days without repository activity; `keepalive.yml` tries to prevent that (best effort, see the file). Any push also resets the clock.
+- **Rotating a secret:** `--set-passwords` again, then update the GitHub / host secret. The old password stops working immediately.
+- **Leaked a key?** service_role: Project settings -> API -> reset JWT secret (rotates every key). A role password: `--set-passwords`.
+- **Not verified against a live project yet:** the Storage REST calls and the `storage.buckets` step are tested against a local stand-in of the API, and the schema, roles, migration and both jobs against a real Postgres, but not yet against Supabase itself. Also unconfirmed until then: the pooler's `user.<project-ref>` naming for the custom roles, and that Storage honours the `Cache-Control` the app sends. The first `ingest` run on a real project is the check; if the bucket step, a login or an upload fails, the run page shows the error.

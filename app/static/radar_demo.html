@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulated Radar</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --bg:#fff; --fg:#1b1f24; --panel:rgba(255,255,255,.94); --line:#d0d7de; --accent:#0969da; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0d1117; --fg:#e6edf3; --panel:rgba(22,27,34,.94); --line:#30363d; --accent:#58a6ff; }
+  }
+  html, body { height:100%; margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
+  #map { position:absolute; inset:0 0 86px 0; }
+  #bar { position:absolute; left:0; right:0; bottom:0; height:86px; box-sizing:border-box; padding:10px 16px;
+         background:var(--panel); border-top:1px solid var(--line); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  button { font:inherit; padding:6px 14px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); cursor:pointer; }
+  input[type=range] { flex:1 1 240px; accent-color:var(--accent); }
+  #label { min-width:15em; font-variant-numeric:tabular-nums; }
+  #legend { position:absolute; right:10px; top:10px; z-index:1000; background:var(--panel); border:1px solid var(--line);
+            border-radius:6px; padding:6px 8px; font-size:12px; }
+  #legend div { display:flex; align-items:center; gap:6px; } #legend i { width:14px; height:10px; display:inline-block; }
+  #status { position:absolute; left:50%; top:12px; transform:translateX(-50%); z-index:1000; background:var(--panel);
+            border:1px solid var(--line); border-radius:6px; padding:6px 12px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="legend"></div>
+<div id="status">Loading…</div>
+<div id="bar">
+  <button id="play">Play</button>
+  <input id="slider" type="range" min="0" max="0" value="0">
+  <div id="label"></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const API = "/api/radar";
+const map = L.map("map", { zoomSnap: .25 });
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 12, attribution: "&copy; OpenStreetMap" }).addTo(map);
+
+let M, overlay, timer = null;
+const $ = id => document.getElementById(id);
+const fmt = new Intl.DateTimeFormat([], { timeZone: "America/Denver", weekday: "short", month: "short", day: "numeric",
+                                         hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+
+async function load() {
+  const m = await (await fetch(API + "/manifest")).json();
+  if (!m.frames.length) {
+    $("status").textContent = m.state === "error" ? "Error: " + m.error
+      : `Building radar frames… ${m.progress.done}/${m.progress.total}`;
+    return setTimeout(load, 3000);
+  }
+  $("status").style.display = "none";
+  M = m;
+  map.setMaxBounds(L.latLngBounds(m.bounds).pad(.1));
+  map.fitBounds(m.bounds);
+  overlay = L.imageOverlay(m.frames[m.now_index].url, m.bounds, { opacity: .8, interactive: false }).addTo(map);
+  for (const r of m.resorts) L.circleMarker([r.lat, r.lon], { radius: 4, color: "#000", weight: 1, fillColor: "#fff", fillOpacity: 1 })
+    .bindTooltip(r.name).addTo(map);
+  $("legend").innerHTML = "<b>dBZ</b>" + m.legend.map(l => `<div><i style="background:${l.color}"></i>${l.dbz}+</div>`).join("");
+  $("slider").max = m.frames.length - 1;
+  $("slider").value = m.now_index;
+  show(m.now_index);
+  m.frames.forEach(f => { new Image().src = f.url; });          // warm the browser cache
+}
+
+function show(i) {
+  const f = M.frames[i];
+  overlay.setUrl(f.url);
+  $("label").textContent = `${fmt.format(new Date(f.time))} · ${f.model} f${String(f.fxx).padStart(2, "0")}`;
+}
+
+$("slider").oninput = e => show(+e.target.value);
+$("play").onclick = () => {
+  if (timer) { clearInterval(timer); timer = null; $("play").textContent = "Play"; return; }
+  $("play").textContent = "Pause";
+  timer = setInterval(() => {
+    const s = $("slider"); s.value = (+s.value + 1) % M.frames.length; show(+s.value);
+  }, 250);
+};
+load();
+</script>
+</body>
+</html>

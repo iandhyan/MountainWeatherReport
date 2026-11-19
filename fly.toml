@@ -1,0 +1,37 @@
+# Fly.io config for the hosted web tier. Deploy steps: docs/deploy-fly.md
+#
+# This file is generic and contains no secrets. Everything project-specific is set with `fly secrets set` (database URL,
+# Supabase URL, contact) so the repository can stay public.
+
+app = "CHANGE-ME"                  # `fly launch --no-deploy --copy-config` offers to pick a free name and writes it here
+primary_region = "iad"             # choose the region closest to your Supabase project (`fly platform regions`)
+
+[build]
+  dockerfile = "Dockerfile"
+  build-target = "web"
+
+[env]
+  SNOW_ROLE = "web"                # serve only; the GitHub Actions job ingests. Also switches on the rate limit and trimmed status
+  SNOW_DB_SCHEMA = "snow"
+  SNOW_STORAGE = "supabase"
+  PORT = "8080"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Cost: a stopped machine is not billed for CPU/RAM. The site wakes on the first visit (about 10-20 s while the
+  # forecast dataset loads). For an always-warm site set min_machines_running = 1 (about $3-4 a month for this size).
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/healthz"              # liveness only: touches no database, so a database blip never restarts the machine
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "45s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"                 # measured: about 260 MB steady, 305 MB peak under load (see docs/deploy-fly.md)

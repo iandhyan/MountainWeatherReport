@@ -1,0 +1,32 @@
+# Nothing private or generated goes into an image.
+.git
+.github
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+
+# data: the archive, radar frames, pattern cycles (these live in volumes / Supabase, never in an image)
+data
+radar_cache
+*.db
+*.db-wal
+*.db-shm
+*.npz
+
+# secrets and local config
+.env
+.env.*
+!.env.example
+
+# not needed at run time
+tests
+legacy
+docs
+supabase
+scripts
+*.md
+Dockerfile
+docker-compose.yml
+fly.toml

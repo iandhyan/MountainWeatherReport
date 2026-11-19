@@ -1,0 +1,24 @@
+# Run the whole app yourself in one container:   docker compose up --build      then open http://localhost:8000
+#
+# Data lives in two named volumes, so `docker compose down` and image rebuilds keep your forecast history.
+# Settings: copy .env.example to .env and edit it (optional; the defaults work). The archive path is set below, not in .env.
+services:
+  snow:
+    build:
+      context: .
+      target: full
+    ports:
+      - "${SNOW_PORT:-8000}:8000"          # SNOW_PORT=8080 docker compose up   to use another port on your machine
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SNOW_ARCHIVE: /app/data/archive.db
+    volumes:
+      - snow-data:/app/data
+      - snow-radar:/app/radar_cache
+    restart: unless-stopped
+
+volumes:
+  snow-data:
+  snow-radar:

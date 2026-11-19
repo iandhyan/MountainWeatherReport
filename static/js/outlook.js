@@ -1,0 +1,239 @@
+'use strict';
+/* Outlook: snowfall accumulating half day by half day over a USGS topographic basemap (left) and the resort ranking (right). */
+
+const resortHref = (id) => `/resort/${id}?${settingsQuery()}`;
+const TOPO = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}';
+let omap = null, omapView = null;
+const ANIM = { j: -1, playing: false, timer: null };    // -1 = not chosen yet: the map rests on the last step. Position survives a metric or settings change.
+const STEP_MS = 650;
+
+const isProb = () => S.metric === 'p_total_ge';
+function metricLabel() {
+  return { median: 'Median total', mean: 'Mean total', p_total_ge: `P(total ≥ ${S.TT}${IN})` }[S.metric];
+}
+
+// Weather-map color bands: a fixed set of break points, one color per band, nothing drawn below the first.
+const BANDS_IN = [0.1, 1, 2, 4, 6, 8, 12, 16, 20, 24, 30, 36, 48];
+const BANDS_P = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+const bandsFor = () => (isProb() ? BANDS_P : BANDS_IN);
+const bandOf = (v, edges) => { let k = -1; for (let i = 0; i < edges.length; i++) if (v >= edges[i]) k = i; return k; };
+// Forecast-map convention: clear, then green, blue, purple, red as totals climb. Thirteen steps; the percentage view samples them.
+const WEATHER = ['#d9f2d3', '#b5e5ad', '#7fd37a', '#3cbd57', '#20b2a0', '#1ea0d6', '#2b7bd9', '#3c4fd0', '#6b3fc8', '#a233b8', '#d1308f', '#e5262e', '#a80f1d'];
+const bandRgb = (k, n) => hexToRgb(WEATHER[n >= WEATHER.length ? k : Math.round((k * (WEATHER.length - 1)) / Math.max(1, n - 1))]);
+const edgeLabel = (e) => (isProb() ? `${Math.round(e * 100)}%` : String(e));
+function bandText(v) {
+  const edges = bandsFor(), k = bandOf(v, edges);
+  if (k < 0) return isProb() ? `under ${edgeLabel(edges[0])}` : 'trace';
+  return k === edges.length - 1 ? `${edgeLabel(edges[k])}${isProb() ? '+' : IN + '+'}` : `${edgeLabel(edges[k])} to ${edgeLabel(edges[k + 1])}${isProb() ? '' : IN}`;
+}
+
+// ---- frames arrive packed: one little-endian uint16 per cell per half day (65535 = empty) ----
+function unpackFrames(fr) {
+  const cells = fr.grid.nx * fr.grid.ny, a8 = b64Bytes(fr.alpha), u8 = b64Bytes(fr.frames);
+  const raw = new Uint16Array(u8.buffer, u8.byteOffset, u8.byteLength >> 1), alpha = new Float32Array(cells);
+  for (let i = 0; i < cells; i++) alpha[i] = a8[i] / 100;
+  const frame = (j) => { const out = new Float32Array(cells); for (let i = 0; i < cells; i++) { const v = raw[j * cells + i]; out[i] = v === 65535 ? NaN : v / fr.scale; } return out; };
+  return { cells, alpha, frame, count: fr.steps.length };
+}
+
+// The field is on an even latitude grid; Leaflet places an image on a Mercator map, so rows are resampled onto even Mercator steps.
+// Values (premultiplied by alpha) are smoothed up 4x and only then sorted into bands, so band edges are crisp contours.
+function heatDataUrl(g, values, alphaIn, edges) {
+  const nx = g.nx, ny = g.ny, val = new Float32Array(nx * ny), alp = new Float32Array(nx * ny);
+  for (let i = 0; i < nx * ny; i++) { const v = values[i]; if (!Number.isNaN(v)) { alp[i] = alphaIn[i]; val[i] = v * alphaIn[i]; } }
+  const SC = 4, OW = nx * SC, OH = ny * SC, cv = document.createElement('canvas');
+  cv.width = OW; cv.height = OH;
+  const ctx = cv.getContext('2d'), img = ctx.createImageData(OW, OH);
+  const ytop = mercY(g.lat_max), ybot = mercY(g.lat_min), colors = edges.map((_, k) => bandRgb(k, edges.length).map(Math.round));
+  const kArr = new Int8Array(OW * OH).fill(-1), aArr = new Float32Array(OW * OH);
+  for (let r = 0; r < OH; r++) {
+    const lat = unMercY(ytop + ((r + 0.5) / OH) * (ybot - ytop));
+    const sr = Math.min(ny - 1, Math.max(0, ((g.lat_max - lat) / (g.lat_max - g.lat_min)) * (ny - 1))), r0 = Math.floor(sr), r1 = Math.min(ny - 1, r0 + 1), fr = sr - r0;
+    for (let c = 0; c < OW; c++) {
+      const sc = Math.min(nx - 1, Math.max(0, ((c + 0.5) / OW) * (nx - 1))), c0 = Math.floor(sc), c1 = Math.min(nx - 1, c0 + 1), fc = sc - c0;
+      const i00 = r0 * nx + c0, i01 = r0 * nx + c1, i10 = r1 * nx + c0, i11 = r1 * nx + c1;
+      const a = (alp[i00] * (1 - fc) + alp[i01] * fc) * (1 - fr) + (alp[i10] * (1 - fc) + alp[i11] * fc) * fr;
+      if (a < 0.02) continue;
+      const v = ((val[i00] * (1 - fc) + val[i01] * fc) * (1 - fr) + (val[i10] * (1 - fc) + val[i11] * fc) * fr) / a;
+      kArr[r * OW + c] = bandOf(v, edges); aArr[r * OW + c] = Math.min(1, a);
+    }
+  }
+  for (let r = 0; r < OH; r++) {
+    for (let c = 0; c < OW; c++) {
+      const i = r * OW + c, k = kArr[i];
+      if (k < 0) continue;
+      const o = i * 4, line = (c + 1 < OW && kArr[i + 1] >= 0 && kArr[i + 1] !== k) || (r + 1 < OH && kArr[i + OW] >= 0 && kArr[i + OW] !== k);
+      const rgb = line ? colors[k].map((x) => x * 0.55) : colors[k];
+      img.data[o] = rgb[0]; img.data[o + 1] = rgb[1]; img.data[o + 2] = rgb[2]; img.data[o + 3] = Math.round(aArr[i] * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return cv.toDataURL('image/png');
+}
+
+const SHORT = { 'winter-park': 'Winter Park', copper: 'Copper', 'arapahoe-basin': 'A-Basin', loveland: 'Loveland', eldora: 'Eldora', vail: 'Vail', breckenridge: 'Breck', keystone: 'Keystone', aspen: 'Aspen', 'crested-butte': 'Crested Butte', steamboat: 'Steamboat', 'jackson-hole': 'Jackson Hole', alta: 'Alta', 'deer-valley': 'Deer Valley', brighton: 'Brighton', 'big-sky': 'Big Sky' };
+// label side keeps the Summit County cluster apart
+const LABEL_SIDE = { 'winter-park': 'left', eldora: 'right', copper: 'left', 'arapahoe-basin': 'right', loveland: 'top', vail: 'left', breckenridge: 'bottom', keystone: 'bottom', aspen: 'left', 'crested-butte': 'right', steamboat: 'right', 'jackson-hole': 'right', alta: 'left', 'deer-valley': 'right', brighton: 'bottom', 'big-sky': 'right' };
+// zoomed out the Colorado cluster is too tight to name every resort: the busier names wait until the map is zoomed in
+const LABEL_ZOOM = { copper: 7.5, 'arapahoe-basin': 7.5, loveland: 7.5, eldora: 7.5, breckenridge: 7.5, keystone: 7.5, brighton: 7.5, 'winter-park': 6.8 };
+const OFFSET = { right: [4, 0], left: [-4, 0], top: [0, -4], bottom: [0, 4] };
+const pointsBounds = () => { const all = [...META.resorts, ...META.points]; return L.latLngBounds(all.map((p) => [p.lat, p.lon])).pad(0.12); };
+const kmBetween = (la1, lo1, la2, lo2) => Math.hypot((la1 - la2) * 111.2, (lo1 - lo2) * 111.32 * Math.cos((((la1 + la2) / 2) * Math.PI) / 180));
+const nearestResort = (lat, lng) => META.resorts.map((r) => [r, kmBetween(lat, lng, r.lat, r.lon)]).sort((a, b) => a[1] - b[1])[0];
+const stepText = (st) => `${wdMd(st.date)} ${st.half ? 'PM' : 'AM'}`;
+
+function stopAnim() { clearTimeout(ANIM.timer); ANIM.timer = null; }
+
+function drawMap(host, fr) {
+  const g = fr.grid, packed = unpackFrames(fr), edges = bandsFor(), n = packed.count;
+  const bounds = L.latLngBounds([g.lat_min, g.lon_min], [g.lat_max, g.lon_max]);
+  const wide = innerWidth > 1000, top = host.getBoundingClientRect().top;
+  const H = wide ? Math.max(440, Math.min(760, innerHeight - top - 150)) : Math.round(Math.min(560, innerWidth * 0.95));
+  host.style.width = '100%'; host.style.height = H + 'px';
+  stopAnim();
+  if (ANIM.j < 0 || ANIM.j >= n) { ANIM.j = n - 1; ANIM.playing = false; }
+
+  if (omap) { try { omap.remove(); } catch { /* already detached */ } omap = null; }
+  omap = L.map(host, { zoomSnap: 0.25, minZoom: 5.5, maxZoom: 12, maxBounds: bounds.pad(0.4), attributionControl: true, zoomControl: false });
+  L.control.zoom({ position: 'topright' }).addTo(omap);
+  L.tileLayer(TOPO, { maxZoom: 14, attribution: 'USGS The National Map', className: 'topo-tiles' }).addTo(omap);
+  if (omapView) omap.setView(omapView.c, omapView.z); else omap.fitBounds(pointsBounds(), { padding: [6, 6] });
+  L.control.scale({ metric: true, imperial: false, position: 'bottomleft' }).addTo(omap);
+
+  // frames are painted when first needed and kept
+  const urls = new Map(), vals = new Map();
+  const valuesAt = (j) => { if (!vals.has(j)) vals.set(j, packed.frame(j)); return vals.get(j); };
+  const urlAt = (j) => { if (!urls.has(j)) urls.set(j, heatDataUrl(g, valuesAt(j), packed.alpha, edges)); return urls.get(j); };
+  const overlay = L.imageOverlay(urlAt(ANIM.j), bounds, { opacity: 0.86, interactive: false }).addTo(omap);
+
+  // readout (top left): the day and AM / PM the map is accumulated through
+  const tkDay = h('span', { class: 'tk-day' }), tkHalf = h('span', { class: 'tk-half' });
+  const Readout = L.Control.extend({ onAdd() { const el = h('div', { class: 'readout overlay', role: 'status', 'aria-live': 'off' }, tkDay, tkHalf); L.DomEvent.disableClickPropagation(el); return el; } });
+  new Readout({ position: 'topleft' }).addTo(omap);
+
+  // resort names: plain labels, short when zoomed out, name and value when zoomed in
+  const labels = [];
+  const labelEl = (r, v, z) => h('span', {}, z < 10 ? SHORT[r.id] : r.name, z < 9 || v == null ? null : h('span', { class: 'val' }, ' ' + metricFmt(S.metric, v)));
+  for (const r of META.resorts) {
+    const side = LABEL_SIDE[r.id] || 'right';
+    const m = L.circleMarker([r.lat, r.lon], { radius: 1, opacity: 0, fillOpacity: 0, interactive: false }).addTo(omap);
+    m.bindTooltip(labelEl(r, (fr.values[r.id] || [])[ANIM.j], omap.getZoom()), { permanent: true, direction: side, offset: OFFSET[side], className: 'map-label', interactive: false });
+    labels.push([m, r]);
+  }
+
+  const slider = h('input', { type: 'range', min: 0, max: n - 1, step: 1, value: ANIM.j, 'aria-label': 'Forecast step', oninput: () => { ANIM.playing = false; stopAnim(); setFrame(+slider.value); syncBtn(); } });
+  // Play runs once from the first step to the last and stops there; click again to replay, or while running to pause.
+  const btn = h('button', { type: 'button', class: 'btn play', onclick: () => {
+    ANIM.playing = !ANIM.playing;
+    if (ANIM.playing && ANIM.j >= n - 1) setFrame(0);
+    syncBtn();
+    if (ANIM.playing) schedule(); else stopAnim();
+  } });
+  const syncBtn = () => { btn.textContent = ANIM.playing ? 'Pause' : 'Play'; btn.setAttribute('aria-pressed', String(!!ANIM.playing)); };
+
+  const placeLabels = (j) => labels.forEach(([m, r]) => {
+    m.setTooltipContent(labelEl(r, (fr.values[r.id] || [])[j], omap.getZoom()));
+    const el = m.getTooltip() && m.getTooltip().getElement();
+    if (el) el.style.display = omap.getZoom() >= (LABEL_ZOOM[r.id] || 0) ? '' : 'none';
+  });
+  function setFrame(j) {
+    ANIM.j = j;
+    overlay.setUrl(urlAt(j));
+    const st = fr.steps[j];
+    tkDay.textContent = wdMd(st.date); tkHalf.textContent = st.half ? 'PM' : 'AM'; tkHalf.className = 'tk-half ' + (st.half ? 'pm' : 'am');
+    slider.value = j;
+    placeLabels(j);
+  }
+  function schedule() {
+    stopAnim();
+    ANIM.timer = setTimeout(() => {
+      if (!omap || !ANIM.playing) return;
+      setFrame(ANIM.j + 1);
+      if (ANIM.j >= n - 1) { ANIM.playing = false; syncBtn(); return; }      // played once: rest on the end state
+      schedule();
+    }, STEP_MS);
+  }
+  omap.on('zoomend', () => placeLabels(ANIM.j));
+
+  const cellAt = (latlng) => {
+    const ix = Math.round(((latlng.lng - g.lon_min) / (g.lon_max - g.lon_min)) * (g.nx - 1)), iy = Math.round(((g.lat_max - latlng.lat) / (g.lat_max - g.lat_min)) * (g.ny - 1));
+    if (ix < 0 || iy < 0 || ix >= g.nx || iy >= g.ny) return null;
+    const v = valuesAt(ANIM.j)[iy * g.nx + ix];
+    return Number.isNaN(v) ? null : v;
+  };
+  omap.on('mousemove', (e) => {
+    const v = cellAt(e.latlng), x = e.originalEvent.clientX, y = e.originalEvent.clientY;
+    host.style.cursor = '';
+    const [r, km] = nearestResort(e.latlng.lat, e.latlng.lng), near = km <= 20;
+    if (near) host.style.cursor = 'pointer';
+    if (v == null) return near ? showTip(x, y, r.name, [['Click', 'Open resort page']]) : hideTip();
+    const own = (fr.values[r.id] || [])[ANIM.j];
+    showTip(x, y, metricFmt(S.metric, v), [
+      [metricLabel(), bandText(v)],
+      ['Through end of', stepText(fr.steps[ANIM.j])],
+      ['Nearest resort', `${r.name}, ${Math.round(km)} km`],
+      ...(near && own != null ? [[`${r.name} forecast`, metricFmt(S.metric, own)], ['Click', 'Open resort page']] : [])]);
+  });
+  omap.on('mouseout', hideTip);
+  omap.on('click', (e) => { const [r, km] = nearestResort(e.latlng.lat, e.latlng.lng); if (km <= 20) location.href = resortHref(r.id); });
+  omap.on('moveend', () => { omapView = { c: omap.getCenter(), z: omap.getZoom() }; });
+  requestAnimationFrame(() => omap && omap.invalidateSize());
+
+  setFrame(ANIM.j);
+  syncBtn();
+  if (ANIM.playing) schedule();
+
+  const swatches = edges.map((e, k) => h('span', { class: 'band' }, h('i', { style: `background:${rgbCss(bandRgb(k, edges.length))}` }), h('b', {}, edgeLabel(e))));
+  return h('div', {},
+    h('div', { class: 'anim' }, btn, slider, h('span', { class: 'small anim-range' }, `${stepText(fr.steps[0])} to ${stepText(fr.steps[n - 1])}`)),
+    h('div', { class: 'map-legend' },
+      h('div', { class: 'bands', role: 'img', 'aria-label': `Color bands for ${metricLabel()}` }, ...swatches),
+      h('span', { class: 'small' }, `${metricLabel()}, accumulated from ${stepText(fr.steps[0])}. Interpolated from ${META.resorts.length + META.points.length} forecast points.`)));
+}
+const rgbCss = (rgb) => `rgb(${rgb.map(Math.round).join(',')})`;
+
+function drawRank(host, outlook) {
+  const rs = Object.entries(outlook.resorts).sort((a, b) => b[1].total.p50 - a[1].total.p50);
+  const max = niceMax(Math.max(...rs.map(([, r]) => r.total.p90)));
+  const ch = outlook.change;
+  clear(host).append(h('div', { class: 'rank-head' }, h('span', {}, 'Resort'), h('span', {}, '10–90% range'), h('span', {}, 'Median'), h('span', { title: `Probability the window total is at least ${S.TT}${IN}` }, `≥${S.TT}${IN}`), h('span', { title: ch.available ? `Change in the median since the run 24 hours earlier (${ch.models.join(' + ')})` : ch.reason }, 'Δ 24 h')));
+  for (const [id, r] of rs) {
+    const meta = META.resorts.find((x) => x.id === id);
+    const L = (r.total.p10 / max) * 100, W = ((r.total.p90 - r.total.p10) / max) * 100, M = (r.total.p50 / max) * 100;
+    const d = ch.available ? (ch.by_resort[id] || {}).p50 : null;
+    const row = h('a', {
+      class: 'rank-row', href: resortHref(id),
+      'aria-label': `${meta.name}: median ${inch(r.total.p50)}, 10 to 90 percent range ${f1(r.total.p10)} to ${inch(r.total.p90)}, ${pct(r.p_total_ge)} probability of ${S.TT} inches or more`,
+      onpointermove: (e) => showTip(e.clientX, e.clientY, meta.name, [['Median total', inch(r.total.p50)], ['Mean total', inch(r.total.mean)], ['10–90% range', `${f1(r.total.p10)} to ${inch(r.total.p90)}`], [`P(total ≥ ${S.TT}${IN})`, pct(r.p_total_ge)], [`P(any day ≥ ${S.T}${IN})`, pct(r.p_any_ge)]]),
+      onpointerleave: hideTip,
+    },
+    h('span', { class: 'nm' }, meta.name, h('small', {}, `${meta.elev_ft.toLocaleString()} ft${meta.state && meta.state !== 'CO' ? ' · ' + meta.state : ''}`)),
+    h('span', { class: 'rb' }, h('i', { class: 'range', style: `left:${L}%;width:${Math.max(W, 1.2)}%` }), h('i', { class: 'dot', style: `left:${M}%` })),
+    h('span', { class: 'v big' }, inch(r.total.p50)),
+    h('span', { class: 'v' }, pct(r.p_total_ge)),
+    h('span', { class: 'v' }, d == null ? h('span', { class: 'delta flat' }, '–') : deltaEl(d)));
+    host.append(row);
+  }
+}
+
+start({
+  nav: 'outlook', windowTools: true,
+  async render(my) {
+    if (S.metric === 'p_any_ge') S.metric = 'median';      // a snow-day chance has no running total; the animation uses the three below
+    const p = P();
+    const [outlook, frames] = await Promise.all([api('/api/outlook', p), api('/api/frames', { ...p, metric: S.metric })]);
+    if (stale(my)) return;
+    setTitle('Outlook', outlook.headline);
+    const body = clear($('#body'));
+    const mapHost = h('div', { class: 'map', id: 'map', role: 'img', 'aria-label': 'Animated map of accumulated forecast snowfall around the Rockies resorts' });
+    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Map metric' }, ...[['median', 'Median'], ['mean', 'Mean'], ['p_total_ge', `P(≥ ${S.TT}${IN})`]].map(([v, t]) =>
+      h('button', { type: 'button', 'aria-pressed': String(S.metric === v), onclick: () => { S.metric = v; changed(); } }, t)));
+    const mapPanel = h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Accumulated snowfall'), seg), mapHost);
+    const rankHost = h('div', { id: 'rank' });
+    body.append(h('div', { class: 'grid-hero' }, mapPanel, h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Resort totals'), h('span', { class: 'small' }, `${outlook.resorts[Object.keys(outlook.resorts)[0]].n_members} ensemble members`)), rankHost)));
+    drawRank(rankHost, outlook);
+    mapPanel.append(drawMap(mapHost, frames));
+  },
+});
+let rz = null;
+addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (PAGE && PAGE.ready) render(); }, 200); });

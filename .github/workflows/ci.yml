@@ -1,0 +1,45 @@
+name: ci
+
+# Tests on every push and pull request. Pull requests from forks run this with a read-only token and NO secrets,
+# which is all it needs: the tests are network-free, and Postgres is a throwaway container.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # switches on the Postgres tests: the archive backend, the least-privilege roles, the migration
+      SNOW_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Native ecCodes is found (radar / HRRR / pattern need it)
+        run: python -c "import eccodes; print('ecCodes', eccodes.codes_get_api_version())"
+      - run: python -m pytest -q

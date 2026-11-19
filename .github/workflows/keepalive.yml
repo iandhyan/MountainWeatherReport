@@ -1,0 +1,28 @@
+name: keepalive
+
+# GitHub switches OFF scheduled workflows in a repository with no activity for 60 days (a push counts; a scheduled run does
+# not). While you are developing this never matters. For a site you leave running, this monthly job re-enables the two
+# data workflows through the API, which restarts the clock.
+# BEST EFFORT: this relies on GitHub treating an explicit "enable" as activity, which is how the documented API behaves but is
+# not guaranteed. If the site's data ever stops, open the Actions tab: a banner offers to re-enable the workflows.
+on:
+  schedule:
+    - cron: "0 6 1 * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  keepalive:
+    if: vars.SNOW_INGEST_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          gh workflow enable ingest.yml
+          gh workflow enable pattern.yml
+          gh workflow enable keepalive.yml

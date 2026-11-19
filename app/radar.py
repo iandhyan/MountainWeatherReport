@@ -1,0 +1,512 @@
+"""NOAA simulated radar (model composite reflectivity) -> transparent PNG frames + FastAPI router.
+
+Sources (free, no API key, AWS Open Data):
+  * HRRR 3 km  - latest 00/06/12/18Z run, forecast hours 0..48   (noaa-hrrr-bdp-pds)
+  * GFS 0.25   - latest run, hourly to f120 then 3-hourly to f360 (15 days)  (noaa-gfs-bdp-pds)
+Only the single REFC message is downloaded (byte range from the .idx sidecar, ~1 MB/frame).
+HRRR covers the start of the window, GFS takes over after HRRR's last hour.
+
+Frames are regridded to one common grid covering the the mid-Pacific -> Colorado's eastern border.
+The grid is spaced evenly in Web-Mercator Y (not latitude) so a Leaflet ImageOverlay lines up
+exactly with the basemap.
+
+    python -m app.radar build    # fetch + render everything into radar_cache/
+    python -m app.radar serve [port]   # refresh in background, serve API + demo page (default :8000)
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import numpy as np
+import requests
+
+from .blobstore import LOCAL_DIRS, BlobStore, LocalStore
+
+# ---- configuration -------------------------------------------------------------------------
+BOUNDS = (30.0, -150.0, 52.0, -102.0)      # south, west, north, east  (mid-Pacific -> CO east border)
+GRID_STEP_DEG = 0.05                       # ~5 km; also the pixel size at the equator-equivalent
+MIN_DBZ = 10.0                             # below this -> fully transparent
+HRRR_MAX_FXX = 48
+GFS_HOURLY_FXX = 120                       # GFS publishes hourly to here, 3-hourly after
+GFS_STEP = 4                               # frames beyond HRRR's 48 hours are about 4 hours apart
+PLAN = "gfs-4h"                            # part of the manifest: a change of frame spacing rebuilds the list
+GFS_MAX_FXX = 360                          # 15 days
+LOCAL_TZ = "America/Denver"
+CACHE_DIR = LOCAL_DIRS["radar"]
+PREFIX = "/api/radar"
+MANIFEST = "manifest.json"
+FRAME_CACHE = "max-age=31536000"           # a frame name embeds model, run and grid, so its bytes never change
+MANIFEST_CACHE = "max-age=60"              # the manifest is replaced in place; a CDN in front of a bucket may hold it this long
+MANIFEST_REFRESH_S = 60                    # a web-only process re-reads the manifest from the store at most this often
+
+HRRR_URL = "https://noaa-hrrr-bdp-pds.s3.amazonaws.com/hrrr.{d:%Y%m%d}/conus/hrrr.t{d:%H}z.wrfsfcf{f:02d}.grib2"
+GFS_URL = "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{d:%Y%m%d}/{d:%H}/atmos/gfs.t{d:%H}z.pgrb2.0p25.f{f:03d}"
+
+# NWS-style reflectivity ramp: (lower dBZ edge, hex)
+LEGEND = [(10, "#04e9e7"), (15, "#019ff4"), (20, "#0300f4"), (25, "#02fd02"), (30, "#01c501"),
+          (35, "#008e00"), (40, "#fdf802"), (45, "#e5bc00"), (50, "#fd9500"), (55, "#fd0000"),
+          (60, "#d40000"), (65, "#bc0000"), (70, "#f800fd"), (75, "#9854c6")]
+ALPHA = 200
+
+# Identifies the grid + rendering recipe. It is part of every frame filename, so changing BOUNDS,
+# the step or the HRRR/GFS blending never reuses stale files and never hits the browser's
+# immutable cache. Bump the "v" when the pixel output changes without the grid changing.
+GRID_TAG = hashlib.md5(repr((BOUNDS, GRID_STEP_DEG, "v2-gfs-offshore-fill")).encode()).hexdigest()[:6]
+
+FRAME_RE = re.compile(r"^(hrrr|gfs)_\d{8}T\d{2}_f\d{3}_[0-9a-f]{6}\.png$")
+
+
+# ---- grid ---------------------------------------------------------------------------------
+def _merc_y(lat_deg):
+    return np.log(np.tan(np.pi / 4 + np.radians(lat_deg) / 2))
+
+
+def _merc_lat(y):
+    return np.degrees(2 * np.arctan(np.exp(y)) - np.pi / 2)
+
+
+def make_grid():
+    """-> lats[rows] (north->south), lons[cols]; evenly spaced in Mercator Y / longitude."""
+    s, w, n, e = BOUNDS
+    step = math.radians(GRID_STEP_DEG)
+    ncols = int(round((e - w) / GRID_STEP_DEG)) + 1
+    ys, yn = float(_merc_y(s)), float(_merc_y(n))
+    nrows = int(round((yn - ys) / step)) + 1
+    lats = _merc_lat(np.linspace(yn, ys, nrows))
+    lons = np.linspace(w, e, ncols)
+    return lats, lons
+
+
+LATS, LONS = make_grid()
+_TLAT, _TLON = np.meshgrid(LATS, LONS, indexing="ij")
+
+
+# ---- download -----------------------------------------------------------------------------
+_session = requests.Session()
+
+
+def _get(url: str, headers: dict | None = None, tries: int = 3) -> requests.Response:
+    last: Exception | None = None
+    for i in range(tries):
+        try:
+            r = _session.get(url, headers=headers, timeout=60)
+            if r.status_code in (200, 206):
+                return r
+            if r.status_code == 404:
+                raise FileNotFoundError(url)
+            last = RuntimeError(f"HTTP {r.status_code} for {url}")
+        except FileNotFoundError:
+            raise
+        except requests.RequestException as ex:
+            last = ex
+        time.sleep(1.5 * (i + 1))
+    raise RuntimeError(str(last))
+
+
+def _exists(url: str) -> bool:
+    try:
+        r = _session.head(url, timeout=30)
+        return r.status_code == 200
+    except requests.RequestException:
+        return False
+
+
+def fetch_refc(grib_url: str) -> bytes:
+    """Byte-range download of the single REFC message using the .idx sidecar."""
+    lines = _get(grib_url + ".idx").text.splitlines()
+    for i, ln in enumerate(lines):
+        if ":REFC:entire atmosphere:" in ln:
+            start = int(ln.split(":")[1])
+            end = int(lines[i + 1].split(":")[1]) - 1 if i + 1 < len(lines) else None
+            rng = f"bytes={start}-{end}" if end is not None else f"bytes={start}-"
+            return _get(grib_url, headers={"Range": rng}).content
+    raise LookupError("REFC not in " + grib_url + ".idx")
+
+
+_decode_lock = threading.Lock()     # eccodes' definition parser is not thread-safe (crashes the process)
+
+
+def decode(msg: bytes):
+    """GRIB2 bytes -> (lat, lon in -180..180, dbz). lat/lon are 1-D (GFS) or 2-D (HRRR)."""
+    import xarray as xr
+    fd, path = tempfile.mkstemp(suffix=".grib2")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(msg)
+        with _decode_lock:
+            ds = xr.open_dataset(path, engine="cfgrib", backend_kwargs={"indexpath": ""})
+            try:
+                da = ds[list(ds.data_vars)[0]]
+                vals = np.asarray(da.values, dtype=np.float32)
+                lat = np.asarray(ds["latitude"].values)
+                lon = np.asarray(ds["longitude"].values)
+            finally:
+                ds.close()
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    lon = ((lon + 180) % 360) - 180
+    return lat, lon, np.nan_to_num(vals, nan=-30.0)
+
+
+# ---- regridding ---------------------------------------------------------------------------
+class _HrrrRegrid:
+    """Nearest-neighbour map from the HRRR Lambert grid onto the target grid (built once)."""
+
+    def __init__(self, lat2d: np.ndarray, lon2d: np.ndarray):
+        from scipy.spatial import cKDTree
+        s, w, n, e = BOUNDS
+        m = (lat2d > s - 1) & (lat2d < n + 1) & (lon2d > w - 1) & (lon2d < e + 1)
+        self.src = np.flatnonzero(m.ravel())
+        k = math.cos(math.radians(40.0))
+        pts = np.column_stack([lat2d.ravel()[self.src], lon2d.ravel()[self.src] * k])
+        tree = cKDTree(pts)
+        d, i = tree.query(np.column_stack([_TLAT.ravel(), _TLON.ravel() * k]))
+        self.idx = self.src[i]
+        self.inside = (d < 0.08).reshape(_TLAT.shape)    # target cells HRRR actually covers
+
+    def apply(self, dbz2d: np.ndarray) -> np.ndarray:
+        out = dbz2d.ravel()[self.idx].reshape(_TLAT.shape)
+        return np.where(self.inside, out, -30.0)
+
+
+_hrrr_regrid: _HrrrRegrid | None = None
+_hrrr_lock = threading.Lock()
+
+
+def regrid_hrrr(lat, lon, dbz, fill=None):
+    """HRRR onto the target grid. HRRR only covers the continental US, so cells outside its
+    domain (the open Pacific) come from `fill` (a GFS grid for the same valid time) if given."""
+    global _hrrr_regrid
+    with _hrrr_lock:
+        if _hrrr_regrid is None:
+            _hrrr_regrid = _HrrrRegrid(lat, lon)
+        reg = _hrrr_regrid
+    out = reg.apply(dbz)
+    return out if fill is None else np.where(reg.inside, out, fill)
+
+
+def regrid_gfs(lat, lon, dbz):
+    from scipy.interpolate import RegularGridInterpolator
+    if lat[0] > lat[-1]:
+        lat, dbz = lat[::-1], dbz[::-1]
+    order = np.argsort(lon)
+    lon, dbz = lon[order], dbz[:, order]
+    f = RegularGridInterpolator((lat, lon), dbz, method="linear", bounds_error=False, fill_value=-30.0)
+    return f(np.column_stack([_TLAT.ravel(), _TLON.ravel()])).reshape(_TLAT.shape)
+
+
+# ---- rendering ----------------------------------------------------------------------------
+def _palette():
+    pal = [0, 0, 0]                                           # index 0 = transparent
+    for _, hx in LEGEND:
+        pal += [int(hx[i:i + 2], 16) for i in (1, 3, 5)]
+    return pal + [0] * (768 - len(pal))
+
+
+_EDGES = np.array([d for d, _ in LEGEND], dtype=np.float32)
+
+
+def render_png_bytes(grid: np.ndarray) -> bytes:
+    from PIL import Image
+    idx = np.where(grid < MIN_DBZ, 0, np.digitize(grid, _EDGES)).astype(np.uint8)   # 0 or 1..14
+    im = Image.fromarray(idx, "P")
+    im.putpalette(_palette())
+    buf = io.BytesIO()
+    im.save(buf, format="PNG", transparency=0, optimize=True)
+    return buf.getvalue()
+
+
+def render_png(grid: np.ndarray, path: Path) -> None:
+    path = Path(path)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(render_png_bytes(grid))
+    os.replace(tmp, path)
+
+
+# ---- run discovery ------------------------------------------------------------------------
+def _synoptic_candidates(now: datetime, n: int = 6):
+    t = now.replace(minute=0, second=0, microsecond=0)
+    t = t.replace(hour=(t.hour // 6) * 6)
+    return [t - timedelta(hours=6 * i) for i in range(n)]
+
+
+def latest_runs(now: datetime | None = None) -> tuple[datetime, datetime]:
+    """Newest HRRR (f48 published) and GFS (f360 published) synoptic runs."""
+    now = now or datetime.now(timezone.utc)
+    hrrr = next((t for t in _synoptic_candidates(now)
+                 if _exists(HRRR_URL.format(d=t, f=HRRR_MAX_FXX) + ".idx")), None)
+    gfs = next((t for t in _synoptic_candidates(now)
+                if _exists(GFS_URL.format(d=t, f=GFS_MAX_FXX) + ".idx")), None)
+    if hrrr is None or gfs is None:
+        raise RuntimeError("no published HRRR/GFS run found in the last 30 hours")
+    return hrrr, gfs
+
+
+def _local_midnight_utc(now: datetime) -> datetime:
+    try:
+        from zoneinfo import ZoneInfo
+        loc = now.astimezone(ZoneInfo(LOCAL_TZ))
+    except Exception:
+        loc = now.astimezone(timezone(timedelta(hours=-7)))
+    return loc.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+
+
+def gfs_fxx_hours() -> list[int]:
+    """Forecast hours used for the long range: every 4 hours while GFS publishes hourly (to f120). After that it only publishes
+    every 3 hours, so each 4-hour mark takes the nearest published hour (gaps alternate 3 and 6 hours, 4 on average); the
+    frame is labelled with its real valid time."""
+    out: list[int] = []
+    for f in range(0, GFS_MAX_FXX + 1, GFS_STEP):
+        g = f if f <= GFS_HOURLY_FXX else int(f / 3 + 0.5) * 3
+        if not out or g != out[-1]:
+            out.append(g)
+    return out
+
+
+def plan_frames(hrrr_run: datetime, gfs_run: datetime, now: datetime):
+    """-> list of (model, run, fxx, valid) in time order, from local 'today' to GFS_MAX_FXX."""
+    start = max(hrrr_run, _local_midnight_utc(now))
+    out = []
+    hrrr_end = hrrr_run + timedelta(hours=HRRR_MAX_FXX)
+    for f in range(HRRR_MAX_FXX + 1):
+        v = hrrr_run + timedelta(hours=f)
+        if v >= start:
+            out.append(("hrrr", hrrr_run, f, v))
+    for f in gfs_fxx_hours():
+        v = gfs_run + timedelta(hours=f)
+        if v > hrrr_end:
+            out.append(("gfs", gfs_run, f, v))
+    return out
+
+
+def frame_name(model: str, run: datetime, fxx: int) -> str:
+    return f"{model}_{run:%Y%m%dT%H}_f{fxx:03d}_{GRID_TAG}.png"
+
+
+def _iso(t: datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---- service ------------------------------------------------------------------------------
+class RadarService:
+    def __init__(self, cache_dir: Path = CACHE_DIR, workers: int = 6, store: BlobStore | None = None, follow: bool = False):
+        """`store` holds frames and the manifest (default: the local `cache_dir`). `follow=True` is for a process that never
+        builds (the web tier): it re-reads the manifest from the store now and then, since another process replaces it."""
+        self.store = store or LocalStore(cache_dir)
+        self.follow = follow
+        self.workers = workers
+        self.state = "idle"                    # idle | loading | ready | error
+        self.error: str | None = None
+        self.progress = {"done": 0, "total": 0}
+        self._manifest: dict | None = None
+        self._manifest_checked = 0.0
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._load_manifest()
+
+    # -- persistence
+    def _load_manifest(self) -> None:
+        self._manifest_checked = time.time()
+        try:
+            raw = self.store.get(MANIFEST)
+            if raw is None:
+                return
+            self._manifest = json.loads(raw)
+            self.state = "ready"
+        except Exception as ex:                # unreachable store or a torn file: keep what is loaded
+            self.error = f"{type(ex).__name__}: {ex}"
+
+    def frame_url(self, name: str) -> str:
+        """Where a browser gets a frame: straight from the bucket's public URL, or from this app's own route."""
+        return self.store.public_url(name) or f"{PREFIX}/frames/{name}"
+
+    # -- one frame
+    @staticmethod
+    def _gfs_grid(run: datetime, fxx: int) -> np.ndarray:
+        lat, lon, dbz = decode(fetch_refc(GFS_URL.format(d=run, f=fxx)))
+        return regrid_gfs(lat, lon, dbz)
+
+    def _make_frame(self, model: str, run: datetime, fxx: int, gfs_run: datetime | None = None,
+                    existing: set[str] | frozenset = frozenset()) -> None:
+        name = frame_name(model, run, fxx)
+        if name in existing:
+            return
+        if model == "gfs":
+            grid = self._gfs_grid(run, fxx)
+        else:
+            lat, lon, dbz = decode(fetch_refc(HRRR_URL.format(d=run, f=fxx)))
+            fill = None
+            if gfs_run is not None:       # same valid hour from GFS, for the ocean beyond HRRR's domain
+                gf = int((run + timedelta(hours=fxx) - gfs_run).total_seconds() // 3600)
+                if 0 <= gf <= GFS_HOURLY_FXX:
+                    fill = self._gfs_grid(gfs_run, gf)
+            grid = regrid_hrrr(lat, lon, dbz, fill)
+        self.store.put(name, render_png_bytes(grid), "image/png", cache=FRAME_CACHE)
+
+    # -- full build (blocking)
+    def build(self, now: datetime | None = None) -> dict:
+        now = now or datetime.now(timezone.utc)
+        hrrr_run, gfs_run = latest_runs(now)
+        plan = plan_frames(hrrr_run, gfs_run, now)
+        self.progress = {"done": 0, "total": len(plan)}
+        failed: list[str] = []
+        existing = frozenset(n for n in self.store.list() if FRAME_RE.match(n))      # frames of earlier builds are reused
+
+        def work(item):
+            model, run, fxx, _ = item
+            try:
+                self._make_frame(model, run, fxx, gfs_run, existing)
+                ok = True
+            except Exception as ex:  # one bad hour must not sink the loop
+                failed.append(f"{frame_name(model, run, fxx)}: {type(ex).__name__}: {ex}")
+                ok = False
+            self.progress["done"] += 1
+            return ok
+
+        with ThreadPoolExecutor(self.workers) as pool:
+            oks = list(pool.map(work, plan))
+
+        frames = [{"time": _iso(v), "model": m.upper(), "run": _iso(r), "fxx": f,
+                   "url": self.frame_url(frame_name(m, r, f))}
+                  for (m, r, f, v), ok in zip(plan, oks) if ok]
+        if len(frames) < max(1, int(0.8 * len(plan))):
+            raise RuntimeError(f"only {len(frames)}/{len(plan)} frames built; first errors: {failed[:2]}")
+
+        floor_now = now.replace(minute=0, second=0, microsecond=0)
+        now_index = max((i for i, fr in enumerate(frames) if fr["time"] <= _iso(floor_now)), default=0)
+        manifest = {"bounds": [[BOUNDS[0], BOUNDS[1]], [BOUNDS[2], BOUNDS[3]]],
+                    "projection": "image rows are evenly spaced in Web-Mercator Y; use L.imageOverlay(url, bounds)",
+                    "image_size": [int(LONS.size), int(LATS.size)],
+                    "generated_at": _iso(now), "runs": {"HRRR": _iso(hrrr_run), "GFS": _iso(gfs_run)}, "gfs_max_fxx": GFS_MAX_FXX,
+                    "plan": PLAN, "grid": GRID_TAG, "min_dbz": MIN_DBZ, "now_index": now_index, "frames": frames,
+                    "failed_frames": failed,
+                    "legend": [{"dbz": d, "color": c} for d, c in LEGEND]}
+        # order matters for readers: every frame the manifest names is already stored, and only then is the old set removed
+        self.store.put(MANIFEST, json.dumps(manifest).encode(), "application/json", cache=MANIFEST_CACHE)
+        keep = {frame_name(m, r, f) for (m, r, f, _), ok in zip(plan, oks) if ok}
+        self.store.delete(sorted(existing - keep))
+        self._manifest = manifest
+        return manifest
+
+    # -- background
+    def start(self, force: bool = False) -> bool:
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                return False
+            self._thread = threading.Thread(target=self._run, args=(force,), daemon=True)
+            self._thread.start()
+            return True
+
+    def run_once(self, force: bool = False) -> str:
+        """One pass: rebuild when a newer HRRR/GFS run exists. -> "have" (up to date) | "built" | "error" (see self.error)."""
+        self.state = "ready" if self._manifest else "loading"
+        try:
+            now = datetime.now(timezone.utc)
+            if not force and self._manifest:
+                hrrr, gfs = latest_runs(now)
+                cur = self._manifest["runs"]
+                if (cur == {"HRRR": _iso(hrrr), "GFS": _iso(gfs)}
+                        and self._manifest.get("gfs_max_fxx") == GFS_MAX_FXX
+                        and self._manifest.get("plan") == PLAN
+                        and self._manifest.get("grid") == GRID_TAG):
+                    return "have"                     # same runs, horizon and grid: nothing to do
+            self.state = "ready" if self._manifest else "loading"
+            self.build(now)
+            self.state, self.error = "ready", None
+            return "built"
+        except Exception as ex:
+            self.error = f"{type(ex).__name__}: {ex}"
+            self.state = "ready" if self._manifest else "error"
+            return "error"
+
+    def _run(self, force: bool) -> None:
+        self.run_once(force)
+
+    def schedule(self, interval_s: float = 1800) -> None:
+        def loop():
+            while True:
+                self.start()
+                time.sleep(interval_s)
+        threading.Thread(target=loop, daemon=True).start()
+
+    def snapshot(self) -> dict:
+        from .resorts import RESORTS
+        if self.follow and time.time() - self._manifest_checked > MANIFEST_REFRESH_S:
+            self._load_manifest()
+        base = {"state": self.state, "error": self.error, "progress": self.progress,
+                "resorts": [{"id": r["id"], "name": r["name"], "lat": r["lat"], "lon": r["lon"]} for r in RESORTS]}
+        return {**(self._manifest or {"frames": []}), **base}
+
+
+# ---- FastAPI ------------------------------------------------------------------------------
+def make_router(service: RadarService, refresh_guard=None):
+    """`refresh_guard`: an optional FastAPI dependency run before POST /refresh (it raises to refuse)."""
+    from fastapi import APIRouter, Depends, HTTPException
+    from fastapi.responses import FileResponse, RedirectResponse
+
+    router = APIRouter(prefix=PREFIX, tags=["radar"])
+
+    @router.get("/manifest")
+    def manifest():
+        return service.snapshot()
+
+    @router.get("/frames/{name}")
+    def frame(name: str):
+        if not FRAME_RE.match(name):
+            raise HTTPException(404, "no such frame")
+        if not service.store.local:                    # frames live in a bucket: send the browser there
+            return RedirectResponse(service.store.public_url(name), status_code=307)
+        p = service.store.path(name)
+        if not p.exists():
+            raise HTTPException(404, "no such frame")
+        # filename embeds model + run, so the content never changes
+        return FileResponse(p, media_type="image/png", headers={"Cache-Control": "public, max-age=86400, immutable"})
+
+    @router.post("/refresh", dependencies=[Depends(refresh_guard)] if refresh_guard else [])
+    def refresh():
+        return {"started": service.start(force=True)}
+
+    return router
+
+
+# ---- CLI ----------------------------------------------------------------------------------
+def _main(argv: list[str]) -> None:
+    cmd = argv[0] if argv else "build"
+    svc = RadarService()
+    if cmd == "build":
+        t0 = time.time()
+        m = svc.build()
+        n = len(m["frames"])
+        print(f"built {n} frames in {time.time() - t0:.0f}s  runs={m['runs']}  failed={len(m['failed_frames'])}")
+        print(f"first {m['frames'][0]['time']} ({m['frames'][0]['model']})  last {m['frames'][-1]['time']} ({m['frames'][-1]['model']})")
+    elif cmd == "serve":
+        import uvicorn
+        from fastapi import FastAPI
+        from fastapi.responses import FileResponse
+        app = FastAPI()
+        app.include_router(make_router(svc))
+        demo = Path(__file__).parent / "static" / "radar_demo.html"
+        app.get("/")(lambda: FileResponse(demo))
+        svc.schedule()
+        uvicorn.run(app, host="127.0.0.1", port=int(argv[1]) if len(argv) > 1 else 8000)
+    else:
+        raise SystemExit("usage: python -m app.radar [build | serve [port]]")
+
+
+if __name__ == "__main__":
+    import sys
+    _main(sys.argv[1:])

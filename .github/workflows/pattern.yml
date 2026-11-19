@@ -1,0 +1,41 @@
+name: pattern
+
+# The GEFS pressure-pattern cycle (about 26 MB, one per 6 hours). It writes only to the storage bucket and never touches the
+# database, so this job is given the storage key and no database credentials at all.
+# Same switch as ingest.yml: it runs only where the repository variable SNOW_INGEST_ENABLED is 'true'.
+# The very first run also builds the 500 mb climatology from a 256 MB NOAA file (once; it is kept in the bucket).
+on:
+  schedule:
+    - cron: "20 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pattern
+  cancel-in-progress: false
+
+jobs:
+  pattern:
+    if: vars.SNOW_INGEST_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SNOW_ROLE: ingest
+      SNOW_STORAGE: supabase
+      SNOW_SUPABASE_URL: ${{ vars.SNOW_SUPABASE_URL }}
+      SNOW_SUPABASE_KEY: ${{ secrets.SNOW_SUPABASE_KEY }}
+      SNOW_PATTERN_KEEP: ${{ vars.SNOW_PATTERN_KEEP || '2' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt
+      - name: Native ecCodes is found
+        run: python -c "import eccodes; print('ecCodes', eccodes.codes_get_api_version())"
+      - name: Pattern cycle
+        run: python -m app.ingest_once --only pattern --summary "$GITHUB_STEP_SUMMARY"
