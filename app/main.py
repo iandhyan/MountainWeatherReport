@@ -21,22 +21,25 @@ from typing import Literal
 import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import geo, hourly, rollup, stats
+from . import geo, hourly, metrics, rollup, stats, verify
 from .archive import open_archive
+from .egress import METER as EGRESS, EgressPaused
 from .blobstore import open_store
+from .cache import ResponseCache, cached
 from .config import settings
 from .history import History
 from .hrrr import HOURS as HRRR_HOURS, Hrrr, day_totals, interp_cum
 from .ingest import AI_MODELS, MODEL_NAME, MODELS, N_DAYS
 from . import pattern as pat
 from .radar import RadarService, make_router
-from .resorts import BY_ID, I70, LOC_BY_ID, LOCS, POINTS, RESORTS
-from .security import RateLimiter, add_rate_limit, make_refresh_guard, public_status, refresh_mode
+from .resorts import BY_ID, I70, LOC_BY_ID, LOCS, POINTS, RESORTS, picker_payload
+from .security import RateLimiter, add_rate_limit, make_metrics_guard, make_refresh_guard, public_status, refresh_mode
 from .service import LEVELS, Service, pick
 from .snotel import Snotel, local_midnight_ts, local_today
+from .stations import station_points
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "static"
@@ -44,9 +47,10 @@ PAGES = STATIC / "pages"
 OFFLINE = settings.offline
 
 archive = open_archive(settings)
-svc = Service(archive, offline=OFFLINE, poll=settings.poll, watch_s=settings.watch_s)
+STATIONS = station_points(settings.verify_stations)          # SNOTEL gauges with their own forecast point, for model performance
+svc = Service(archive, offline=OFFLINE, poll=settings.poll, watch_s=settings.watch_s, extra_locs=STATIONS)
 hist = History(archive)
-snotel = Snotel(archive, svc.client)
+snotel = Snotel(archive, svc.client, extra=[s["triplet"] for s in STATIONS])
 hrrr = Hrrr(archive, LOCS)
 radar = RadarService(store=open_store(settings, "radar"), follow=settings.role == "web")
 pattern = pat.Pattern(store=open_store(settings, "pattern"), keep=settings.pattern_keep)
@@ -55,6 +59,20 @@ SNOTEL_ON = settings.snotel
 HRRR_ON = settings.hrrr
 PATTERN_ON = settings.pattern
 refresh_guard = make_refresh_guard(settings)
+metrics_guard = make_metrics_guard(settings)
+cache = ResponseCache(settings.cache_mb * 1024 * 1024) if settings.cache_mb > 0 else None
+
+
+def _cache():
+    return cache
+
+
+# Answers built only from the loaded dataset stay valid until a new run changes it; answers that also read the database
+# (history, HRRR, SNOTEL, rollups) are reused for SNOW_CACHE_TTL_S as well. See app/cache.py.
+by_dataset = cached(_cache, svc.version, ttl=1800)
+by_dataset_and_db = cached(_cache, svc.version, ttl=settings.cache_ttl_s)
+hourly_cache = cached(_cache, svc.version, ttl=300)              # depends on the clock, so it expires on its own
+by_time = cached(_cache, None, ttl=300)                          # pattern cycles arrive every few hours
 limiter = RateLimiter(settings.rate_limit) if settings.rate_limit > 0 else None
 
 _housekeeping_lock = threading.Lock()
@@ -65,6 +83,10 @@ def housekeeping() -> None:
     (The web tier does neither: the ingest job does.)"""
     if settings.role != "all" or not _housekeeping_lock.acquire(blocking=False):
         return
+    try:
+        verify.update(archive, settings, MODELS)             # before the prune: record what the runs said about each station
+    except Exception:
+        pass
     try:
         rollup.post_ingest(archive, hist, settings.retention_days, settings.rollup_days)
     except Exception:
@@ -78,12 +100,44 @@ def _on_new_runs() -> None:
     threading.Thread(target=housekeeping, daemon=True).start()
 
 
+def prewarm() -> None:
+    """After every dataset load: fill the caches for what the first visitor asks for (the default Outlook view and the
+    run-over-run comparison behind it), so that visitor does not pay for building it. Never raises."""
+    try:
+        d = svc.dataset
+        if d is None:
+            return
+        metrics.METRICS.mark_ready()
+        if cache is not None:
+            cache.purge(svc.version())
+        hist.states()
+        pm = hist.previous_models(d.runs, 24)
+        for keys in pm or ():
+            hist.dataset_for(keys)
+        if cache is not None:
+            default = dict(start=1, end=d.horizon, threshold=3.0, tt=12.0, orog=1.0, weight="run", level="mid", models="")
+            meta()
+            outlook(**default)
+            for region in geo.REGIONS:               # a region no stored run covers yet has nothing to warm
+                try:
+                    frames(metric="median", region=region, **{k: v for k, v in default.items() if k != "threshold"})
+                except HTTPException:
+                    pass
+            for rid in RESORT_IDS:                  # the default tab of every resort page, so clicking through resorts is instant
+                if rid in d.locs:
+                    resort(rid=rid, **default)
+            changes(**default)                      # last and slowest: the run history; the states it builds stay memoised for later reloads
+    except Exception:
+        pass
+
+
 svc.ingestor.on_new = _on_new_runs
+svc.after_reload = prewarm
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    svc.start()
+    svc.start(background=settings.role == "web")
     threading.Thread(target=housekeeping, daemon=True).start()       # also backfills rollups for runs stored before this existed
     if RADAR_ON:
         radar.schedule()
@@ -102,6 +156,12 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Rockies snow outlook", lifespan=lifespan)
+
+
+@app.exception_handler(EgressPaused)
+async def _reads_paused(request, exc):
+    """The read budget for this month or day is spent (app/egress.py): say so instead of failing with a 500."""
+    return JSONResponse({"detail": {"paused": True, "reason": str(exc)}}, status_code=503, headers={"Retry-After": "3600"})
 app.add_middleware(GZipMiddleware, minimum_size=20000)
 
 
@@ -117,11 +177,15 @@ async def revalidate_static(request, call_next):
 if limiter is not None:
     add_rate_limit(app, limiter)
 
+
+metrics.add_measurement(app)       # last, so it is outermost: it also times the rate limiter and the compression layer
+
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 app.include_router(make_router(radar, refresh_guard))
 
 WeightMode = Literal["run", "model"]
 Level = Literal["base", "mid", "top"]
+Region = Literal["rockies", "california"]          # the map grids, see app/geo.py
 RESORT_IDS = [r["id"] for r in RESORTS]
 LOC_IDS = [r["id"] for r in LOCS]
 MODEL_IDS = [m["id"] for m in MODELS]
@@ -212,6 +276,11 @@ def page_pattern():
     return _pg("pattern.html")
 
 
+@app.get("/performance", include_in_schema=False)
+def page_performance():
+    return _pg("performance.html")
+
+
 @app.get("/method", include_in_schema=False)
 def page_method():
     return _pg("method.html")
@@ -285,48 +354,72 @@ def healthz():
     return {"ok": True}
 
 
-_status_cache: dict = {"t": 0.0, "v": None}
-STATUS_TTL_S = 15
-
-
 @app.get("/api/status")
-def status():
-    """The loading/health JSON every page polls. On a public deployment it is trimmed (app/security.py) and shared for a few
-    seconds, since every open browser tab asks once a minute and each answer costs several archive queries."""
-    if not settings.public:
-        return _status_payload()
-    now = time.monotonic()
-    if _status_cache["v"] is None or now - _status_cache["t"] > STATUS_TTL_S:
-        _status_cache.update(t=now, v=public_status(_status_payload()))
-    return _status_cache["v"]
+def status(detail: bool = False):
+    """The loading/health JSON every page polls. On a public deployment it is trimmed (app/security.py). It is built fresh each
+    time (so the loading screen shows real progress) and, by default, from memory only: no database query, because every open
+    tab polls it every couple of seconds while the site loads. `?detail=1` adds the archive counts, usage and recent requests
+    (the Method page asks for them); those come from the archive's own short-lived read memo on the web tier."""
+    st = _status_payload(detail)
+    return public_status(st) if settings.public else st
 
 
-def _status_payload() -> dict:
+@app.get("/api/metrics", dependencies=[Depends(metrics_guard)])
+def metrics_report():
+    """Per-route latency (p50 / p95 / max over the last requests), database time, cache hit rate, dataset age, and how long the
+    process took to load its first dataset. Guarded like the refresh routes (see app/security.py); never cached."""
+    snap = metrics.METRICS.snapshot()
+    d = svc.dataset
+    snap["cache"] = cache.stats() if cache is not None else None
+    snap["dataset"] = None if d is None else {"built_at": d.built_at, "age_s": round(time.time() - d.built_at, 1), "horizon": d.horizon,
+                                              "runs": {m: i["init_utc"] for m, i in d.runs.items()}}
+    snap["state"] = svc.state
+    snap["archive_read_ttl_s"] = archive.read_ttl
+    memo, disk = archive.__dict__.get("_run_memo"), archive.__dict__.get("payload_cache")
+    snap["egress"] = {**EGRESS.snapshot(), "reads_paused": EGRESS.paused(),
+                      "run_memo_mb": round((memo.size if memo else 0) / 1e6, 1),
+                      "payload_cache_mb": None if disk is None else round(disk.size / 1e6, 1)}
+    return JSONResponse(snap, headers={"Cache-Control": "no-store"})
+
+
+def _status_payload(detail: bool = True) -> dict:
     ing = svc.ingestor
     last = max((svc.dataset.runs[m]["init_utc"] for m in svc.dataset.runs), default=None) if svc.dataset else None
-    return {
+    paused = EGRESS.paused()
+    base = {
         "state": svc.state, "ready": svc.dataset is not None, "offline": OFFLINE,
         "role": settings.role, "can_refresh": refresh_mode(settings) == "open" and not OFFLINE,
-        "progress": ing.progress, "error": ing.last_error or svc.error,
+        "progress": svc.progress if svc.loading else ing.progress, "error": ing.last_error or svc.error,
         "ingest": {"state": ing.state, "last_check": ing.last_check, "next_check": ing.next_check,
                    "poll_s": ing.poll_s, "cooldown_s": svc.client.cooldown_s()},
         "runs": {m: {"name": MODEL_NAME[m], "short": next(x["short"] for x in MODELS if x["id"] == m),
                      "init_utc": i["init_utc"], "fetched_at": i["fetched_at"]}
                  for m, i in (svc.dataset.runs.items() if svc.dataset else [])},
-        "archive": archive.summary(), "usage": archive.usage(24), "recent": archive.recent(12),
-        "cycles": len(hist.states()), "latest_init": last,
+        "latest_init": last, "reads_paused": paused,
         "radar": {"on": RADAR_ON, "state": radar.state, "error": radar.error},
         "refresh": REFRESH,
         "pattern": {"on": PATTERN_ON, "state": pattern.state, "error": pattern.error, "progress": pattern.progress,
                     "next_check": pattern.next_check},
-        "hrrr": {"on": HRRR_ON, "state": hrrr.state, "progress": hrrr.progress, "error": hrrr.last_error, "next_check": hrrr.next_check,
-                 **archive.hrrr_summary()},
-        "snotel": {"on": SNOTEL_ON, "last_ok": snotel.last_ok, "error": snotel.last_error, "next_try": snotel.next_try,
-                   "stations": len({a["triplet"] for a in snotel.assignment().values()}), **archive.obs_summary()},
     }
+    if not detail:
+        return base
+    return {**base,
+            "archive": archive.summary(), "usage": archive.usage(24), "recent": archive.recent(12), "cycles": len(hist.states()),
+            "hrrr": {"on": HRRR_ON, "state": hrrr.state, "progress": hrrr.progress, "error": hrrr.last_error, "next_check": hrrr.next_check,
+                     **archive.hrrr_summary()},
+            "snotel": {"on": SNOTEL_ON, "last_ok": snotel.last_ok, "error": snotel.last_error, "next_try": snotel.next_try,
+                       "stations": len({a["triplet"] for a in snotel.assignment().values()}), **archive.obs_summary()}}
+
+
+@app.get("/api/resorts")
+def resort_list():
+    """The resorts a visitor can scope the site to, grouped by state. Reads only the static registry, so it answers while the
+    forecast archive is still loading: the picker on first visit does not wait for data."""
+    return picker_payload()
 
 
 @app.get("/api/meta")
+@by_dataset
 def meta():
     d = ds()
     rd0 = d.locs[RESORT_IDS[0]]
@@ -334,13 +427,13 @@ def meta():
     return {
         "dates": [x.isoformat() for x in d.dates], "horizon": d.horizon,
         "models": [{"id": m["id"], "name": m["name"], "short": m["short"], "members": members[m["name"]]} for m in MODELS],
-        "members": members, "resorts": RESORTS, "points": [p for p in POINTS if p["id"] in d.locs],
+        "members": members, "resorts": [r for r in RESORTS if r["id"] in d.locs], "points": [p for p in POINTS if p["id"] in d.locs],
         "levels": list(LEVELS),
         "runs": {m: {"name": MODEL_NAME[m], "init_utc": i["init_utc"], "fetched_at": i["fetched_at"]} for m, i in d.runs.items()},
         "params": {"snow_max_temp_f": stats.SNOW_MAX_TEMP_F, "lapse_f_per_1000ft": round(stats.LAPSE_F_PER_M * 304.8, 2),
                    "ratio": {"base": stats.RATIO_BASE, "slope": stats.RATIO_SLOPE, "ref_f": stats.RATIO_REF_F,
                              "min": stats.RATIO_MIN, "max": stats.RATIO_MAX}},
-        "i70": I70, "bounds": geo.BOUNDS, "radius_km": geo.RADIUS_KM, "built_at": d.built_at,
+        "i70": I70, "bounds": geo.BOUNDS, "regions": geo.REGIONS, "radius_km": geo.RADIUS_KM, "built_at": d.built_at,
     }
 
 
@@ -350,6 +443,7 @@ def _lite(s: dict, horizon: int) -> dict:
 
 
 @app.get("/api/outlook")
+@by_dataset
 def outlook(start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1, le=N_DAYS),
             threshold: float = Query(3.0, gt=0, le=60), tt: float = Query(12.0, gt=0, le=200),
             orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightMode = "run", level: Level = "mid", models: str = ""):
@@ -372,6 +466,7 @@ def outlook(start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=
 
 
 @app.get("/api/resort/{rid}")
+@by_dataset
 def resort(rid: str, start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1, le=N_DAYS),
            threshold: float = Query(3.0, gt=0, le=60), tt: float = Query(12.0, gt=0, le=200),
            orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightMode = "run", level: Level = "mid", models: str = ""):
@@ -397,6 +492,7 @@ def resort(rid: str, start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_
 
 
 @app.get("/api/snowline/{rid}")
+@by_dataset
 def snowline(rid: str, start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1, le=N_DAYS),
              orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightMode = "run", level: Level = "mid", models: str = ""):
     """Rain/snow line by day, and snow at base / mid / summit. Temperature at any elevation is the stored mid-mountain value
@@ -440,6 +536,7 @@ def snowline(rid: str, start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(
 
 
 @app.get("/api/models/{rid}")
+@by_dataset
 def models_one(rid: str, start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1, le=N_DAYS),
                threshold: float = Query(3.0, gt=0, le=60), tt: float = Query(12.0, gt=0, le=200),
                orog: float = Query(1.0, ge=0.5, le=2.0), level: Level = "mid"):
@@ -476,19 +573,23 @@ def models_one(rid: str, start: int = Query(1, ge=1, le=N_DAYS), end: int = Quer
 
 
 @app.get("/api/field")
+@by_dataset
 def field(metric: Literal["median", "mean", "p_total_ge", "p_any_ge"] = "median",
           start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1, le=N_DAYS),
           threshold: float = Query(3.0, gt=0, le=60), tt: float = Query(12.0, gt=0, le=200),
-          orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightMode = "run", level: Level = "mid", models: str = ""):
+          orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightMode = "run", level: Level = "mid", models: str = "",
+          region: Region = "rockies"):
     d, ms = ds(), model_set(models)
-    sums = _summaries(d, LOC_IDS, start, end, threshold, tt, orog, weight, level, ms)
+    sums = _summaries(d, [i for i in LOC_IDS if LOC_BY_ID[i]["region"] == region], start, end, threshold, tt, orog, weight, level, ms)
+    if not sums:
+        raise HTTPException(404, "no forecast data for this region yet")
     pts, vals = [], {}
     for lid, s in sums.items():
         v = {"median": s["total"]["p50"], "mean": s["total"]["mean"], "p_total_ge": s["p_total_ge"], "p_any_ge": s["p_any_ge"]}[metric]
         loc = LOC_BY_ID[lid]
         pts.append((loc["lat"], loc["lon"], v))
         vals[lid] = v
-    g = geo.idw_field(pts)
+    g = geo.idw_field(pts, region=region)
     g.pop("dist_km", None)                       # not needed by the page; keeps the response small
     finite = [v for v in g["values"] if v is not None]
     g["min"], g["max"] = (min(finite), max(finite)) if finite else (0, 1)
@@ -497,10 +598,11 @@ def field(metric: Literal["median", "mean", "p_total_ge", "p_any_ge"] = "median"
 
 
 @app.get("/api/frames")
+@by_dataset
 def frames(metric: Literal["median", "mean", "p_total_ge"] = "median",
            start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1, le=N_DAYS),
            tt: float = Query(12.0, gt=0, le=200), orog: float = Query(1.0, ge=0.5, le=2.0),
-           weight: WeightMode = "run", level: Level = "mid", models: str = ""):
+           weight: WeightMode = "run", level: Level = "mid", models: str = "", region: Region = "rockies"):
     """Accumulated snow since the start of the window, at the end of every half day (AM = 00-12, PM = 12-24 local).
     Each member is accumulated first and the quantile is taken across members after, so the map at any step is the
     same joint-distribution number the totals use. Values are packed as little-endian uint16 (`scale` per unit)."""
@@ -516,6 +618,8 @@ def frames(metric: Literal["median", "mean", "p_total_ge"] = "median",
     coords, rows, ids = [], [], []
     for lid, rd in d.locs.items():
         loc = LOC_BY_ID[lid]
+        if loc["region"] != region:                  # each grid blends only the points that lie on it
+            continue
         keep = np.ones(len(rd.model_idx), bool) if ms is None else np.isin(rd.model_idx, list(ms))
         if not keep.any():
             raise HTTPException(422, "no runs left after filtering models")
@@ -534,8 +638,10 @@ def frames(metric: Literal["median", "mean", "p_total_ge"] = "median",
             row.append(stats.wquantile(col, w, 0.5) if metric == "median" else stats.wmean(col, w) if metric == "mean"
                        else stats.wprob(col >= tt, valid, w))
         coords.append((loc["lat"], loc["lon"])); rows.append(row); ids.append(lid)
+    if not rows:                                      # e.g. a resort added to the registry that no stored run has data for yet
+        raise HTTPException(404, "no forecast data for this region yet")
     vals = np.array(rows, dtype=float)
-    g = geo.idw_frames(coords, vals)
+    g = geo.idw_frames(coords, vals, region=region)
     packed = np.where(np.isnan(g["frames"]), 65535, np.clip(np.round(g["frames"] * scale), 0, 65534)).astype("<u2")
     alpha = g.pop("alpha")
     g.pop("frames")
@@ -547,6 +653,7 @@ def frames(metric: Literal["median", "mean", "p_total_ge"] = "median",
 
 
 @app.get("/api/members/{rid}")
+@by_dataset
 def members(rid: str, start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1, le=N_DAYS),
             threshold: float = Query(3.0, gt=0, le=60), orog: float = Query(1.0, ge=0.5, le=2.0),
             level: Level = "mid", models: str = ""):
@@ -559,6 +666,7 @@ def members(rid: str, start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N
 
 
 @app.get("/api/example/{rid}")
+@by_dataset
 def example(rid: str, day: int | None = Query(None, ge=1, le=N_DAYS), orog: float = Query(1.0, ge=0.5, le=2.0)):
     """Hour-by-hour worked example for the ensemble member whose horizon total is closest to the median."""
     d = ds()
@@ -589,6 +697,7 @@ def example(rid: str, day: int | None = Query(None, ge=1, le=N_DAYS), orog: floa
 
 
 @app.get("/api/audit")
+@by_dataset
 def audit(start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1, le=N_DAYS),
           threshold: float = Query(3.0, gt=0, le=60), tt: float = Query(12.0, gt=0, le=200),
           orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightMode = "run", level: Level = "mid", models: str = ""):
@@ -603,6 +712,7 @@ def audit(start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1,
 
 
 @app.get("/api/changes")
+@by_dataset_and_db
 def changes(start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1, le=N_DAYS),
             threshold: float = Query(3.0, gt=0, le=60), tt: float = Query(12.0, gt=0, le=200),
             orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightMode = "run", level: Level = "mid", models: str = ""):
@@ -612,13 +722,14 @@ def changes(start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=
     st = hist.states()
     spark = {}
     for rid in RESORT_IDS:
-        sr = hist.series(d, rid, start, end, threshold, tt, orog, weight, 24, level, ms)
+        sr = hist.series(d, rid, start, end, threshold, tt, orog, weight, 24, level, ms, only=RESORT_IDS)    # every resort: one dataset per state, shared
         spark[rid] = [{"t": c["t"], "p50": (c["total"] or {}).get("p50")} for c in sr["cycles"]]
     return {"dod": dod, "spark": spark, "stored": len(st), "first_init": st[0]["init"] if st else None,
             "last_init": st[-1]["init"] if st else None, "poll_s": svc.ingestor.poll_s}
 
 
 @app.get("/api/changes/{rid}")
+@by_dataset_and_db
 def changes_one(rid: str, start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1, le=N_DAYS),
                 threshold: float = Query(3.0, gt=0, le=60), tt: float = Query(12.0, gt=0, le=200),
                 orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightMode = "run", level: Level = "mid", models: str = ""):
@@ -633,6 +744,7 @@ def changes_one(rid: str, start: int = Query(1, ge=1, le=N_DAYS), end: int = Que
 
 
 @app.get("/api/rollup/{rid}")
+@by_dataset_and_db
 def rollup_one(rid: str, span: Literal["d5", "full"] = "full", days: int = Query(120, ge=1, le=400)):
     """Daily history of one resort's headline forecast (window snow total, inches), one row per local day.
     Rows come from app/rollup.py and outlive the pruned full runs, so this reaches back months. Default-view numbers only
@@ -645,6 +757,7 @@ def rollup_one(rid: str, span: Literal["d5", "full"] = "full", days: int = Query
 
 
 @app.get("/api/hourly/{rid}")
+@hourly_cache
 def hourly_one(rid: str, orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightMode = "run", level: Level = "mid", models: str = "",
                threshold: float = Query(3.0, gt=0, le=60)):
     """Hour by hour for today and the next four days, from the stored ensemble: temperature and chance of precipitation per
@@ -682,6 +795,7 @@ def hourly_one(rid: str, orog: float = Query(1.0, ge=0.5, le=2.0), weight: Weigh
 
 # ---------- HRRR short range ----------
 @app.get("/api/hrrr/{rid}")
+@by_dataset_and_db
 def hrrr_one(rid: str, orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightMode = "run", level: Level = "mid", models: str = ""):
     """HRRR's own snowfall for the next 48 hours at the nearest 3 km cell, and how it sits against the ensemble on the days
     the run covers completely."""
@@ -737,7 +851,7 @@ def _verification(rid: str, obs: dict) -> dict:
         st = next((s for s in reversed(states) if s["t"] <= cut), None)
         if st is None:
             continue
-        dset = hist.dataset_for(st["models"])
+        dset = hist.dataset_for(st["models"], only=(rid,))
         rd = dset.locs.get(rid) if dset else None
         if rd is None or day not in dset.dates:
             continue
@@ -753,6 +867,7 @@ def _verification(rid: str, obs: dict) -> dict:
 
 
 @app.get("/api/observed/{rid}")
+@by_dataset_and_db
 def observed(rid: str, days: int = Query(30, ge=7, le=120)):
     if rid not in BY_ID:
         raise HTTPException(404, "unknown resort")
@@ -760,6 +875,19 @@ def observed(rid: str, days: int = Query(30, ge=7, le=120)):
     return {"resort": rid, **obs, "verification": _verification(rid, obs) if obs["station"] else None,
             "status": {"on": SNOTEL_ON, "last_ok": snotel.last_ok, "error": snotel.last_error, "next_try": snotel.next_try,
                        "stored_rows": archive.obs_summary()["rows"]}}
+
+
+# ---------- model performance (scored by the ingest job against SNOTEL gauges; see app/verify.py) ----------
+@app.get("/api/performance")
+@by_time
+def performance(window: Literal["14d", "30d", "season"] = "30d", region: str = Query("all", max_length=12)):
+    """The stored scoreboard for one window and region: per lead (1, 5, 10, 15 days ahead) each model's amount error, probability
+    score, storm timing and suggested weight, plus the rolling error, the recent storms and the day-alignment check. Reads one
+    stored document; nothing is computed here, and nothing is fetched."""
+    out = verify.view(archive.kv_get(verify.SUMMARY_KEY), window, region, len(STATIONS))
+    if out is None:
+        raise HTTPException(404, "unknown region")
+    return out
 
 
 # ---------- pressure pattern (GEFS ensemble mean, day 0 to 15) ----------
@@ -771,6 +899,7 @@ def _pattern():
 
 
 @app.get("/api/pattern/meta")
+@by_time
 def pattern_meta():
     d = _pattern()
     init = datetime.fromtimestamp(float(d["init"][0]), timezone.utc)
@@ -785,6 +914,7 @@ def pattern_meta():
 
 
 @app.get("/api/pattern/frames")
+@by_time
 def pattern_frames(layer: str = Query("z500")):
     """One layer for every 6-hourly step (analysis to day 16) as little-endian uint16: value = packed / scale - offset, 65535 = missing."""
     if layer not in pat.LAYERS:
@@ -799,6 +929,7 @@ def pattern_frames(layer: str = Query("z500")):
 
 
 @app.get("/api/pattern/tracks")
+@by_time
 def pattern_tracks():
     """Surface lows in the ensemble-mean field, linked through time. points are [hour, lat, lon, hPa]; beyond `reliable_hours` the
     mean is too smoothed for a track to be more than a hint."""
@@ -807,16 +938,23 @@ def pattern_tracks():
 
 
 @app.get("/api/pattern/point")
-def pattern_point(lat: float = Query(39.5, ge=20, le=65), lon: float = Query(-106.0, ge=-170, le=-60)):
-    """Ensemble-mean series at one place for the Colorado readout, with the Outlook's mean daily snow for the same dates."""
+@by_time
+def pattern_point(lat: float = Query(39.5, ge=20, le=65), lon: float = Query(-106.0, ge=-170, le=-60), resorts: str = Query("", max_length=400)):
+    """Ensemble-mean series at one place for the readout, with the Outlook's mean daily snow for the same dates.
+    `resorts` (comma-separated ids) limits that snow average to the visitor's chosen resorts; empty means every resort."""
+    want = [x for x in resorts.split(",") if x]
+    bad = [x for x in want if x not in BY_ID]
+    if bad:
+        raise HTTPException(422, f"unknown resort: {bad[0]}")
     d = _pattern()
     out = pat.point_series(d, lat, lon % 360.0)
     out["hours"] = [int(x) for x in d["hours"]]
     out["init_utc"] = int(float(d["init"][0]))
     snow = None
-    if svc.dataset is not None and svc.dataset.horizon:
-        ds_ = svc.dataset
-        sums = _summaries(ds_, RESORT_IDS, 1, ds_.horizon, SNOW_DAY_IN, 12.0, 1.0, "model")
+    ds_ = svc.dataset
+    # none of the chosen resorts may have stored data yet (a resort added to the registry since the last run): then there is no snow line
+    sums = _summaries(ds_, want or RESORT_IDS, 1, ds_.horizon, SNOW_DAY_IN, 12.0, 1.0, "model") if ds_ is not None and ds_.horizon else {}
+    if sums:
         per_day = np.array([[np.nan if v is None else v for v in s["daily"]["median"][:ds_.horizon]] for s in sums.values()], dtype=float)
         snow = {"dates": [x.isoformat() for x in ds_.dates[:ds_.horizon]],
                 "median_in": [None if np.isnan(v) else round(float(v), 2) for v in np.nanmean(per_day, axis=0)]}

@@ -32,6 +32,12 @@ CREATE TABLE IF NOT EXISTS snow.rollup_daily (
     p10 DOUBLE PRECISION, p50 DOUBLE PRECISION, p90 DOUBLE PRECISION, mean DOUBLE PRECISION, p_total_ge DOUBLE PRECISION,
     PRIMARY KEY (day, point_id, span)
 );
+CREATE TABLE IF NOT EXISTS snow.fcst_station_daily (
+    model TEXT NOT NULL, station TEXT NOT NULL, target_day TEXT NOT NULL, lead_d BIGINT NOT NULL,
+    init_utc BIGINT NOT NULL, lead_h DOUBLE PRECISION NOT NULL, n_members BIGINT NOT NULL,
+    mean DOUBLE PRECISION, p10 DOUBLE PRECISION, p50 DOUBLE PRECISION, p90 DOUBLE PRECISION, p_ge10 DOUBLE PRECISION, p_ge25 DOUBLE PRECISION, p_ge50 DOUBLE PRECISION,
+    PRIMARY KEY (model, station, target_day, lead_d)
+);
 
 -- ---------------------------------------------------------------- roles (no password yet: they cannot log in until you set one)
 DO $$
@@ -93,6 +99,11 @@ DROP POLICY IF EXISTS web_read ON snow.rollup_daily;
 CREATE POLICY web_read ON snow.rollup_daily FOR SELECT TO web_ro USING (true);
 DROP POLICY IF EXISTS ingest_all ON snow.rollup_daily;
 CREATE POLICY ingest_all ON snow.rollup_daily FOR ALL TO snow_ingest USING (true) WITH CHECK (true);
+ALTER TABLE snow.fcst_station_daily ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS web_read ON snow.fcst_station_daily;
+CREATE POLICY web_read ON snow.fcst_station_daily FOR SELECT TO web_ro USING (true);
+DROP POLICY IF EXISTS ingest_all ON snow.fcst_station_daily;
+CREATE POLICY ingest_all ON snow.fcst_station_daily FOR ALL TO snow_ingest USING (true) WITH CHECK (true);
 
 -- ---------------------------------------------------------------- storage bucket (Supabase only)
 DO $$

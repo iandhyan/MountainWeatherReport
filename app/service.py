@@ -78,15 +78,20 @@ def pick(rd: LocData, level: str = "mid", models=None):
     return snow, idx
 
 
-def assemble(runs: dict[str, dict[str, dict]], run_info: dict | None = None, full: bool = True) -> Dataset | None:
-    """runs[model_id][location_id] = API payload. Returns None if nothing usable.
+def assemble(runs: dict[str, dict[str, dict]], run_info: dict | None = None, full: bool = True,
+             only: frozenset | set | None = None) -> Dataset | None:
+    """runs[model_id][location_id] = API payload. Returns None if nothing usable. `only` limits the build to those location ids
+    (the history views need just the resorts, which is a third of the points and so a third of the decoding).
     `runs[model_id]` may be a LazyRun: payloads are then decoded one at a time and not kept, which is what keeps the peak
     memory of a web process well under the size of all decoded payloads together."""
     # pass 1: the first hour of every payload and the union of all their hours (no payload is kept)
     starts, master = [], np.array([], dtype="datetime64[h]")
     for by in runs.values():
+        times_of = getattr(by, "times", None)             # a LazyRun reads just the time axis without decoding the whole payload
         for lid in by:
-            t = np.array(by[lid]["hourly"]["time"], dtype="datetime64[h]")
+            if only is not None and lid not in only:
+                continue
+            t = np.array(times_of(lid) if times_of else by[lid]["hourly"]["time"], dtype="datetime64[h]")
             starts.append(t[0])
             master = np.union1d(master, t)
     if not starts:
@@ -100,6 +105,8 @@ def assemble(runs: dict[str, dict[str, dict]], run_info: dict | None = None, ful
 
     locs: dict[str, LocData] = {}
     for loc in LOCS:
+        if only is not None and loc["id"] not in only:
+            continue
         parts, midx, grid = [], [], None
         for k, m in enumerate(MODELS):
             p = runs.get(m["id"], {}).get(loc["id"])
@@ -227,24 +234,32 @@ def audit(ds: Dataset, deterministic: dict | None) -> dict:
 class Service:
     """Owns the archive, the poller and the current dataset. Reads never touch the network."""
 
-    def __init__(self, archive: Archive, offline: bool = False, poll: bool = True, watch_s: float = 0):
+    def __init__(self, archive: Archive, offline: bool = False, poll: bool = True, watch_s: float = 0, extra_locs=()):
         """`watch_s` > 0: a process that never ingests (the web tier) re-checks the archive that long between looks for a newer
-        run, because another process (the ingest job) is the one adding them."""
+        run, because another process (the ingest job) is the one adding them. `extra_locs`: further points to fetch and store (the
+        SNOTEL verification stations); they are not in LOCS, so they never become part of the dataset."""
         self.archive = archive
+        self._dataset_ids = [loc["id"] for loc in LOCS]            # what assemble() reads from a run; extra_locs never reach the dataset
         self.client = Client(archive, offline=offline)
-        self.ingestor = Ingestor(archive, self.client, LOCS, on_new=self.reload)
+        self.ingestor = Ingestor(archive, self.client, list(LOCS) + list(extra_locs), on_new=self.reload)
         self.offline, self.poll, self.watch_s = offline, poll, watch_s
         self.dataset: Dataset | None = None
         self.error: str | None = None
+        self.loading = False                        # the first dataset is being built in the background (start(background=True))
+        self.progress = {"done": 0, "total": 0, "label": ""}   # what reload() is doing, for the loading screen
+        self.after_reload = None                    # optional callable, run in its own thread after every successful reload
         self._lock = threading.Lock()
         self._stop = threading.Event()
 
     # ---- lifecycle ----
-    def start(self) -> None:
-        try:
-            self.reload()
-        except Exception as e:                      # archive unreachable at startup: come up empty, the watcher keeps trying
-            self.error = f"{type(e).__name__}: {e}"
+    def start(self, background: bool = False) -> None:
+        """`background=True` returns at once and builds the first dataset in a thread, so the web server answers (page shell,
+        /healthz, a status with real progress) while the archive is read. Requests that need data get 503 until it is ready."""
+        if background:
+            self.loading = True
+            threading.Thread(target=self._initial_load, daemon=True).start()
+        else:
+            self._initial_load()
         if self.poll and not self.offline:
             self.ingestor.start()
             threading.Thread(target=self._deterministic_later, daemon=True).start()
@@ -252,8 +267,21 @@ class Service:
             self._stop.clear()
             threading.Thread(target=self._watch, daemon=True).start()
 
+    def _initial_load(self) -> None:
+        try:
+            self.reload()
+        except Exception as e:                      # archive unreachable at startup: come up empty, the watcher keeps trying
+            self.error = f"{type(e).__name__}: {e}"
+        finally:
+            self.loading = False
+
     def stop(self) -> None:
         self._stop.set()
+
+    def version(self):
+        """Identity of the loaded dataset (None before there is one); response caches are valid only for one version."""
+        ds = self.dataset
+        return None if ds is None else (ds.built_at, tuple(sorted((m, i["key"]) for m, i in ds.runs.items())))
 
     def newer_run_stored(self) -> bool:
         """True when the archive holds a different newest run for any model than the loaded dataset was built from."""
@@ -268,6 +296,8 @@ class Service:
     def _watch(self) -> None:
         while not self._stop.wait(self.watch_s if self.dataset else min(self.watch_s, 30)):
             try:
+                if self.loading:                    # the first load is still running: do not build a second dataset beside it
+                    continue
                 if self.newer_run_stored():
                     self.reload()
                 self.error = None
@@ -285,6 +315,10 @@ class Service:
     def state(self) -> str:
         if self.dataset:
             return "ready"
+        if self.loading:
+            return "loading"
+        if self.error:
+            return "error"
         return "loading" if self.ingestor.state in ("idle", "checking") and not self.ingestor.last_error else "error"
 
     def latest_run(self, model_id: str) -> dict | None:
@@ -297,17 +331,27 @@ class Service:
     def reload(self) -> None:
         with self._lock:
             runs, info = {}, {}
-            for m in MODELS:
+            total = len(MODELS) + 1
+            for i, m in enumerate(MODELS):
+                self.progress = {"done": i, "total": total, "label": f"Reading {m['name']}"}
                 r = self.latest_run(m["id"])
                 if r:
-                    runs[m["id"]] = self.archive.get_run_lazy(m["id"], r["run_key"])
+                    # only the points the dataset is built from (the resorts), not the gauge points beside them; a run read
+                    # before is already held by the archive's run memo, so a reload costs one model's run, not six
+                    runs[m["id"]] = self.archive.get_run_lazy(m["id"], r["run_key"], self._dataset_ids)
                     info[m["id"]] = {"key": r["run_key"], "init_utc": r["init_utc"], "fetched_at": r["fetched_at"],
                                      "name": m["name"]}
+            self.progress = {"done": len(MODELS), "total": total, "label": "Building the forecast tables"}
             ds = assemble(runs, info, full=True)
             if ds is None:
                 return
             ds.audit = audit(ds, self._deterministic(ds, fetch=False))
             self.dataset = ds
+            self.error = None
+            self.progress = {"done": total, "total": total, "label": "Ready"}
+        cb = self.after_reload
+        if cb is not None:
+            threading.Thread(target=cb, daemon=True).start()
 
     # ---- one-time deterministic precipitation check (stored once, never refetched) ----
     def _deterministic(self, ds: Dataset, fetch: bool = False) -> dict | None:

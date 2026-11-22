@@ -449,7 +449,12 @@ class RadarService:
             self._load_manifest()
         base = {"state": self.state, "error": self.error, "progress": self.progress,
                 "resorts": [{"id": r["id"], "name": r["name"], "lat": r["lat"], "lon": r["lon"]} for r in RESORTS]}
-        return {**(self._manifest or {"frames": []}), **base}
+        m = self._manifest or {"frames": []}
+        if getattr(self.store, "file_path", None) is not None and m.get("frames"):
+            # the manifest was written by the ingest job with the bucket's URLs; this machine serves the frames itself (from its disk,
+            # fetched from the bucket once), so a visitor's browser never costs the bucket a download
+            m = {**m, "frames": [{**f, "url": f"{PREFIX}/frames/{f['url'].rsplit('/', 1)[-1]}"} for f in m["frames"]]}
+        return {**m, **base}
 
 
 # ---- FastAPI ------------------------------------------------------------------------------
@@ -468,11 +473,17 @@ def make_router(service: RadarService, refresh_guard=None):
     def frame(name: str):
         if not FRAME_RE.match(name):
             raise HTTPException(404, "no such frame")
-        if not service.store.local:                    # frames live in a bucket: send the browser there
+        fetch = getattr(service.store, "file_path", None)
+        if fetch is not None:                          # a bucket behind a disk cache: serve the file from this machine
+            p = fetch(name)
+            if p is None:
+                raise HTTPException(404, "no such frame")
+        elif not service.store.local:                  # frames live in a bucket: send the browser there
             return RedirectResponse(service.store.public_url(name), status_code=307)
-        p = service.store.path(name)
-        if not p.exists():
-            raise HTTPException(404, "no such frame")
+        else:
+            p = service.store.path(name)
+            if not p.exists():
+                raise HTTPException(404, "no such frame")
         # filename embeds model + run, so the content never changes
         return FileResponse(p, media_type="image/png", headers={"Cache-Control": "public, max-age=86400, immutable"})
 

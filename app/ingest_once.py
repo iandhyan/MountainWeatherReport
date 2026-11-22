@@ -11,7 +11,8 @@ so running this twice in a row does almost nothing the second time):
     forecast       new ensemble runs from Open-Meteo                       -> archive
     hrrr           HRRR 48 h snowfall at every point                       -> archive
     snotel         completed SNOTEL days                                    -> archive
-    radar          model radar frames when a newer HRRR/GFS run exists     -> storage
+    verify         per-model station forecast snapshots + performance scores -> archive
+    radar         model radar frames when a newer HRRR/GFS run exists     -> storage
     pattern        a GEFS pressure-pattern cycle                            -> storage
     housekeeping   daily rollups, then prune old runs (SNOW_RETENTION_DAYS) -> archive
 
@@ -29,8 +30,8 @@ from .config import settings as default_settings
 
 NL = "\n"
 
-STEPS = ("forecast", "hrrr", "snotel", "radar", "pattern", "housekeeping")
-FAST = ("forecast", "hrrr", "snotel", "radar", "housekeeping")
+STEPS = ("forecast", "hrrr", "snotel", "verify", "radar", "pattern", "housekeeping")
+FAST = ("forecast", "hrrr", "snotel", "verify", "radar", "housekeeping")
 CRITICAL = ("forecast", "housekeeping")              # --lenient: other steps may fail without failing the job
 COOLDOWN_KEY = "rate_limit_until"
 
@@ -58,10 +59,16 @@ class Parts:
         return self._get("client", lambda: Client(self.archive))
 
     @property
+    def stations(self) -> list[dict]:
+        """The SNOTEL verification stations (each is also a forecast point); empty when SNOW_VERIFY_STATIONS_PER_RESORT=0."""
+        from .stations import station_points
+        return self._get("stations", lambda: station_points(self.s.verify_stations))
+
+    @property
     def ingestor(self):
         from .ingest import Ingestor
         from .resorts import LOCS
-        return self._get("ingestor", lambda: Ingestor(self.archive, self.client, LOCS))
+        return self._get("ingestor", lambda: Ingestor(self.archive, self.client, list(LOCS) + self.stations))
 
     @property
     def hrrr(self):
@@ -72,7 +79,7 @@ class Parts:
     @property
     def snotel(self):
         from .snotel import Snotel
-        return self._get("snotel", lambda: Snotel(self.archive, self.client))
+        return self._get("snotel", lambda: Snotel(self.archive, self.client, extra=[s["triplet"] for s in self.stations]))
 
     @property
     def radar(self):
@@ -123,6 +130,16 @@ def step_snotel(p: Parts, force: bool = False):
     return ("error", p.snotel.last_error) if p.snotel.last_error else ("ok", "up to date")
 
 
+def step_verify(p: Parts, force: bool = False):
+    """Keep what each new run said about each station's coming days, and refresh the model-performance summary."""
+    from . import verify
+    from .ingest import MODELS
+    out = verify.update(p.archive, p.s, MODELS)
+    if out.get("off"):
+        return "ok", "off (SNOW_VERIFY_STATIONS_PER_RESORT=0)"
+    return ("stored" if out["written"] else "have"), f"{out['written']} snapshot rows" + (", summary rebuilt" if out["summary"] else "")
+
+
 def step_radar(p: Parts, force: bool = False):
     r = p.radar.run_once(force)
     return {"built": "stored", "have": "have"}.get(r, "error"), p.radar.error if r == "error" else (
@@ -143,7 +160,7 @@ def step_housekeeping(p: Parts, force: bool = False):
     return "ok", f"{out['rolled']} rollup rows" + (f", pruned {pruned}" if pruned else "")
 
 
-HANDLERS = {"forecast": step_forecast, "hrrr": step_hrrr, "snotel": step_snotel, "radar": step_radar,
+HANDLERS = {"forecast": step_forecast, "hrrr": step_hrrr, "snotel": step_snotel, "verify": step_verify, "radar": step_radar,
             "pattern": step_pattern, "housekeeping": step_housekeeping}
 
 
@@ -190,11 +207,14 @@ def exit_code(results: list[dict], lenient: bool = False) -> int:
 
 
 def markdown_summary(results: list[dict], code: int, secs: float) -> str:
+    from .egress import METER
+    snap = METER.snapshot()["since_boot_mb"]
     icon = {"error": "[x]", "limited": "[wait]", "stored": "[ok]"}
     rows = NL.join(f"| {r['step']} | {icon.get(r['status'], '')} {r['status']} | {r['secs']}s | "
                      f"{r['detail'].replace('|', '/')[:200]} |" for r in results)
     return (f"### Ingest: {'failed' if code else 'ok'} in {secs:.0f}s" + NL + NL +
-            "| step | status | time | detail |" + NL + "|---|---|---|---|" + NL + rows + NL)
+            "| step | status | time | detail |" + NL + "|---|---|---|---|" + NL + rows + NL +
+            f"{NL}Read from Supabase: {snap.get('db', 0):.1f} MB database, {snap.get('storage', 0):.1f} MB storage{NL}")
 
 
 def parse_steps(args) -> tuple[str, ...]:
@@ -230,6 +250,9 @@ def main(argv=None, settings=None, parts: Parts | None = None) -> int:
     for r in results:
         print(f"{r['step']:<{width}}  {r['status']:<8} {r['secs']:>6.1f}s  {r['detail']}")
     code = exit_code(results, args.lenient)
+    from .egress import METER
+    snap = METER.snapshot()["since_boot_mb"]
+    print(f"read from Supabase this pass: {snap.get('db', 0):.1f} MB database, {snap.get('storage', 0):.1f} MB storage")
     print(f"done in {time.time() - t0:.1f}s -> exit {code}")
     if args.summary:
         try:

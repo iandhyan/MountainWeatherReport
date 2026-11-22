@@ -11,12 +11,17 @@ the newest run of each model with the run of the same model 24 h earlier, so bot
 from __future__ import annotations
 
 import threading
+from collections import OrderedDict
 from datetime import date
 
 from . import stats
 from .archive import Archive
 from .ingest import MODEL_NAME, MODELS
+from .resorts import RESORTS
 from .service import Dataset, assemble, pick
+
+
+_RESORT_IDS = frozenset(r["id"] for r in RESORTS)      # the history views only ever ask about resorts, never the extra map points
 
 
 def _lite(s: dict) -> dict:
@@ -25,10 +30,22 @@ def _lite(s: dict) -> dict:
 
 
 class History:
+    # What the memo may hold, counted in resorts-per-dataset (a dataset of all 16 resorts costs 16, one resort costs 1). This is the
+    # most the old all-resorts memo reached (40 states x 16 resorts), so asking for single resorts can never use more memory than before.
+    MEMO_MAX_LOCS = 40 * len(_RESORT_IDS)
+
     def __init__(self, archive: Archive):
         self.archive = archive
-        self._memo: dict[tuple, Dataset | None] = {}
+        self._memo: OrderedDict[tuple, Dataset | None] = OrderedDict()      # least recently used first
         self._lock = threading.Lock()
+
+    @staticmethod
+    def _scope(only) -> frozenset | None:
+        """None means every resort. Asking for all of them by name is the same thing, so both share one memo entry."""
+        if only is None:
+            return None
+        ids = frozenset(only) & _RESORT_IDS
+        return None if ids >= _RESORT_IDS else ids
 
     # ---- what is stored ----
     def states(self) -> list[dict]:
@@ -58,18 +75,32 @@ class History:
             i = j
         return out
 
-    def dataset_for(self, models: dict[str, str], memoize: bool = True) -> Dataset | None:
-        """Compact dataset (no hourly arrays) for one run per model. Archive rows never change, so memoised forever
-        (pass memoize=False for a one-off pass over many old states, e.g. the rollup backfill)."""
-        key = tuple(sorted(models.items()))
+    def dataset_for(self, models: dict[str, str], memoize: bool = True, only=None) -> Dataset | None:
+        """Compact dataset (no hourly arrays, resorts only) for one run per model. Archive rows never change, so an entry stays valid;
+        the memo is bounded (MEMO_MAX_LOCS) and drops the least recently used. (Pass memoize=False for a one-off pass over many old
+        states, e.g. the rollup backfill.)
+        `only` is the resort ids the caller will read (None = all). A view of one resort reads and decodes just that resort's
+        payloads instead of every resort's, and is served from a full dataset when one is already in memory."""
+        runs_key = tuple(sorted(models.items()))
+        scope = self._scope(only)
+        key = (runs_key, scope)
         with self._lock:
-            if key in self._memo:
-                return self._memo[key]
-        runs = {mid: self.archive.get_run_lazy(mid, rk) for mid, rk in models.items()}
-        ds = assemble(runs, {mid: {"key": rk} for mid, rk in models.items()}, full=False)
+            for k in ((key, (runs_key, None)) if scope is not None else (key,)):     # a full dataset answers any resort
+                if k in self._memo:
+                    self._memo.move_to_end(k)
+                    return self._memo[k]
+        wanted = _RESORT_IDS if scope is None else scope
+        # Always ask the archive for every resort of a run, not just the wanted ones: the archive keeps the compressed run in its
+        # shared memo (and on disk), so the next state, the next resort and the next caller read it from there. assemble() decodes
+        # only `wanted`, so asking for more costs one read of about half a megabyte, once, and no decoding.
+        runs = {mid: self.archive.get_run_lazy(mid, rk, _RESORT_IDS) for mid, rk in models.items()}
+        ds = assemble(runs, {mid: {"key": rk} for mid, rk in models.items()}, full=False, only=wanted)
         if memoize:
             with self._lock:
                 self._memo[key] = ds
+                self._memo.move_to_end(key)
+                while len(self._memo) > 1 and sum(len(k[1] or _RESORT_IDS) for k in self._memo) > self.MEMO_MAX_LOCS:
+                    self._memo.popitem(last=False)
         return ds
 
     # ---- windows by absolute date ----
@@ -111,7 +142,7 @@ class History:
         if not pm:
             return {"available": False, "reason": "no run stored from 24 hours earlier", "by_loc": {}}
         now_keys, prev_keys = pm
-        cur, prev = self.dataset_for(now_keys), self.dataset_for(prev_keys)
+        cur, prev = self.dataset_for(now_keys, only=loc_ids), self.dataset_for(prev_keys, only=loc_ids)
         if cur is None or prev is None:
             return {"available": False, "reason": "run not usable", "by_loc": {}}
         d1 = live.dates[max(1, start) - 1]
@@ -134,9 +165,11 @@ class History:
 
     # ---- evolution over stored states ----
     def series(self, live: Dataset, lid: str, start: int, end: int, threshold: float, tt: float, orog: float,
-               weight: str, limit: int = 40, level: str = "mid", models=None) -> dict:
+               weight: str, limit: int = 40, level: str = "mid", models=None, only=None) -> dict:
         """Window total and per-date mean for every stored state, on the live view's dates. The model set is the one in the
-        newest state; older states that lack any of those models are skipped, so every point has the same models."""
+        newest state; older states that lack any of those models are skipped, so every point has the same models.
+        Only this resort's payloads are read per state. A caller that asks about every resort in turn (the Changes page) passes
+        `only=` all of them, so each state is built once and shared instead of once per resort."""
         d1 = live.dates[max(1, start) - 1]
         d2 = live.dates[min(end, live.horizon, len(live.dates)) - 1]
         dates = [d for d in live.dates if d1 <= d <= d2]
@@ -151,7 +184,7 @@ class History:
                 uniq.append(st)
         rows = []
         for st in uniq[-limit:]:
-            ds = self.dataset_for(st["models"])
+            ds = self.dataset_for(st["models"], only=(lid,) if only is None else only)
             if ds is None:
                 continue
             s = self.window(ds, lid, d1, d2, threshold, tt, orog, weight, level, models)

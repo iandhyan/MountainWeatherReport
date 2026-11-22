@@ -48,6 +48,29 @@ def make_refresh_guard(settings):
     return guard
 
 
+def metrics_mode(settings) -> str:
+    """'closed' | 'token' | 'open'. Unlike the refresh routes this is read-only, so a token works on the web tier too."""
+    if settings.admin_token:
+        return "token"
+    return "closed" if settings.public else "open"
+
+
+def make_metrics_guard(settings):
+    """A FastAPI dependency for GET /api/metrics: latency numbers and cache internals are not for strangers. Public site
+    without SNOW_ADMIN_TOKEN: closed. With the token: `Authorization: Bearer <token>`. Local single-user app: open."""
+    mode = metrics_mode(settings)
+
+    def guard(request: Request) -> None:
+        if mode == "open":
+            return
+        if mode == "closed":
+            raise HTTPException(403, "Metrics are disabled on this deployment (set SNOW_ADMIN_TOKEN to enable them)")
+        got = request.headers.get("authorization", "")
+        if not hmac.compare_digest(got.encode(), f"Bearer {settings.admin_token}".encode()):
+            raise HTTPException(401, "Missing or wrong admin token", headers={"WWW-Authenticate": "Bearer"})
+    return guard
+
+
 # ---------------------------------------------------------------- status
 def public_status(st: dict) -> dict:
     """Same shape as /api/status with the internals blanked (the pages keep working; they read these keys)."""

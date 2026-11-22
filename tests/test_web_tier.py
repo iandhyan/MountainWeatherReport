@@ -182,3 +182,131 @@ def test_only_the_web_role_turns_the_cache_on(tmp_path):
     arch = lambda **env: open_archive(Settings.from_env({"SNOW_ARCHIVE": str(tmp_path / "x.db"), **env}))
     assert arch().runs_ttl == 0 and arch(SNOW_ROLE="ingest").runs_ttl == 0
     assert arch(SNOW_ROLE="web").runs_ttl == 60
+
+
+# ---------- loading in the background, so the page shell can answer while the archive is read ----------
+def test_background_start_returns_at_once_and_reports_loading_then_ready(tmp_path):
+    import threading
+    a = Archive(tmp_path / "a.db")
+    put_run(a, "k1", 1000)
+    svc = Service(a, offline=True, poll=False)
+    gate, real = threading.Event(), svc.reload
+
+    def slow_reload():
+        gate.wait(10)
+        real()
+
+    svc.reload = slow_reload
+    svc.start(background=True)
+    try:
+        assert svc.dataset is None and svc.loading and svc.state == "loading"
+        gate.set()
+        assert wait_for(lambda: svc.dataset is not None and not svc.loading)
+        assert svc.state == "ready" and svc.progress["label"] == "Ready" and svc.version() is not None
+    finally:
+        svc.stop()
+
+
+def test_background_load_failure_is_an_error_state_not_an_endless_spinner(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    svc = Service(a, offline=True, poll=False)
+
+    def broken():
+        raise RuntimeError("archive unreachable")
+
+    svc.reload = broken
+    svc.start(background=True)
+    assert wait_for(lambda: not svc.loading)
+    assert svc.state == "error" and "unreachable" in svc.error
+
+
+def test_the_dataset_version_changes_with_a_reload(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    put_run(a, "k1", 1000)
+    svc = Service(a, offline=True, poll=False)
+    assert svc.version() is None
+    svc.start()
+    v1 = svc.version()
+    time.sleep(0.01)
+    svc.reload()
+    assert svc.version() != v1
+
+
+def test_after_reload_callback_runs_in_its_own_thread(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    put_run(a, "k1", 1000)
+    svc = Service(a, offline=True, poll=False)
+    seen = []
+    svc.after_reload = lambda: seen.append(svc.dataset is not None)
+    svc.start()
+    assert wait_for(lambda: seen == [True])
+
+
+# ---------- the web tier's short-lived read memo ----------
+def counting(a):
+    n = {"q": 0}
+    real = a._q
+
+    def q(sql, params=()):
+        n["q"] += 1
+        return real(sql, params)
+
+    a._q = q
+    return n
+
+
+def test_read_memo_answers_repeat_reads_without_a_query(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    a.obs_put([("st", "2026-11-18", "SNWD", 12.0)])
+    a.read_ttl = 60.0
+    n = counting(a)
+    first = a.obs_series("st")
+    second = a.obs_series("st")
+    assert first == second and n["q"] == 1
+    a.summary(); a.summary()
+    assert n["q"] == 1 + 2                                            # summary runs its two queries once
+
+
+def test_read_memo_hands_out_copies(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    a.obs_put([("st", "2026-11-18", "SNWD", 12.0)])
+    a.read_ttl = 60.0
+    a.obs_series("st")["2026-11-18"]["SNWD"] = 999.0
+    assert a.obs_series("st")["2026-11-18"]["SNWD"] == 12.0
+
+
+def test_read_memo_is_off_by_default_so_the_all_in_one_app_sees_its_own_writes(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    assert a.read_ttl == 0.0
+    assert a.obs_series("st") == {}
+    a.obs_put([("st", "2026-11-18", "SNWD", 12.0)])
+    assert a.obs_series("st") == {"2026-11-18": {"SNWD": 12.0}}
+
+
+def test_web_role_turns_the_read_memo_on(tmp_path):
+    from types import SimpleNamespace
+    st = SimpleNamespace(db_url="", archive_path=tmp_path / "a.db", role="web", cache_ttl_s=60.0)
+    a = open_archive(st)
+    assert a.read_ttl == 60.0 and a.runs_ttl == 60.0
+
+
+# ---------- reading only the time axis of a stored payload, and building only some points ----------
+def test_lazy_run_times_match_a_full_decode(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    put_run(a, "k1", 1000)
+    run = a.get_run_lazy("ecmwf_ifs025", "ecmwf_ifs025-k1")
+    for pid in run:
+        assert run.times(pid) == run[pid]["hourly"]["time"]
+
+
+def test_assemble_can_be_limited_to_some_points(tmp_path):
+    from app.service import assemble
+    a = Archive(tmp_path / "a.db")
+    put_run(a, "k1", 1000)
+    runs = {m: a.get_run_lazy(m, f"{m}-k1") for m in ("ecmwf_ifs025", "gfs_seamless")}
+    full = assemble(runs, full=False)
+    some = sorted(full.locs)[:2]
+    part = assemble(runs, full=False, only=set(some))
+    assert sorted(part.locs) == some
+    import numpy as np
+    assert np.array_equal(part.locs[some[0]].snow1, full.locs[some[0]].snow1, equal_nan=True)

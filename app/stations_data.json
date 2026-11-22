@@ -1,0 +1,402 @@
+[
+ {
+  "triplet": "1186:CO:SNTL",
+  "name": "Fool Creek",
+  "lat": 39.8687,
+  "lon": -105.8676,
+  "elev_m": 3392,
+  "resort": "winter-park",
+  "rank": 1,
+  "km": 7.3
+ },
+ {
+  "triplet": "335:CO:SNTL",
+  "name": "Berthoud Summit",
+  "lat": 39.8036,
+  "lon": -105.7779,
+  "elev_m": 3444,
+  "resort": "winter-park",
+  "rank": 2,
+  "km": 7.4
+ },
+ {
+  "triplet": "415:CO:SNTL",
+  "name": "Copper Mountain",
+  "lat": 39.4892,
+  "lon": -106.1715,
+  "elev_m": 3200,
+  "resort": "copper",
+  "rank": 1,
+  "km": 1.1
+ },
+ {
+  "triplet": "485:CO:SNTL",
+  "name": "Fremont Pass",
+  "lat": 39.3801,
+  "lon": -106.1978,
+  "elev_m": 3447,
+  "resort": "copper",
+  "rank": 2,
+  "km": 12.1
+ },
+ {
+  "triplet": "505:CO:SNTL",
+  "name": "Grizzly Peak",
+  "lat": 39.6465,
+  "lon": -105.8694,
+  "elev_m": 3386,
+  "resort": "arapahoe-basin",
+  "rank": 1,
+  "km": 1.7
+ },
+ {
+  "triplet": "602:CO:SNTL",
+  "name": "Loveland Basin",
+  "lat": 39.6743,
+  "lon": -105.9026,
+  "elev_m": 3478,
+  "resort": "arapahoe-basin",
+  "rank": 2,
+  "km": 5.0
+ },
+ {
+  "triplet": "935:CO:SNTL",
+  "name": "Jackwhacker Gulch",
+  "lat": 39.571,
+  "lon": -105.8036,
+  "elev_m": 3362,
+  "resort": "arapahoe-basin",
+  "rank": 3,
+  "km": 9.5
+ },
+ {
+  "triplet": "602:CO:SNTL",
+  "name": "Loveland Basin",
+  "lat": 39.6743,
+  "lon": -105.9026,
+  "elev_m": 3478,
+  "resort": "loveland",
+  "rank": 1,
+  "km": 0.8
+ },
+ {
+  "triplet": "505:CO:SNTL",
+  "name": "Grizzly Peak",
+  "lat": 39.6465,
+  "lon": -105.8694,
+  "elev_m": 3386,
+  "resort": "loveland",
+  "rank": 2,
+  "km": 4.5
+ },
+ {
+  "triplet": "970:CO:SNTL",
+  "name": "Jones Pass",
+  "lat": 39.7645,
+  "lon": -105.9065,
+  "elev_m": 3179,
+  "resort": "loveland",
+  "rank": 3,
+  "km": 9.4
+ },
+ {
+  "triplet": "564:CO:SNTL",
+  "name": "Lake Eldora",
+  "lat": 39.9366,
+  "lon": -105.5903,
+  "elev_m": 2957,
+  "resort": "eldora",
+  "rank": 1,
+  "km": 0.6
+ },
+ {
+  "triplet": "838:CO:SNTL",
+  "name": "University Camp",
+  "lat": 40.0331,
+  "lon": -105.5756,
+  "elev_m": 3149,
+  "resort": "eldora",
+  "rank": 2,
+  "km": 10.7
+ },
+ {
+  "triplet": "663:CO:SNTL",
+  "name": "Niwot",
+  "lat": 40.0358,
+  "lon": -105.5452,
+  "elev_m": 3030,
+  "resort": "eldora",
+  "rank": 3,
+  "km": 11.5
+ },
+ {
+  "triplet": "842:CO:SNTL",
+  "name": "Vail Mountain",
+  "lat": 39.6176,
+  "lon": -106.3802,
+  "elev_m": 3136,
+  "resort": "vail",
+  "rank": 1,
+  "km": 2.5
+ },
+ {
+  "triplet": "1041:CO:SNTL",
+  "name": "Beaver Ck Village",
+  "lat": 39.5987,
+  "lon": -106.5111,
+  "elev_m": 2600,
+  "resort": "vail",
+  "rank": 2,
+  "km": 13.4
+ },
+ {
+  "triplet": "1040:CO:SNTL",
+  "name": "Mccoy Park",
+  "lat": 39.6023,
+  "lon": -106.544,
+  "elev_m": 2896,
+  "resort": "vail",
+  "rank": 3,
+  "km": 16.2
+ },
+ {
+  "triplet": "415:CO:SNTL",
+  "name": "Copper Mountain",
+  "lat": 39.4892,
+  "lon": -106.1715,
+  "elev_m": 3200,
+  "resort": "breckenridge",
+  "rank": 1,
+  "km": 9.0
+ },
+ {
+  "triplet": "531:CO:SNTL",
+  "name": "Hoosier Pass",
+  "lat": 39.3609,
+  "lon": -106.06,
+  "elev_m": 3536,
+  "resort": "breckenridge",
+  "rank": 2,
+  "km": 13.3
+ },
+ {
+  "triplet": "937:CO:SNTL",
+  "name": "Michigan Creek",
+  "lat": 39.4358,
+  "lon": -105.9107,
+  "elev_m": 3261,
+  "resort": "breckenridge",
+  "rank": 3,
+  "km": 14.3
+ },
+ {
+  "triplet": "505:CO:SNTL",
+  "name": "Grizzly Peak",
+  "lat": 39.6465,
+  "lon": -105.8694,
+  "elev_m": 3386,
+  "resort": "keystone",
+  "rank": 1,
+  "km": 7.8
+ },
+ {
+  "triplet": "602:CO:SNTL",
+  "name": "Loveland Basin",
+  "lat": 39.6743,
+  "lon": -105.9026,
+  "elev_m": 3478,
+  "resort": "keystone",
+  "rank": 2,
+  "km": 8.4
+ },
+ {
+  "triplet": "935:CO:SNTL",
+  "name": "Jackwhacker Gulch",
+  "lat": 39.571,
+  "lon": -105.8036,
+  "elev_m": 3362,
+  "resort": "keystone",
+  "rank": 3,
+  "km": 12.5
+ },
+ {
+  "triplet": "1101:CO:SNTL",
+  "name": "Chapman Tunnel",
+  "lat": 39.2621,
+  "lon": -106.6294,
+  "elev_m": 3075,
+  "resort": "aspen",
+  "rank": 1,
+  "km": 18.3
+ },
+ {
+  "triplet": "380:CO:SNTL",
+  "name": "Butte",
+  "lat": 38.8944,
+  "lon": -106.9533,
+  "elev_m": 3106,
+  "resort": "crested-butte",
+  "rank": 1,
+  "km": 1.1
+ },
+ {
+  "triplet": "737:CO:SNTL",
+  "name": "Schofield Pass",
+  "lat": 39.0147,
+  "lon": -107.0493,
+  "elev_m": 3243,
+  "resort": "crested-butte",
+  "rank": 2,
+  "km": 14.8
+ },
+ {
+  "triplet": "1326:CO:SNTL",
+  "name": "Castle Peak",
+  "lat": 39.0007,
+  "lon": -106.8391,
+  "elev_m": 3508,
+  "resort": "crested-butte",
+  "rank": 3,
+  "km": 15.7
+ },
+ {
+  "triplet": "457:CO:SNTL",
+  "name": "Dry Lake",
+  "lat": 40.5337,
+  "lon": -106.7814,
+  "elev_m": 2512,
+  "resort": "steamboat",
+  "rank": 1,
+  "km": 8.8
+ },
+ {
+  "triplet": "709:CO:SNTL",
+  "name": "Rabbit Ears",
+  "lat": 40.3674,
+  "lon": -106.7412,
+  "elev_m": 2862,
+  "resort": "steamboat",
+  "rank": 2,
+  "km": 11.3
+ },
+ {
+  "triplet": "825:CO:SNTL",
+  "name": "Tower",
+  "lat": 40.5374,
+  "lon": -106.6766,
+  "elev_m": 3234,
+  "resort": "steamboat",
+  "rank": 3,
+  "km": 14.1
+ },
+ {
+  "triplet": "689:WY:SNTL",
+  "name": "Phillips Bench",
+  "lat": 43.5169,
+  "lon": -110.9126,
+  "elev_m": 2490,
+  "resort": "jackson-hole",
+  "rank": 1,
+  "km": 10.4
+ },
+ {
+  "triplet": "1308:UT:SNTL",
+  "name": "Atwater",
+  "lat": 40.5912,
+  "lon": -111.6377,
+  "elev_m": 2667,
+  "resort": "alta",
+  "rank": 1,
+  "km": 0.4
+ },
+ {
+  "triplet": "766:UT:SNTL",
+  "name": "Snowbird",
+  "lat": 40.5691,
+  "lon": -111.6585,
+  "elev_m": 2795,
+  "resort": "alta",
+  "rank": 2,
+  "km": 2.7
+ },
+ {
+  "triplet": "366:UT:SNTL",
+  "name": "Brighton",
+  "lat": 40.5994,
+  "lon": -111.5817,
+  "elev_m": 2679,
+  "resort": "alta",
+  "rank": 3,
+  "km": 5.0
+ },
+ {
+  "triplet": "814:UT:SNTL",
+  "name": "Thaynes Canyon",
+  "lat": 40.6235,
+  "lon": -111.5332,
+  "elev_m": 2822,
+  "resort": "deer-valley",
+  "rank": 1,
+  "km": 4.9
+ },
+ {
+  "triplet": "366:UT:SNTL",
+  "name": "Brighton",
+  "lat": 40.5994,
+  "lon": -111.5817,
+  "elev_m": 2679,
+  "resort": "deer-valley",
+  "rank": 2,
+  "km": 9.7
+ },
+ {
+  "triplet": "856:UT:SNTL",
+  "name": "Parleys Upper",
+  "lat": 40.7019,
+  "lon": -111.6062,
+  "elev_m": 2539,
+  "resort": "deer-valley",
+  "rank": 3,
+  "km": 13.0
+ },
+ {
+  "triplet": "366:UT:SNTL",
+  "name": "Brighton",
+  "lat": 40.5994,
+  "lon": -111.5817,
+  "elev_m": 2679,
+  "resort": "brighton",
+  "rank": 1,
+  "km": 0.2
+ },
+ {
+  "triplet": "1308:UT:SNTL",
+  "name": "Atwater",
+  "lat": 40.5912,
+  "lon": -111.6377,
+  "elev_m": 2667,
+  "resort": "brighton",
+  "rank": 2,
+  "km": 4.7
+ },
+ {
+  "triplet": "814:UT:SNTL",
+  "name": "Thaynes Canyon",
+  "lat": 40.6235,
+  "lon": -111.5332,
+  "elev_m": 2822,
+  "resort": "brighton",
+  "rank": 3,
+  "km": 5.1
+ },
+ {
+  "triplet": "590:MT:SNTL",
+  "name": "Lone Mountain",
+  "lat": 45.2741,
+  "lon": -111.4269,
+  "elev_m": 2688,
+  "resort": "big-sky",
+  "rank": 1,
+  "km": 2.4
+ }
+]

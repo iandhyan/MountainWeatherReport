@@ -8,21 +8,30 @@ from __future__ import annotations
 
 import numpy as np
 
-BOUNDS = {"lat_min": 38.25, "lat_max": 45.85, "lon_min": -112.25, "lon_max": -104.75}
-NX, NY = 170, 230              # about 3.7 km cells
+# One blend grid per area, because California is too far from the Rockies for one grid to cover both at this resolution.
+# Each reaches RADIUS_KM past its outermost resorts (tests/test_regions.py checks it). Cells are about 3.7 km in every grid.
+REGIONS = {
+    "rockies": {"lat_min": 38.25, "lat_max": 45.85, "lon_min": -112.25, "lon_max": -104.75},
+    "california": {"lat_min": 33.75, "lat_max": 39.75, "lon_min": -121.0, "lon_max": -116.25},
+}
+BOUNDS = REGIONS["rockies"]
+GRID = {"rockies": (170, 230), "california": (113, 180)}      # (nx, ny)
+NX, NY = GRID["rockies"]
 SIGMA_KM = 12.0
 RADIUS_KM = 35.0
 FEATHER_KM = 15.0
 
 
-def idw_frames(coords: list[tuple[float, float]], values: np.ndarray, nx: int = NX, ny: int = NY) -> dict:
+def idw_frames(coords: list[tuple[float, float]], values: np.ndarray, nx: int | None = None, ny: int | None = None,
+               region: str = "rockies") -> dict:
     """The same blend as `idw_field`, for many time steps at once. coords: (lat, lon) per point; values: points x frames.
     Returns the grid description plus `alpha` (0-100, uint8) and `frames` (frames x cells, float, NaN where empty)."""
-    b = BOUNDS
+    b = REGIONS[region]
+    nx, ny = nx or GRID[region][0], ny or GRID[region][1]
     lats = np.linspace(b["lat_max"], b["lat_min"], ny)
     lons = np.linspace(b["lon_min"], b["lon_max"], nx)
     glon, glat = np.meshgrid(lons, lats)
-    km_lat, km_lon = 111.2, 111.32 * np.cos(np.deg2rad(39.8))
+    km_lat, km_lon = 111.2, 111.32 * np.cos(np.deg2rad((b["lat_min"] + b["lat_max"]) / 2))
     d = np.stack([np.hypot((glat - la) * km_lat, (glon - lo) * 111.32 * np.cos(np.deg2rad((glat + la) / 2))).ravel() for la, lo in coords])     # points x cells
     w = np.exp(-0.5 * (d / SIGMA_KM) ** 2)
     wsum = w.sum(axis=0)
@@ -35,15 +44,16 @@ def idw_frames(coords: list[tuple[float, float]], values: np.ndarray, nx: int = 
             "alpha": np.round(alpha * 100).astype(np.uint8), "frames": out}
 
 
-def idw_field(points: list[tuple[float, float, float]], nx: int = NX, ny: int = NY) -> dict:
+def idw_field(points: list[tuple[float, float, float]], nx: int | None = None, ny: int | None = None, region: str = "rockies") -> dict:
     """points: (lat, lon, value). Returns row-major grid, north row first.
     `alpha` is 1 inside the reach, easing to 0 over FEATHER_KM, and 0 beyond it (value None)."""
-    b = BOUNDS
+    b = REGIONS[region]
+    nx, ny = nx or GRID[region][0], ny or GRID[region][1]
     lats = np.linspace(b["lat_max"], b["lat_min"], ny)
     lons = np.linspace(b["lon_min"], b["lon_max"], nx)
     glon, glat = np.meshgrid(lons, lats)
     km_lat = 111.2
-    km_lon = 111.32 * np.cos(np.deg2rad(39.8))
+    km_lon = 111.32 * np.cos(np.deg2rad((b["lat_min"] + b["lat_max"]) / 2))
     vals = np.zeros_like(glat)
     wsum = np.zeros_like(glat)
     dmin = np.full_like(glat, np.inf)

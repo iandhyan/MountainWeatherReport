@@ -40,7 +40,8 @@ const store = {
 const DEFAULTS = { start: 1, end: null, T: 3, TT: 12, orog: 1, weight: 'run', metric: 'median', level: 'mid', models: null };
 const S = { ...DEFAULTS };
 let META = null, STATUS = null;
-const KEYS = { start: 'a', end: 'b', T: 't', TT: 'tt', orog: 'o', weight: 'w', metric: 'm', level: 'lv', models: 'md' };
+// resorts: undefined = the visitor has not chosen yet (the picker opens first), 'all', or a list of resort ids. The URL key is not 'r': method.js uses that.
+const KEYS = { start: 'a', end: 'b', T: 't', TT: 'tt', orog: 'o', weight: 'w', metric: 'm', level: 'lv', models: 'md', resorts: 'sel' };
 
 function loadState() {
   let saved = {};
@@ -52,6 +53,7 @@ function loadState() {
     else if (name === 'metric') { if (['median', 'mean', 'p_total_ge', 'p_any_ge'].includes(q.get(key))) S.metric = q.get(key); }
     else if (name === 'level') { if (['base', 'mid', 'top'].includes(q.get(key))) S.level = q.get(key); }
     else if (name === 'models') { if (q.has(key)) S.models = q.get(key).split(',').filter(Boolean); }
+    else if (name === 'resorts') { if (q.has(key)) S.resorts = q.get(key) === 'all' ? 'all' : q.get(key).split(',').filter(Boolean); }
     else if (num(key) !== undefined) S[name] = num(key);
   }
 }
@@ -61,12 +63,26 @@ function settingsQuery(extra) {
   for (const [k, v] of Object.entries(extra || {})) q.set(k, v);
   return q;
 }
+// Settings live in localStorage, not in the address bar: every page reads them from there, so links between pages stay short
+// (/resort/winter-park?tab=changes). A link that arrives with settings in it (see shareUrl) is read once by loadState, saved,
+// and then tidied here; the view's own parameters (tab, day, r, ...) stay in the address.
 function saveState() {
   store.set('snow.settings', JSON.stringify(S));
-  const keep = new URLSearchParams(location.search);
+  const q = new URLSearchParams(location.search);
+  for (const key of Object.values(KEYS)) q.delete(key);
+  const rest = q.toString();
+  history.replaceState(null, '', location.pathname + (rest ? '?' + rest : ''));
+}
+// The long form, for sending to someone else: their browser has none of this browser's saved settings.
+function shareUrl() {
   const q = settingsQuery();
-  for (const k of ['tab', 'day']) if (keep.has(k)) q.set(k, keep.get(k));
-  history.replaceState(null, '', location.pathname + '?' + q);
+  for (const [k, v] of new URLSearchParams(location.search)) if (!q.has(k)) q.set(k, v);
+  return location.origin + location.pathname + '?' + q;
+}
+async function copyLink(btn) {
+  const url = shareUrl();
+  try { await navigator.clipboard.writeText(url); btn.textContent = 'Link copied'; } catch { window.prompt('Copy this link', url); }
+  setTimeout(() => { btn.textContent = 'Copy link'; }, 2000);
 }
 const modelsParam = () => (S.models && S.models.length ? S.models.join(',') : '');
 const P = () => ({ start: S.start, end: S.end, threshold: S.T, tt: S.TT, orog: S.orog, weight: S.weight, level: S.level, models: modelsParam() });
@@ -77,6 +93,152 @@ function setParam(k, v) {
   history.replaceState(null, '', location.pathname + '?' + q);
 }
 const getParam = (k) => new URLSearchParams(location.search).get(k);
+
+// ---------- scope: the resorts the visitor chose (every page, map and chart follows it) ----------
+// The list comes from /api/resorts, which needs no forecast data, so the picker can open while the server is still waking.
+let ROSTER = null;
+function normalizeScope() {
+  const ids = ROSTER.resorts.map((r) => r.id);
+  if (Array.isArray(S.resorts)) {
+    S.resorts = ids.filter((id) => S.resorts.includes(id));          // drop ids that no longer exist; keep roster order
+    S.resorts = !S.resorts.length ? undefined : S.resorts.length === ids.length ? 'all' : S.resorts;
+  } else if (S.resorts !== 'all') S.resorts = undefined;
+}
+async function loadRoster() {
+  for (;;) {
+    try { ROSTER = await api('/api/resorts'); break; } catch (e) { showLoading('Server unreachable', String(e.message), 0, true); await sleep(2000); }
+  }
+  normalizeScope();
+}
+const rosterResorts = () => (META ? META.resorts : ROSTER.resorts);
+const inScope = (id) => S.resorts === 'all' || (Array.isArray(S.resorts) && S.resorts.includes(id));
+const scopedResorts = () => rosterResorts().filter((r) => inScope(r.id));
+const scopeIsAll = () => S.resorts === 'all';
+function scopeText() {
+  const rs = scopedResorts();
+  if (scopeIsAll()) return `All ${rs.length} resorts`;
+  return rs.length <= 2 ? rs.map((r) => r.name).join(', ') : `${rs.length} resorts`;
+}
+// Map bounds around the chosen resorts. A single resort (or a tight cluster) never zooms closer than minHalf degrees from the centre.
+function scopeBounds(pad = 0.12, minHalf = 0.3) {
+  const rs = scopedResorts(), lats = rs.map((r) => r.lat), lons = rs.map((r) => r.lon);
+  let [la0, la1, lo0, lo1] = [Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)];
+  const dLa = (la1 - la0) * pad, dLo = (lo1 - lo0) * pad;
+  [la0, la1, lo0, lo1] = [la0 - dLa, la1 + dLa, lo0 - dLo, lo1 + dLo];
+  const cLa = (la0 + la1) / 2, cLo = (lo0 + lo1) / 2, hLa = Math.max((la1 - la0) / 2, minHalf), hLo = Math.max((lo1 - lo0) / 2, minHalf * 1.3);
+  return L.latLngBounds([cLa - hLa, cLo - hLo], [cLa + hLa, cLo + hLo]);
+}
+
+// The picker: an "All resorts" button, one dropdown per state with a checkbox per resort, the chosen resorts as chips, and Load.
+// opts: { onLoad(), onCancel() }. Load writes the choice into S and saves it; the caller decides what to redraw.
+function scopePicker(opts) {
+  const R = ROSTER.resorts, total = R.length;
+  const pending = new Set(S.resorts === 'all' ? R.map((r) => r.id) : Array.isArray(S.resorts) ? S.resorts : []);
+  const groups = ROSTER.states.map((st) => ({ ...st, list: R.filter((r) => r.state === st.id).sort((a, b) => a.name.localeCompare(b.name)) })).filter((g) => g.list.length);
+  const boxes = new Map(), stateBoxes = new Map(), counts = new Map(), details = [];
+
+  const allBtn = h('button', { type: 'button', class: 'btn', onclick: () => { if (pending.size === total) pending.clear(); else R.forEach((r) => pending.add(r.id)); sync(); } }, 'All resorts');
+  const chips = h('div', { class: 'pick-chips', role: 'group', 'aria-label': 'Selected resorts' });
+  const loadBtn = h('button', { type: 'button', class: 'btn btn-primary', onclick: load }, 'Load');
+  const clearBtn = h('button', { type: 'button', class: 'btn', onclick: () => { pending.clear(); sync(); } }, 'Clear');
+  const note = h('span', { class: 'small muted', role: 'status', 'aria-live': 'polite' });
+
+  const dd = groups.map((g) => {
+    const allBox = h('input', { type: 'checkbox', 'aria-label': `All of ${g.name}` });
+    allBox.onchange = () => { for (const r of g.list) { if (allBox.checked) pending.add(r.id); else pending.delete(r.id); } sync(); };
+    stateBoxes.set(g.id, allBox);
+    const items = g.list.map((r) => {
+      const box = h('input', { type: 'checkbox', value: r.id });
+      box.onchange = () => { if (box.checked) pending.add(r.id); else pending.delete(r.id); sync(); };
+      boxes.set(r.id, box);
+      return h('label', { class: 'opt' }, box, h('span', {}, r.name), h('small', {}, `${r.elev_ft.toLocaleString()} ft`));
+    });
+    const ct = h('span', { class: 'ct' }); counts.set(g.id, ct);
+    const d = h('details', { class: 'dd' }, h('summary', {}, h('span', { class: 'nm' }, g.name), ct),
+      h('div', { class: 'dd-body' }, h('label', { class: 'opt all' }, allBox, h('span', {}, `All ${g.name}`), h('small', {}, String(g.list.length))), ...items));
+    d.addEventListener('toggle', () => { if (d.open) details.forEach((o) => { if (o !== d) o.open = false; }); });
+    details.push(d);
+    return d;
+  });
+
+  function sync() {
+    for (const [id, box] of boxes) box.checked = pending.has(id);
+    for (const g of groups) {
+      const n = g.list.filter((r) => pending.has(r.id)).length, all = stateBoxes.get(g.id);
+      all.checked = n === g.list.length; all.indeterminate = n > 0 && n < g.list.length;
+      counts.get(g.id).textContent = n ? `${n} of ${g.list.length}` : String(g.list.length);
+      counts.get(g.id).className = 'ct' + (n ? ' on' : '');
+    }
+    allBtn.setAttribute('aria-pressed', String(pending.size === total));
+    clear(chips);
+    if (!pending.size) chips.append(h('span', { class: 'small muted' }, 'No resorts chosen yet'));
+    else if (pending.size === total) chips.append(h('span', { class: 'pick-chip' }, `All ${total} resorts`));
+    else for (const r of R) if (pending.has(r.id)) chips.append(h('span', { class: 'pick-chip' }, r.name, h('button', { type: 'button', 'aria-label': `Remove ${r.name}`, onclick: () => { pending.delete(r.id); sync(); } }, '×')));
+    loadBtn.disabled = !pending.size;
+    note.textContent = pending.size ? `${pending.size} of ${total} resorts` : '';
+  }
+  function load() {
+    if (!pending.size) return;
+    S.resorts = pending.size === total ? 'all' : R.map((r) => r.id).filter((id) => pending.has(id));
+    saveState();
+    opts.onLoad();
+  }
+  const root = h('div', { class: 'picker' },
+    h('div', { class: 'pick-row' }, allBtn, h('span', { class: 'pick-or' }, 'or by state'), h('div', { class: 'dds' }, ...dd)),
+    chips,
+    h('div', { class: 'pick-foot' }, note, h('span', { class: 'sp' }), clearBtn, opts.onCancel ? h('button', { type: 'button', class: 'btn', onclick: opts.onCancel }, 'Cancel') : null, loadBtn));
+  // a click in the picker outside an open dropdown closes it; so does Escape (which then does not also close the dialog)
+  root.addEventListener('click', (e) => details.forEach((d) => { if (d.open && !d.contains(e.target)) d.open = false; }));
+  root.addEventListener('keydown', (e) => {
+    const open = details.find((d) => d.open);
+    if (e.key === 'Escape' && open) { open.open = false; e.stopPropagation(); e.preventDefault(); open.querySelector('summary').focus(); }
+  });
+  sync();
+  return root;
+}
+// First visit (or a shared link with no selection): the picker is the whole page until Load is pressed.
+function showScopeGate() {
+  return new Promise((resolve) => {
+    clear($('#view')).append(h('div', { class: 'scope-gate' },
+      h('h1', {}, 'Which resorts do you want to follow?'),
+      h('p', { class: 'muted' }, 'Pick all of them, or choose one or more from each state. Every page, map and chart then focuses on your choice. You can change it any time from the resorts button at the top.'),
+      scopePicker({ onLoad: resolve })));
+  });
+}
+function updateScopeChip() {
+  const c = $('#scope-chip');
+  if (!c || !ROSTER || S.resorts === undefined) return;
+  c.hidden = false;
+  clear(c).append(h('span', { class: 'pre' }, 'Resorts: '), h('b', {}, scopeText()), h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'));
+  c.title = scopeIsAll() ? 'Showing every resort. Click to change.' : `Showing: ${scopedResorts().map((r) => r.name).join(', ')}. Click to change.`;
+}
+function openScopeDialog() {
+  const old = $('#scope-dlg'); if (old) old.remove();
+  const dlg = h('dialog', { id: 'scope-dlg', class: 'scope-dlg', 'aria-label': 'Choose resorts' });
+  const done = () => { dlg.close(); dlg.remove(); };
+  dlg.append(h('div', { class: 'scope-in' }, h('h2', {}, 'Choose resorts'),
+    scopePicker({ onCancel: done, onLoad: () => { done(); scopeChanged(); } })));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+function scopeChanged() {
+  updateScopeChip(); updateNavLinks();
+  if (!PAGE.ready) location.reload();                   // the page never got going (no data for the old choice): start it afresh
+  else if (PAGE.onScope) PAGE.onScope(); else render();
+}
+// A resort added to the site recently has no stored forecast until the next model run is fetched; a choice made only of those has nothing to show.
+function showNoScopeData() {
+  clear($('#view')).append(h('div', { class: 'loading' }, h('h2', {}, 'No forecast data for these resorts yet'),
+    h('p', { class: 'muted' }, 'They were added recently, and their forecasts appear once the next model run is stored. Choose other resorts, or check back soon.'),
+    h('button', { type: 'button', class: 'btn btn-primary', onclick: openScopeDialog }, 'Choose resorts')));
+}
+async function ensureScope() {
+  await loadRoster();
+  if (S.resorts === undefined) await showScopeGate();
+  else saveState();                                     // a shared link's choice is kept for the other pages too
+  updateScopeChip();
+}
 
 // ---------- formatting ----------
 const IN = '″';
@@ -138,15 +300,47 @@ const hideTip = () => tip && tip.classList.remove('on');
 function tipAtElement(el, title, rows) { const b = el.getBoundingClientRect(); showTip(b.left + b.width / 2, b.top + b.height / 2, title, rows); }
 
 // ---------- API ----------
+// A newer render aborts the requests an older one still has in flight (dragging a setting must not queue ten server computations).
+// The status poll is exempt: it belongs to no render. Every call is timed in window.__perf next to the server's own Server-Timing.
+let SIGNAL = null;
+window.__perf = [];
 async function api(path, params) {
-  const r = await fetch(path + (params ? '?' + new URLSearchParams(params) : ''));
+  const t0 = performance.now();
+  const r = await fetch(path + (params ? '?' + new URLSearchParams(params) : ''), { signal: path === '/api/status' ? undefined : SIGNAL || undefined });
+  window.__perf.push({ path, status: r.status, ms: Math.round(performance.now() - t0), server: r.headers.get('Server-Timing') || '' });
+  if (window.__perf.length > 100) window.__perf.shift();
   if (r.status === 503) throw Object.assign(new Error('loading'), { loading: true });
   if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
   return r.json();
 }
+const aborted = (e) => e && e.name === 'AbortError';
+
+// ---------- waiting: the contour spinner, notes, skeletons ----------
+// Three wobbly isolines, like the contour lines on the topo basemap, turn against each other around a small peak.
+const CONTOURS = ['M0-28C13-29 27-17 28-3C29 12 18 27 2 28C-12 29-27 19-28 4C-29-12-15-27 0-28Z', 'M2-19C13-18 20-8 18 3C16 13 8 20-3 19C-14 18-20 8-18-3C-16-13-9-20 2-19Z', 'M0-10C6-11 11-5 10 1C9 7 4 11-2 10C-8 9-11 4-10-2C-9-7-5-10 0-10Z'];
+function spinner(small) {
+  return s('svg', { class: 'spin' + (small ? ' sm' : ''), viewBox: '-32 -32 64 64', 'aria-hidden': 'true' },
+    ...CONTOURS.map((d, i) => s('path', { class: `ring r${i + 1}`, d })), s('path', { class: 'peak', d: 'M-6 5-1-5 2 1 4-2 7 5Z' }));
+}
+// a line of status text with a small spinner; el.set(text) changes the words
+function waitNote(text, cls) {
+  const t = h('span', {}, text), el = h('div', { class: 'wait-note ' + (cls || ''), role: 'status' }, spinner(true), t);
+  el.set = (x) => { t.textContent = x; };
+  return el;
+}
+const sk = (cls) => h('i', { class: 'sk ' + cls });
+function skeleton(kind) {
+  const rows = (n) => Array.from({ length: n }, () => h('div', { class: 'sk-row' }, sk('a'), sk('b'), sk('c')));
+  let body;
+  if (kind === 'hero') body = h('div', { class: 'grid-hero' }, h('div', { class: 'panel' }, sk('sk-h'), h('div', { class: 'sk-map' }, spinner())), h('div', { class: 'panel' }, sk('sk-h'), ...rows(12)));
+  else if (kind === 'tiles') body = h('div', {}, h('div', { class: 'tiles' }, ...[1, 2, 3].map(() => h('div', { class: 'tile' }, sk('sk-k'), sk('sk-v'), sk('sk-s')))), h('div', { class: 'panel' }, sk('sk-h'), h('div', { class: 'sk-map short' }, spinner())));
+  else if (kind === 'cards') body = h('div', { class: 'cards' }, ...Array.from({ length: 16 }, () => h('div', { class: 'card sk-card' }, sk('sk-k'), sk('sk-v'), sk('sk-s'), sk('sk-s b'))));
+  else body = h('div', { class: 'panel' }, sk('sk-h'), h('div', { class: 'sk-map short' }, spinner()));
+  return h('div', { class: 'sk-wrap', role: 'status', 'aria-label': 'Loading' }, body);
+}
 
 // ---------- shell ----------
-const NAV = [['outlook', '/', 'Outlook'], ['resorts', '/resorts', 'Resorts'], ['changes', '/changes', 'Changes'], ['pattern', '/pattern', 'Pattern'], ['radar', '/radar', 'Radar'], ['method', '/method', 'Method']];
+const NAV = [['outlook', '/', 'Outlook'], ['resorts', '/resorts', 'Resorts'], ['changes', '/changes', 'Changes'], ['pattern', '/pattern', 'Pattern'], ['radar', '/radar', 'Radar'], ['performance', '/performance', 'Performance'], ['method', '/method', 'Method']];
 let PAGE = null, renderTimer = null, token = 0;
 
 function buildChrome() {
@@ -155,40 +349,58 @@ function buildChrome() {
     h('a', { href, 'data-nav': id, 'aria-current': PAGE.nav === id ? 'page' : false }, label)));
   root.append(
     h('header', { class: 'appbar' }, h('div', { class: 'in' },
-      h('a', { class: 'brand', href: '/' + (location.pathname === '/' ? location.search : '') }, 'Rockies snow'),
+      h('a', { class: 'brand', href: '/' }, 'Rockies snow'),
       nav,
-      h('div', { class: 'bar-end' }, h('span', { class: 'chip runs', id: 'runs-chip' }),
-        h('button', { type: 'button', class: 'btn btn-ghost', id: 'check-now', title: 'Check for new model runs', onclick: checkNow }, 'Refresh'),
-        h('span', { class: 'bar-msg', id: 'check-msg', role: 'status', 'aria-live': 'polite' })))),
+      h('div', { class: 'bar-end' }, h('span', { class: 'busy-chip', id: 'busy-chip', role: 'status' }, spinner(true), h('span', { id: 'busy-text' }, 'Working')),
+        PAGE.scope === false ? null : h('button', { type: 'button', class: 'btn btn-ghost', id: 'scope-chip', hidden: true, 'aria-haspopup': 'dialog', onclick: openScopeDialog }),
+        h('span', { class: 'chip runs', id: 'runs-chip' }),
+        h('button', { type: 'button', class: 'btn btn-ghost', id: 'check-now', title: 'Waiting for the server', disabled: true, onclick: checkNow }, 'Waiting…'),
+        h('span', { class: 'bar-msg', id: 'check-msg', role: 'status', 'aria-live': 'polite' }))),
+      h('div', { class: 'busy-bar', 'aria-hidden': 'true' }, h('i'))),
     h('main', { class: 'view', id: 'view' }));
   tip = h('div', { id: 'tip', role: 'tooltip' });
   document.body.append(tip);
   updateNavLinks();
 }
-function updateNavLinks() {
-  const q = settingsQuery().toString();
-  document.querySelectorAll('.nav a').forEach((a) => { a.href = ['radar', 'pattern'].includes(a.getAttribute('data-nav')) ? NAV.find((n) => n[0] === a.dataset.nav)[1] : `${NAV.find((n) => n[0] === a.dataset.nav)[1]}?${q}`; });
-}
+function updateNavLinks() { /* the links carry no settings any more (they come from localStorage), so there is nothing to refresh */ }
 
-function showLoading(title, text, frac, err) {
+function showLoading(title, text, frac, err, note) {
   const v = clear($('#view'));
-  v.append(h('div', { class: 'loading', role: 'status' }, h('h2', {}, title), h('p', { class: 'muted' }, text), err ? null : h('div', { class: 'mini-bar' }, h('i', { style: `width:${Math.max(4, Math.round(frac * 100))}%` }))));
+  v.append(h('div', { class: 'loading', role: 'status' }, err ? null : spinner(), h('h2', {}, title), h('p', { class: 'muted' }, text),
+    err ? null : h('div', { class: 'mini-bar' }, h('i', { style: `width:${Math.max(4, Math.round(frac * 100))}%` })),
+    note ? h('p', { class: 'small wake' }, note) : null));
 }
 async function waitReady() {
+  const t0 = Date.now();
   for (;;) {
     let st;
     try { st = await api('/api/status'); } catch (e) { showLoading('Server unreachable', String(e.message), 0, true); await sleep(2000); continue; }
     STATUS = st;
+    refreshButton();                           // a site that never allows refresh drops the button now, not after the forecast has loaded
     if (st.ready) return;
     if (st.state === 'error') { showLoading('No forecast data', st.error || 'The first download failed. Retrying every 30 minutes.', 0, true); await sleep(4000); continue; }
-    showLoading('Loading forecast data', `${st.progress.label || 'Reading archive'}${st.progress.total ? ` (${st.progress.done} of ${st.progress.total})` : ''}`, st.progress.total ? st.progress.done / st.progress.total : 0.05);
+    const sec = Math.round((Date.now() - t0) / 1000), total = st.progress.total;
+    // the server may have been asleep: say so once the wait is long enough to feel like something is wrong
+    const note = sec >= 6 ? `Waiting ${sec} s. The first visit after a quiet spell takes up to about 20 s while the server wakes and reads the forecast runs.` : null;
+    showLoading('Loading forecast data', `${st.progress.label || 'Reading archive'}${total ? ` (${st.progress.done} of ${total})` : ''}`, total ? st.progress.done / total : 0.05, false, note);
     await sleep(900);
   }
 }
 
+// The Refresh button. It says "Waiting…" (and cannot be pressed) until the server has answered and the forecast is loaded, it is
+// gone on a site that does not let visitors refresh (the web tier, a public site: the server would answer 403), and otherwise it works.
+function refreshButton() {
+  const rb = $('#check-now'), m = $('#check-msg');
+  if (!rb || checking) return;
+  if (STATUS && STATUS.can_refresh === false) { rb.style.display = 'none'; if (m) m.style.display = 'none'; return; }
+  const waiting = !STATUS || (!STATUS.ready && !(PAGE && PAGE.needsData === false));     // radar and pattern do not wait for the forecast
+  rb.disabled = waiting;
+  rb.textContent = waiting ? 'Waiting…' : 'Refresh';
+  rb.title = waiting ? 'Waiting for the server to load the forecast' : 'Check for new model runs';
+}
+
 function updateChip() {
-  const rb = $('#check-now');                  // the server says whether a visitor may trigger a refresh (not on a public site)
-  if (rb && STATUS && STATUS.can_refresh === false) { rb.style.display = 'none'; const m = $('#check-msg'); if (m) m.style.display = 'none'; }
+  refreshButton();
   const c = $('#runs-chip');
   if (!c || !STATUS || !STATUS.runs) return;
   clear(c);
@@ -206,6 +418,7 @@ async function checkNow() {
   btn.disabled = true; btn.textContent = 'Refreshing…'; msg.textContent = '';
   try {
     const r = await fetch('/api/refresh', { method: 'POST' });
+    if (r.status === 403) { STATUS = { ...STATUS, can_refresh: false }; return; }          // this site does not allow it: not an error, the button just goes away
     if (!r.ok) throw new Error(r.status === 409 ? 'Offline mode' : `HTTP ${r.status}`);
     for (let i = 0; i < 240; i++) {                           // up to about 4 minutes: a new run takes a few requests spaced out
       await sleep(1000);
@@ -220,7 +433,7 @@ async function checkNow() {
       }
     }
   } catch (e) { msg.textContent = String(e.message || e); }
-  btn.disabled = false; btn.textContent = 'Refresh'; checking = false;
+  finally { checking = false; refreshButton(); }
   setTimeout(() => { if (!checking) msg.textContent = ''; }, 9000);
 }
 
@@ -236,6 +449,7 @@ function buildToolbar() {
     }
     host.append(ch, h('button', { class: 'btn', id: 'open-settings', type: 'button', onclick: () => $('#settings').showModal() }, 'Settings'));
   }
+  host.append(h('button', { class: 'btn btn-ghost', id: 'copy-link', type: 'button', title: 'Copy a link that includes your resorts and settings, to send to someone', onclick: (e) => copyLink(e.currentTarget) }, 'Copy link'));
   $('#view').prepend(host);
   const body = $('#body') || h('div', { id: 'body' });
   $('#view').append(body);
@@ -296,13 +510,25 @@ function changed() {
   clearTimeout(renderTimer);
   renderTimer = setTimeout(() => { saveState(); updateNavLinks(); render(); }, 120);
 }
+// Busy state: the old view stays on screen (dimmed) while the new one is fetched. The bar and the chip appear only after 250 ms, so an
+// answer from the cache never flickers, and the chip says more if the wait drags on.
+let ctl = null, busyTimer = null, busyLong = null;
+function setBusy(on) {
+  clearTimeout(busyTimer); clearTimeout(busyLong);
+  if (!on) { document.body.classList.remove('busy'); return; }
+  busyTimer = setTimeout(() => { const t = $('#busy-text'); if (t) t.textContent = 'Working'; document.body.classList.add('busy'); }, 250);
+  busyLong = setTimeout(() => { const t = $('#busy-text'); if (t) t.textContent = 'Still working. A view this size takes a while the first time'; }, 5000);
+}
 async function render() {
-  const my = ++token, v = $('#view');
-  v.style.opacity = '.6';
+  const my = ++token;
+  if (ctl) ctl.abort();
+  ctl = new AbortController(); SIGNAL = ctl.signal;
+  setBusy(PAGE.needsData !== false);               // radar and pattern wait on their own, with their own message
   try { await PAGE.render(my); } catch (e) {
+    if (aborted(e) || my !== token) return;
     if (e.loading) { await start(PAGE, true); return; }
     showBanner(e.message);
-  } finally { if (my === token) v.style.opacity = ''; }
+  } finally { if (my === token) setBusy(false); }
 }
 function showBanner(msg) {
   let b = $('#banner');
@@ -310,7 +536,7 @@ function showBanner(msg) {
   b.textContent = 'Request failed: ' + msg;
 }
 window.addEventListener('error', (e) => showBanner(e.message));
-window.addEventListener('unhandledrejection', (e) => showBanner(String((e.reason && e.reason.message) || e.reason)));
+window.addEventListener('unhandledrejection', (e) => aborted(e.reason) ? e.preventDefault() : showBanner(String((e.reason && e.reason.message) || e.reason)));
 const stale = (my) => my !== token;
 
 // Entry point. page = {nav, windowTools, render(my)}; pages fill #body and call setTitle().
@@ -319,6 +545,7 @@ async function start(page, again) {
   if (!again) {
     loadState();
     buildChrome();
+    if (page.scope !== false) await ensureScope();       // first visit: the resort picker, before anything is fetched
   }
   if (page.needsData === false) {            // e.g. radar: does not wait for the forecast
     try { STATUS = await api('/api/status'); updateChip(); } catch { /* offline */ }
@@ -327,6 +554,7 @@ async function start(page, again) {
   }
   await waitReady();
   META = await api('/api/meta');
+  if (page.scope !== false && !scopedResorts().length) { showNoScopeData(); return; }
   S.end = Math.min(S.end || META.horizon, META.horizon);
   S.start = Math.min(Math.max(1, S.start), S.end);
   if (S.models) { S.models = S.models.filter((id) => META.models.some((m) => m.id === id)); if (!S.models.length || S.models.length === META.models.length) S.models = null; }
@@ -336,6 +564,7 @@ async function start(page, again) {
   buildToolbar();
   if (page.windowTools) buildSettings();
   syncToolbar();
+  if (!again) clear($('#body')).append(skeleton(page.skeleton));       // something shaped like the page while its first answer is computed
   page.ready = true;
   await render();
   if (!again) setInterval(async () => {

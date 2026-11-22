@@ -22,11 +22,12 @@ COPY app ./app
 COPY static ./static
 ENV SNOW_ROLE=web \
     PORT=8080
-USER snow
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
     CMD python -c "import os,urllib.request as u; u.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('PORT','8080'), timeout=4)"
-CMD ["sh", "-c", "exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT}"]
+# A volume mounted at SNOW_CACHE_DIR (the Fly disk that keeps the payload cache) is created owned by root, so the container starts as
+# root only to hand that one folder to the app's user, then drops to it: the server itself never runs as root.
+CMD ["sh", "-c", "if [ -n \"$SNOW_CACHE_DIR\" ]; then mkdir -p \"$SNOW_CACHE_DIR\" && chown snow:snow \"$SNOW_CACHE_DIR\"; fi; exec setpriv --reuid=10001 --regid=10001 --clear-groups python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT}"]
 
 
 # ---- full: web + background ingest in one process, with its data in volumes ----

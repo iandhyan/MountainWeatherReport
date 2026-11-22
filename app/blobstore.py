@@ -135,6 +135,7 @@ class SupabaseStore(BlobStore):
             session.mount("http://", HTTPAdapter(max_retries=retry, pool_maxsize=16))
         self._s = session
         self._lock = threading.Lock()
+        self._etags: dict[str, tuple[str, bytes]] = {}       # object name -> (ETag, bytes) of the small files read so far
 
     # -- helpers
     def _path(self, name: str) -> str:
@@ -163,15 +164,26 @@ class SupabaseStore(BlobStore):
             raise self._fail(f"upload of {name}", r)
 
     def get(self, name):
+        from .egress import METER
+        headers = {}
+        seen = self._etags.get(name)
+        if seen:                                             # a file read before: ask only whether it changed (a 304 has no body)
+            headers["If-None-Match"] = seen[0]
         if self.key:                                         # a writer reads through the API; the web tier through the public URL
             r = self._s.get(f"{self.base}/object/authenticated/{self.bucket}/{quote(self._path(name))}",
-                            headers=self._auth(), timeout=self.timeout)
+                            headers={**self._auth(), **headers}, timeout=self.timeout)
         else:
-            r = self._s.get(self.public_url(name), timeout=self.timeout)
+            r = self._s.get(self.public_url(name), headers=headers, timeout=self.timeout)
+        if r.status_code == 304 and seen:
+            return seen[1]
         if r.status_code in (400, 404):                      # Supabase answers a missing object with 400 or 404
             return None
         if r.status_code >= 300:
             raise self._fail(f"download of {name}", r)
+        METER.add("storage", len(r.content))
+        etag = r.headers.get("ETag")
+        if etag and len(r.content) <= 1_000_000:             # remember small files (the pointers); the big immutable ones are cached on disk
+            self._etags[name] = (etag, r.content)
         return r.content
 
     def exists(self, name):
@@ -205,8 +217,87 @@ class SupabaseStore(BlobStore):
                 raise self._fail("delete", r)
 
 
+IMMUTABLE = re.compile(r"^(?:(?:hrrr|gfs)_\d{8}T\d{2}_f\d{3}_[0-9a-f]{6}\.png|gefs_\d+\.npz|clim500\.npz)$")
+
+
+class CachedStore(BlobStore):
+    """A remote store with a folder on local disk (the Fly volume) in front of it, for the web tier. Objects whose name embeds
+    their content (radar frames, pattern cycles, the climatology) are downloaded once and then served from the folder, however
+    many visitors ask and however often the machine restarts. The small pointer files (manifest.json, latest.json) change in place
+    and always go to the remote. Writes, lists and deletes pass straight through (the web tier does none).
+    `file_path(name)` makes the file available locally and returns its path, so the app can serve it without sending the browser to
+    the bucket (and so without the bucket's egress being charged for every visitor)."""
+
+    def __init__(self, remote: BlobStore, root: str | Path, max_mb: float = 300):
+        self.remote = remote
+        self.root = Path(root)
+        self.max_bytes = int(max_mb * 1_000_000)
+        self._lock = threading.Lock()
+
+    def _local(self, name: str) -> Path:
+        return self.root / check_name(name)
+
+    def file_path(self, name: str) -> Path | None:
+        """The local file for an immutable object, fetched from the remote the first time; None if there is no such object."""
+        if not IMMUTABLE.match(name):
+            return None
+        p = self._local(name)
+        if p.is_file():
+            return p
+        from .egress import METER
+        with self._lock:
+            if p.is_file():
+                return p
+            METER.check()                                  # a spent read budget stops new downloads, never serving what is held
+            data = self.remote.get(name)
+            if data is None:
+                return None
+            LocalStore(self.root).put(name, data)
+            self._trim(keep=p)
+        return p
+
+    def _trim(self, keep: Path) -> None:
+        """Delete the oldest files until the folder fits the cap again (never the one just written)."""
+        files = sorted((f for f in self.root.iterdir() if f.is_file() and f != keep and not f.name.endswith(".tmp")),
+                       key=lambda f: f.stat().st_mtime)
+        total = sum(f.stat().st_size for f in files) + keep.stat().st_size
+        for f in files:
+            if total <= self.max_bytes:
+                break
+            total -= f.stat().st_size
+            f.unlink(missing_ok=True)
+
+    def get(self, name):
+        if IMMUTABLE.match(name):
+            p = self.file_path(name)
+            return None if p is None else p.read_bytes()
+        return self.remote.get(name)
+
+    def put(self, name, data, content_type="application/octet-stream", cache=None):
+        self.remote.put(name, data, content_type, cache)
+
+    def exists(self, name):
+        return self._local(name).is_file() or self.remote.exists(name)
+
+    def list(self):
+        return self.remote.list()
+
+    def delete(self, names):
+        self.remote.delete(names)
+
+    def public_url(self, name):
+        return None                                        # browsers come to this app for objects, not to the bucket
+
+    def stamp(self, name):
+        return self.remote.stamp(name)
+
+
 def open_store(settings, namespace: str) -> BlobStore:
     """The store the settings ask for, for one namespace ("radar" or "pattern")."""
     if settings.storage == "supabase":
-        return SupabaseStore(settings.supabase_url, settings.supabase_bucket, namespace, key=settings.supabase_key)
+        remote = SupabaseStore(settings.supabase_url, settings.supabase_bucket, namespace, key=settings.supabase_key)
+        cache_dir = getattr(settings, "cache_dir", "")
+        if cache_dir and not settings.supabase_key:        # the web tier (it holds no key): keep what it downloads on the volume
+            return CachedStore(remote, Path(cache_dir) / namespace)
+        return remote
     return LocalStore(LOCAL_DIRS[namespace])

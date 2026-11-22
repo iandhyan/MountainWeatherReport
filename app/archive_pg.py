@@ -18,6 +18,8 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from .archive import TABLES, ArchiveBase, schema_sql
+from .egress import METER, rows_bytes
+from .metrics import db_timer
 
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _TABLE_WORD = re.compile(r"\b(" + "|".join(TABLES) + r")\b")
@@ -65,10 +67,15 @@ class PgArchive(ArchiveBase):
                 yield run
 
     def _q(self, sql: str, params: tuple = ()) -> list[tuple]:
-        with self._pool.connection() as conn:
+        with db_timer(), self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(self._t(sql), params)
-                return cur.fetchall()
+                rows = cur.fetchall()
+        METER.add("db", rows_bytes(rows))           # what Supabase counts as egress: every byte that comes back
+        return rows
+
+    def _before_big_read(self) -> None:
+        METER.check()                                # raises EgressPaused when the read budget is spent
 
     def insert_many(self, sql: str, rows: list[tuple]) -> int:
         """Many inserts in one round trip (pipeline) and one transaction; -> rows actually inserted."""

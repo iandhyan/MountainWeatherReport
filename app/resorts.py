@@ -26,9 +26,17 @@ RESORTS = [
     {"id": "deer-valley", "name": "Deer Valley", "lat": 40.637, "lon": -111.478, "elev_m": 2438, "state": "UT"},
     {"id": "brighton", "name": "Brighton", "lat": 40.598, "lon": -111.583, "elev_m": 2926, "state": "UT"},
     {"id": "big-sky", "name": "Big Sky", "lat": 45.286, "lon": -111.402, "elev_m": 2835, "state": "MT"},
+    # California: Lake Tahoe, the eastern Sierra and the San Bernardino Mountains. Same caveat: coordinates, mid-mountain elevations and heights are approximate, from memory.
+    {"id": "palisades-tahoe", "name": "Palisades Tahoe", "lat": 39.197, "lon": -120.236, "elev_m": 2350, "state": "CA"},
+    {"id": "northstar", "name": "Northstar", "lat": 39.274, "lon": -120.121, "elev_m": 2290, "state": "CA"},
+    {"id": "heavenly", "name": "Heavenly", "lat": 38.935, "lon": -119.940, "elev_m": 2530, "state": "CA"},
+    {"id": "kirkwood", "name": "Kirkwood", "lat": 38.685, "lon": -120.065, "elev_m": 2680, "state": "CA"},
+    {"id": "mammoth", "name": "Mammoth Mountain", "lat": 37.631, "lon": -119.033, "elev_m": 3000, "state": "CA"},
+    {"id": "big-bear", "name": "Big Bear", "lat": 34.236, "lon": -116.875, "elev_m": 2316, "state": "CA"},
 ]
 for _r in RESORTS:
     _r.setdefault("state", "CO")
+    _r["region"] = "california" if _r["state"] == "CA" else "rockies"     # which map grid the resort is drawn on (app/geo.py)
 
 # Extra forecast points: NOT resorts. Each sits in a 0.25 degree model cell that no resort occupies,
 # so it contributes data the resorts do not. All are evaluated at one mid-mountain elevation so
@@ -48,6 +56,8 @@ BASE_SUMMIT_FT = {
     "eldora": (9200, 10600), "vail": (8120, 11570), "breckenridge": (9600, 12998), "keystone": (9280, 12408),
     "aspen": (7945, 11212), "crested-butte": (9375, 12162), "steamboat": (6900, 10568),
     "jackson-hole": (6311, 10450), "alta": (8530, 10550), "deer-valley": (6570, 9570), "brighton": (8755, 10500), "big-sky": (7500, 11166),
+    "palisades-tahoe": (6200, 9050), "northstar": (6330, 8610), "heavenly": (6540, 10067), "kirkwood": (7800, 9800),
+    "mammoth": (8900, 11053), "big-bear": (6900, 8805),
 }
 for _r in RESORTS:
     _b, _t = BASE_SUMMIT_FT[_r["id"]]
@@ -67,6 +77,8 @@ GRID = [
 for _name, _lat, _lon in GRID:
     POINTS.append({"id": f"pt-g{round(_lat * 100)}{round(-_lon * 100)}", "name": _name, "lat": _lat, "lon": _lon, "elev_m": POINT_ELEV_M})
 
+for _r in POINTS:
+    _r["region"] = "rockies"
 for _r in RESORTS + POINTS:
     _r["elev_ft"] = round(_r["elev_m"] * M_TO_FT / 10) * 10
 for _r in RESORTS:
@@ -75,6 +87,18 @@ for _r in RESORTS:
     _r["kind"] = "resort"
 for _r in POINTS:
     _r["kind"] = "point"
+
+# States that have at least one resort, in the order the picker lists them (most resorts first, then A-Z).
+STATE_NAMES = {"CO": "Colorado", "UT": "Utah", "WY": "Wyoming", "MT": "Montana", "ID": "Idaho", "NM": "New Mexico", "CA": "California"}
+STATES = sorted({r["state"] for r in RESORTS}, key=lambda s: (-sum(1 for r in RESORTS if r["state"] == s), s))
+
+
+
+def picker_payload() -> dict:
+    """What the resort picker needs (GET /api/resorts): the states that have resorts, and each resort's place and elevation."""
+    return {"states": [{"id": s, "name": STATE_NAMES.get(s, s)} for s in STATES],
+            "resorts": [{k: r[k] for k in ("id", "name", "state", "lat", "lon", "elev_ft")} for r in RESORTS]}
+
 
 LOCS = RESORTS + POINTS
 BY_ID = {r["id"]: r for r in RESORTS}

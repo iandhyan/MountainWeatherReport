@@ -1,6 +1,7 @@
 name: ingest
 
-# The frequent data job for the hosted site: new forecast runs, HRRR, SNOTEL, radar frames, daily rollups, pruning.
+# The data job for the hosted site: new forecast runs, HRRR, SNOTEL, radar frames, daily rollups, pruning. Every 2 hours: HRRR and the
+# radar change only at the 00/06/12/18Z runs, and each pass costs database reads (the free plan allows 5 GB of egress a month).
 # One pass, then exit (see `python -m app.ingest_once --help`). Running it twice in a row does almost nothing.
 #
 # It only runs where you switch it on, so a fork of this repo never starts fetching data or touching your database:
@@ -13,7 +14,7 @@ name: ingest
 # They reach the job only through `env:` below, never through a shell line.
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "20 */2 * * *"
   workflow_dispatch:
 
 permissions:

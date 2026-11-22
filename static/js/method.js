@@ -45,7 +45,7 @@ async function paneRun() {
 }
 
 async function paneData(au) {
-  const st = await api('/api/status'), a = st.archive, u = st.usage, ing = st.ingest;
+  const st = await api('/api/status', { detail: 1 }), a = st.archive, u = st.usage, ing = st.ingest;
   const perRow = a.rows ? a.bytes / a.rows : 0, perDay = perRow * (META.resorts.length + META.points.length) * 8;
   const cells = au.audit.cell_groups.map((g) => tr(g.map(locName).join(', '), String(g.length)));
   const recent = st.recent.map((r) => tr(fmtClock(r.ts), r.kind, r.label || '', r.status == null ? '' : String(r.status)));
@@ -62,7 +62,7 @@ async function paneData(au) {
       ['Run-time file reads', String(u.meta)], ['SNOTEL calls', String(u.snotel)], ['Errors', String(u.error)]]),
       h('div', { style: 'margin-top:10px' }, tbl([th('Time', 'Kind', 'Detail', 'Status')], recent, { cls: 'txt' }))),
     panel('Models', tbl([th('Model', 'Members', 'Run', 'Fetched')], META.models.map((m) => { const r = st.runs[m.id]; return tr(h('b', {}, m.name), String(m.members), r ? fmtRun(r.init_utc) : '–', r ? ago(Date.now() / 1000 - r.fetched_at) : '–'); }))),
-    panel('SNOTEL', kvRows(snotelRows(st.snotel))),
+    panel('SNOTEL', kvRows(snotelRows(st.snotel)), h('p', { class: 'small muted', style: 'margin:10px 0 0' }, 'The gauges are also used to score each model: ', h('a', { href: '/performance' }, 'see model performance'), '.')),
     panel('HRRR', kvRows([
       ['Status', !st.hrrr.on ? 'Off' : st.hrrr.state === 'fetching' ? `Downloading ${st.hrrr.progress.done} of ${st.hrrr.progress.total}` : st.hrrr.error ? 'Error' : st.hrrr.state],
       ['Runs stored', String(st.hrrr.runs)], ['Latest run', st.hrrr.last_init ? fmtRun(st.hrrr.last_init) : '–'],
@@ -71,7 +71,7 @@ async function paneData(au) {
 }
 
 start({
-  nav: 'method', windowTools: true,
+  nav: 'method', windowTools: true, scope: false,
   async render(my) {
     const tab = MTABS.some(([k]) => k === getParam('tab')) ? getParam('tab') : 'double';
     setTitle('Method', winLabel());

@@ -56,7 +56,7 @@ Repository -> Settings -> Secrets and variables -> Actions:
 | Variable | `SNOW_INGEST_ENABLED` | `true` (the jobs do nothing without it, so forks never run them) |
 | Variable (optional) | `SNOW_CONTACT` | an email or your site URL, sent in the User-Agent to Open-Meteo / NOAA |
 
-The first runs: Actions -> **ingest** -> Run workflow, then **pattern**. Each run page shows a results table. The repository should be **public**: public repositories get free Actions minutes, while a private one has a monthly allowance (2,000 minutes on the free plan at the time of writing) that a job every 30 minutes would likely use up. In a private repo, change the cron in `ingest.yml` to hourly.
+The first runs: Actions -> **ingest** -> Run workflow, then **pattern**. Each run page shows a results table. The repository should be **public**: public repositories get free Actions minutes, while a private one has a monthly allowance (2,000 minutes on the free plan at the time of writing) that a frequent job could use up. In a private repo, lengthen the cron in `ingest.yml`.
 
 Secrets are encrypted, masked in logs, and not given to pull requests from forks. Nothing sensitive is ever committed: `.env` is git-ignored and only `.env.example` (placeholders) is in the repo.
 

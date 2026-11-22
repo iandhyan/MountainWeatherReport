@@ -5,22 +5,23 @@ import pytest
 from app import geo
 from app.archive import Archive
 from app.fetch import Client
-from app.resorts import RESORTS
+from app.resorts import BY_ID, RESORTS
 from app.snotel import Snotel
 
 
 def test_every_resort_has_a_state_and_a_sensible_elevation_range():
     ids = {r["id"] for r in RESORTS}
     assert {"jackson-hole", "alta", "deer-valley", "brighton", "big-sky"} <= ids
-    assert {r["state"] for r in RESORTS} == {"CO", "UT", "WY", "MT"}
+    assert {"palisades-tahoe", "northstar", "heavenly", "kirkwood", "mammoth", "big-bear"} <= ids
+    assert {r["state"] for r in RESORTS} == {"CO", "UT", "WY", "MT", "CA"}
     for r in RESORTS:
         assert r["base_m"] < r["elev_m"] < r["top_m"], r["id"]
 
 
 def test_the_map_grid_reaches_past_every_resort_by_the_blend_radius():
-    b = geo.BOUNDS
     pad_lat = (geo.RADIUS_KM) / 111.2
     for r in RESORTS:
+        b = geo.REGIONS[r["region"]]                                   # each resort is drawn on the grid of its own area
         pad_lon = geo.RADIUS_KM / (111.32 * np.cos(np.deg2rad(r["lat"])))
         assert b["lat_min"] <= r["lat"] - pad_lat * 0.9 and r["lat"] + pad_lat * 0.9 <= b["lat_max"], r["id"]
         assert b["lon_min"] <= r["lon"] - pad_lon * 0.9 and r["lon"] + pad_lon * 0.9 <= b["lon_max"], r["id"]
@@ -46,14 +47,15 @@ class FakeStations:
         self.calls.append((params or {}).get("stateCodes"))
         st = {"CO": [{"stationTriplet": "842:CO:SNTL", "name": "VAIL MOUNTAIN", "latitude": 39.62, "longitude": -106.38, "elevation": 10300.0}],
               "UT": [{"stationTriplet": "1:UT:SNTL", "name": "ALTA GUARD", "latitude": 40.59, "longitude": -111.64, "elevation": 8800.0}],
-              "WY": [], "MT": []}
+              "WY": [], "MT": [],
+              "CA": [{"stationTriplet": "574:CA:SNTL", "name": "MAMMOTH PASS", "latitude": 37.65, "longitude": -119.03, "elevation": 9500.0}]}
         return st[params["stateCodes"]]
 
 
 def test_resorts_added_later_get_a_station_without_touching_the_ones_already_assigned(tmp_path):
     a = Archive(tmp_path / "a.db")
     a.kv_set("snotel_assign", {"vail": {"triplet": "842:CO:SNTL", "name": "Vail Mountain", "lat": 39.62, "lon": -106.38, "elev_ft": 10300.0, "km": 3.0}})
-    a.kv_set("snotel_tried", [r["id"] for r in RESORTS if r["state"] == "CO"])             # the Colorado resorts were handled earlier
+    a.kv_set("snotel_tried", [r["id"] for r in RESORTS if r["state"] in ("CO", "CA")])     # Colorado and California were handled earlier (California: see the test below)
     c = FakeStations()
     got = Snotel(a, c).ensure_stations()
     assert got["vail"]["km"] == 3.0                                    # unchanged
@@ -89,3 +91,47 @@ def test_forecast_requests_wait_for_the_next_minute_when_the_allowance_is_nearly
     c.get_json("u", {}, "forecast", "second")
     assert sleeps == [3.0, 27.5], sleeps          # 3 s spacing, then 120 left (< 200): wait out the rest of the minute (reset at 1030) before going
     assert c.rl_remaining == 500.0
+
+
+# ---------- California: its own map grid ----------
+def test_every_resort_is_on_exactly_one_grid_and_california_is_not_on_the_rockies_one():
+    assert set(geo.REGIONS) == set(geo.GRID) == {r["region"] for r in RESORTS}
+    for r in RESORTS:
+        assert r["region"] == ("california" if r["state"] == "CA" else "rockies")
+    b = geo.BOUNDS
+    assert not any(b["lon_min"] < r["lon"] < b["lon_max"] for r in RESORTS if r["state"] == "CA")      # one Rockies grid could not hold them
+
+
+def test_grid_cells_are_about_the_same_size_in_every_region_and_none_is_bigger_than_the_rockies_grid():
+    cells = {}
+    for name, b in geo.REGIONS.items():
+        nx, ny = geo.GRID[name]
+        mid = np.deg2rad((b["lat_min"] + b["lat_max"]) / 2)
+        km_x = (b["lon_max"] - b["lon_min"]) * 111.32 * np.cos(mid) / nx
+        km_y = (b["lat_max"] - b["lat_min"]) * 111.2 / ny
+        assert 3.4 < km_x < 4.1 and 3.4 < km_y < 4.1, name
+        cells[name] = nx * ny
+    assert max(cells.values()) == cells["rockies"]                    # the frames payload per region never exceeds what the Rockies already cost
+
+
+def test_a_california_frame_is_drawn_on_the_california_grid_and_stays_inside_it():
+    tahoe, mammoth = BY_ID["heavenly"], BY_ID["mammoth"]
+    g = geo.idw_frames([(tahoe["lat"], tahoe["lon"]), (mammoth["lat"], mammoth["lon"])], np.array([[10.0, 20.0], [30.0, 40.0]]), region="california")
+    assert (g["nx"], g["ny"]) == geo.GRID["california"] and g["lat_min"] == geo.REGIONS["california"]["lat_min"]
+    reach = g["alpha"].reshape(g["ny"], g["nx"]) > 0
+    assert reach.any() and not reach[0].any() and not reach[-1].any() and not reach[:, 0].any() and not reach[:, -1].any()    # the blend ends before the grid does
+    assert g["frames"].shape == (2, g["nx"] * g["ny"])
+
+
+def test_the_rockies_grid_is_unchanged_by_the_regions():
+    g = geo.idw_frames([(39.6, -106.3)], np.array([[1.0]]))
+    assert (g["nx"], g["ny"]) == (170, 230) and g["lon_min"] == -112.25 and g["lat_max"] == 45.85
+
+
+def test_california_resorts_look_up_snotel_stations_in_california(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    a.kv_set("snotel_assign", {"vail": {"triplet": "842:CO:SNTL", "name": "Vail Mountain", "lat": 39.62, "lon": -106.38, "elev_ft": 10300.0, "km": 3.0}})
+    a.kv_set("snotel_tried", [r["id"] for r in RESORTS if r["state"] != "CA"])
+    c = FakeStations()
+    got = Snotel(a, c).ensure_stations()
+    assert c.calls == ["CA"] and got["mammoth"]["triplet"] == "574:CA:SNTL"                                          # only the state with resorts not yet looked at

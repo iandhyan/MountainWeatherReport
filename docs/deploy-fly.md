@@ -69,6 +69,12 @@ The two things that keep it there: forecast runs stay compressed until a single 
 - **The site never fetches data itself.** If the pages go stale, look at the GitHub Actions `ingest` runs, not at Fly.
 - **A database blip** does not restart the machine: `/healthz` checks only that the process is up, and the site keeps serving the dataset it has loaded until the database returns.
 
+## Speed and metrics
+
+- **Caching.** Answers are cached in the process (`SNOW_CACHE_MB`, default 32; `SNOW_CACHE_TTL_S`, default 60 for answers that read the database). A new forecast run invalidates the forecast-derived answers on its own. Browsers also get an `ETag` and a short `Cache-Control`.
+- **Cold start.** The machine stops when idle. On start the site answers at once and shows real loading progress while the dataset is read in the background; the run-over-run history is then rebuilt in the background too, so the first few clicks can still be slower than later ones. `min_machines_running = 1` in `fly.toml` removes the cold start for a small monthly cost.
+- **Metrics.** Every `/api/` answer has a `Server-Timing` header (browser DevTools, Network, Timing). `GET /api/metrics` gives per-route p50/p95, database time, cache hit rate, dataset age and `boot_to_ready_s`. It is closed on the public site unless you set a token: `fly secrets set SNOW_ADMIN_TOKEN=<a long random value>`, then `curl -H "Authorization: Bearer <token>" https://<your-app-name>.fly.dev/api/metrics`. Slow requests (over 1 s) also log a `snow.perf` line in `fly logs`.
+
 ## What was and was not tested
 
 Tested here: the `web` image builds, starts, passes its health check and runs as a non-root user; under the 512 MB limit above all 28 pages and APIs returned 200; refresh returned 403; the `full` image decoded real radar and HRRR GRIB files on Linux; `fly.toml` parses and its values are checked by the test suite.

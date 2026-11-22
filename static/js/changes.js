@@ -19,12 +19,12 @@ start({
           h('dt', {}, 'Needs'), h('dd', {}, 'A stored run from 24 h before the latest')))));
       return;
     }
-    const rows = Object.entries(dod.by_loc).sort((a, b) => b[1].delta.p50 - a[1].delta.p50);
+    const rows = Object.entries(dod.by_loc).filter(([id]) => inScope(id)).sort((a, b) => b[1].delta.p50 - a[1].delta.p50);
     const tbl = h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Resort'), h('th', {}, 'Now'), h('th', {}, '24 h earlier'), h('th', {}, 'Change'), h('th', {}, `P(≥ ${S.TT}${IN})`), h('th', {}, 'Median by run'))));
     const tb = h('tbody');
     for (const [id, c] of rows) {
       const sp = data.spark[id] || [];
-      tb.append(h('tr', {}, h('td', {}, h('a', { href: `/resort/${id}?${settingsQuery()}&tab=changes` }, resortName(id))),
+      tb.append(h('tr', {}, h('td', {}, h('a', { href: `/resort/${id}?tab=changes` }, resortName(id))),
         h('td', {}, inch(c.now.p50)), h('td', {}, inch(c.before.p50)), h('td', {}, deltaEl(c.delta.p50)),
         h('td', {}, pct(c.now.p_total_ge), ' ', h('span', { class: 'small' }, c.delta.p_total_ge == null ? '' : signed(c.delta.p_total_ge * 100, ' pts'))),
         h('td', { style: 'width:140px' }, sparkline(sp.map((x) => x.p50), 130, 26))));

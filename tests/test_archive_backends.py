@@ -221,3 +221,46 @@ def test_post_ingest_rolls_up_before_pruning(arch):
 def test_schema_sql_is_dialect_specific():
     assert "AUTOINCREMENT" in schema_sql("sqlite") and "BYTEA" not in schema_sql("sqlite")
     assert "GENERATED ALWAYS AS IDENTITY" in schema_sql("postgres") and "BYTEA" in schema_sql("postgres")
+
+
+# ---------- station forecast snapshots (model performance) ----------
+def fcst(model="m", station="1:CO:SNTL", day="2026-11-20", lead=5, lead_h=120.0, mean=0.5, init=1):
+    return {"model": model, "station": station, "target_day": day, "lead_d": lead, "init_utc": init, "lead_h": lead_h, "n_members": 10,
+            "mean": mean, "p10": 0.0, "p50": mean, "p90": 1.0, "p_ge10": 0.9, "p_ge25": 0.7, "p_ge50": 0.4}
+
+
+def test_fcst_snapshots_keep_the_run_closest_to_the_nominal_lead(arch):
+    assert arch.fcst_put([fcst(lead_h=128.0, mean=1.0, init=10)]) == 1
+    arch.fcst_put([fcst(lead_h=121.0, mean=2.0, init=20)])                        # closer to 120 h: replaces
+    arch.fcst_put([fcst(lead_h=131.0, mean=3.0, init=30)])                        # farther: ignored
+    arch.fcst_put([fcst(lead_h=121.0, mean=4.0, init=40)])                        # a tie with the stored one: kept as is
+    rows = arch.fcst_since("2026-11-01")
+    assert len(rows) == 1 and (rows[0]["mean"], rows[0]["init_utc"], rows[0]["lead_h"]) == (2.0, 20, 121.0)
+    assert isinstance(rows[0]["lead_d"], int) and isinstance(rows[0]["n_members"], int)
+
+
+def test_fcst_snapshots_are_keyed_by_model_station_day_and_lead(arch):
+    arch.fcst_put([fcst(), fcst(lead=1, lead_h=24.0), fcst(model="n"), fcst(station="2:CO:SNTL"), fcst(day="2026-11-21", lead_h=144.0)])
+    assert len(arch.fcst_since("2026-11-01")) == 5
+    assert [r["target_day"] for r in arch.fcst_since("2026-11-21")] == ["2026-11-21"]
+
+
+def test_fcst_prune_drops_old_days_only_and_zero_keeps_everything(arch):
+    arch.fcst_put([fcst(day="2026-01-01"), fcst(day="2026-11-19")])
+    now = time.mktime((2026, 11, 20, 12, 0, 0, 0, 0, 0))
+    assert arch.fcst_prune(0, now) == 0 and len(arch.fcst_since("2000-01-01")) == 2
+    assert arch.fcst_prune(30, now) == 1
+    assert [r["target_day"] for r in arch.fcst_since("2000-01-01")] == ["2026-11-19"]
+
+
+def test_prune_points_drops_only_the_prefixed_points_of_old_runs_and_never_a_models_newest_run(arch):
+    now = 10 * DAY
+    for key, init in (("old", 1 * DAY), ("mid", 7 * DAY), ("new", 9 * DAY + 3600)):
+        arch.put_points("m", key, init, {"st-1-co": p(), "alta": p(), "stx": p()})
+    arch.put_points("n", "only", 1 * DAY, {"st-2-co": p()})                       # the only run of its model, however old
+    assert arch.prune_points("st-", 0, now) == 0                                  # 0 keeps everything
+    assert arch.prune_points("st-", 2, now) == 2                                  # st-1-co of "old" and "mid"
+    assert arch.stored_points("m", "old") == {"alta", "stx"} and arch.stored_points("m", "mid") == {"alta", "stx"}
+    assert arch.stored_points("m", "new") == {"st-1-co", "alta", "stx"}           # newer than the cut
+    assert arch.stored_points("n", "only") == {"st-2-co"}                         # a model's newest run is never pruned
+    assert [r["points"] for r in arch.runs("m")] == [2, 2, 3]

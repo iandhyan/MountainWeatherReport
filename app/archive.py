@@ -16,18 +16,22 @@ the Postgres backend rewrites them). A backend only supplies a connection, a tra
 """
 from __future__ import annotations
 
+import copy
 import json
 import sqlite3
 import threading
 import time
 import zlib
+from collections import OrderedDict
 from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .metrics import db_timer
+
 LOG_KEEP_DAYS = 7
-TABLES = ("snapshots", "request_log", "hrrr", "obs", "kv", "rollup_daily")
+TABLES = ("snapshots", "request_log", "hrrr", "obs", "kv", "rollup_daily", "fcst_station_daily")
 
 _TYPES = {
     "sqlite": {"blob": "BLOB", "real": "REAL", "int": "INTEGER", "pk": "INTEGER PRIMARY KEY AUTOINCREMENT"},
@@ -63,6 +67,12 @@ CREATE TABLE IF NOT EXISTS rollup_daily (
     p10 {real}, p50 {real}, p90 {real}, mean {real}, p_total_ge {real},
     PRIMARY KEY (day, point_id, span)
 );
+CREATE TABLE IF NOT EXISTS fcst_station_daily (
+    model TEXT NOT NULL, station TEXT NOT NULL, target_day TEXT NOT NULL, lead_d {int} NOT NULL,
+    init_utc {int} NOT NULL, lead_h {real} NOT NULL, n_members {int} NOT NULL,
+    mean {real}, p10 {real}, p50 {real}, p90 {real}, p_ge10 {real}, p_ge25 {real}, p_ge50 {real},
+    PRIMARY KEY (model, station, target_day, lead_d)
+);
 """
 
 
@@ -90,11 +100,130 @@ class LazyRun(Mapping):
     def __getitem__(self, point_id: str) -> dict:
         return _unpack(self._blobs[point_id])
 
+    _HOURLY_TIME = b'"hourly":{"time":['
+
+    def times(self, point_id: str) -> list[str]:
+        """Just the hourly time axis of one payload, without parsing the (much larger) member arrays beside it. Building a
+        dataset needs every payload's hours before it needs their values, so this halves the JSON parsing of a build."""
+        raw = zlib.decompress(bytes(self._blobs[point_id]))
+        i = raw.find(self._HOURLY_TIME)
+        if i >= 0:
+            start = i + len(self._HOURLY_TIME) - 1
+            j = raw.find(b"]", start)
+            if j > 0:
+                try:
+                    return json.loads(raw[start:j + 1])
+                except ValueError:
+                    pass
+        return json.loads(raw)["hourly"]["time"]            # an unexpected layout: the slow, certain way
+
     def __iter__(self):
         return iter(self._blobs)
 
     def __len__(self) -> int:
         return len(self._blobs)
+
+
+class RunMemo:
+    """Compressed payloads of recently read runs, shared by every caller, bounded by their total size (least recently used
+    first out). Holds bytes only, never decoded data (rule 9: runs stay compressed)."""
+
+    def __init__(self, max_bytes: int):
+        self.max_bytes = max_bytes
+        self._runs: OrderedDict[tuple, list] = OrderedDict()      # (model, run_key) -> [{point_id: bytes}, {point_id: asked at}, size]
+        self._size = 0
+        self._lock = threading.Lock()
+
+    def peek(self, model: str, run_key: str) -> tuple[dict, dict]:
+        with self._lock:
+            e = self._runs.get((model, run_key))
+            if e is None:
+                return {}, {}
+            self._runs.move_to_end((model, run_key))
+            return dict(e[0]), dict(e[1])
+
+    def add(self, model: str, run_key: str, got: dict[str, bytes], absent: list[str], now: float) -> None:
+        with self._lock:
+            e = self._runs.setdefault((model, run_key), [{}, {}, 0])
+            for pid, b in got.items():
+                if pid not in e[0]:
+                    e[0][pid] = b
+                    e[2] += len(b)
+                    self._size += len(b)
+                e[1].pop(pid, None)
+            for pid in absent:
+                e[1][pid] = now
+            self._runs.move_to_end((model, run_key))
+            while self._size > self.max_bytes and len(self._runs) > 1:
+                _, old = self._runs.popitem(last=False)
+                self._size -= old[2]
+
+    @property
+    def size(self) -> int:
+        return self._size
+
+
+class PayloadCache:
+    """A SQLite file of run payloads on local disk (a Fly volume), read through by the Postgres archive: a point read from the
+    database once is kept here, so a restarted machine fetches only the runs it has never seen. Capped at `max_mb`; the oldest
+    entries go first. All its SQL is here with the rest."""
+
+    def __init__(self, path: str | Path, max_mb: float = 600):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.max_bytes = int(max_mb * 1_000_000)
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(str(self.path), check_same_thread=False)
+        with self._lock:
+            self._db.executescript(
+                "CREATE TABLE IF NOT EXISTS payload (model TEXT NOT NULL, run_key TEXT NOT NULL, point_id TEXT NOT NULL, "
+                "added REAL NOT NULL, payload BLOB NOT NULL, PRIMARY KEY (model, run_key, point_id));"
+                "CREATE INDEX IF NOT EXISTS idx_payload_added ON payload (added);")
+            self._db.commit()
+            self._size = int(self._db.execute("SELECT COALESCE(SUM(LENGTH(payload)),0) FROM payload").fetchone()[0])
+
+    def get(self, model: str, run_key: str, ids: list[str]) -> dict[str, bytes]:
+        out: dict[str, bytes] = {}
+        with self._lock:
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                rows = self._db.execute("SELECT point_id, payload FROM payload WHERE model=? AND run_key=? AND point_id IN (%s)"
+                                        % ",".join("?" * len(chunk)), (model, run_key, *chunk)).fetchall()
+                out.update({pid: bytes(b) for pid, b in rows})
+        return out
+
+    def put(self, model: str, run_key: str, payloads: dict[str, bytes]) -> None:
+        now = time.time()
+        with self._lock:
+            before = self._db.total_changes
+            self._db.executemany("INSERT OR IGNORE INTO payload (model, run_key, point_id, added, payload) VALUES (?,?,?,?,?)",
+                                 [(model, run_key, pid, now, b) for pid, b in payloads.items()])
+            if self._db.total_changes > before:
+                self._size += sum(len(b) for b in payloads.values())
+            self._db.commit()
+            self._trim_locked()
+
+    def _trim_locked(self) -> None:
+        """Drop the oldest entries until the file's payloads fit the cap again."""
+        while self._size > self.max_bytes:
+            rows = self._db.execute("SELECT model, run_key, point_id, LENGTH(payload) FROM payload ORDER BY added LIMIT 200").fetchall()
+            if not rows:
+                self._size = 0
+                return
+            for m, rk, pid, n in rows:
+                self._db.execute("DELETE FROM payload WHERE model=? AND run_key=? AND point_id=?", (m, rk, pid))
+                self._size -= int(n)
+                if self._size <= self.max_bytes:
+                    break
+            self._db.commit()
+
+    @property
+    def size(self) -> int:
+        return self._size
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
 
 
 class ArchiveBase:
@@ -146,12 +275,75 @@ class ArchiveBase:
         rows = self._q("SELECT point_id, payload FROM snapshots WHERE model=? AND run_key=?", (model, run_key))
         return {pid: _unpack(b) for pid, b in rows}
 
-    def get_run_lazy(self, model: str, run_key: str) -> LazyRun:
-        """Like get_run, but the payloads stay compressed until each is read (see LazyRun): for building a dataset."""
-        rows = self._q("SELECT point_id, payload FROM snapshots WHERE model=? AND run_key=?", (model, run_key))
-        return LazyRun({pid: bytes(b) for pid, b in rows})
+    # Layers between a caller and the database, for reads of named points (every view of the forecast asks for resorts only):
+    #   run_memo       in memory, shared by every caller: a run read for one history state is not read again for the next
+    #   payload_cache  on disk (a Fly volume), set up by open_archive: a payload read once is never fetched from Postgres again
+    # A stored payload never changes, so neither layer can go stale; a point the database did not have is asked for again after
+    # ABSENT_S, because the newest run can still gain points.
+    run_memo_bytes = 48 * 1_000_000
+    ABSENT_S = 60.0
+
+    def get_run_lazy(self, model: str, run_key: str, point_ids=None) -> LazyRun:
+        """Like get_run, but the payloads stay compressed until each is read (see LazyRun): for building a dataset.
+        `point_ids` limits the read to those points, so a view of one resort does not pull (over the network, on Postgres)
+        the payloads of every other point of the run, the gauge points included. None reads them all (never cached)."""
+        if point_ids is None:
+            rows = self._q("SELECT point_id, payload FROM snapshots WHERE model=? AND run_key=?", (model, run_key))
+            return LazyRun({pid: bytes(b) for pid, b in rows})
+        ids = sorted(set(point_ids))
+        if not ids:
+            return LazyRun({})
+        memo = self.__dict__.setdefault("_run_memo", RunMemo(self.run_memo_bytes)) if self.run_memo_bytes > 0 else None
+        have, absent = memo.peek(model, run_key) if memo else ({}, {})
+        now = time.monotonic()
+        need = [i for i in ids if i not in have and now - absent.get(i, -1e9) >= self.ABSENT_S]
+        if need:
+            got = self._read_points(model, run_key, need)
+            if memo:
+                memo.add(model, run_key, got, [i for i in need if i not in got], now)
+            have = {**have, **got}
+        return LazyRun({i: have[i] for i in ids if i in have})
+
+    def _read_points(self, model: str, run_key: str, ids: list[str]) -> dict[str, bytes]:
+        """The payloads of these points: from the disk cache when it holds them, from the database for the rest."""
+        pc = self.__dict__.get("payload_cache")
+        got = pc.get(model, run_key, ids) if pc is not None else {}
+        rest = [i for i in ids if i not in got]
+        if rest:
+            self._before_big_read()
+            rows = self._q("SELECT point_id, payload FROM snapshots WHERE model=? AND run_key=? AND point_id IN (%s)"
+                           % ",".join("?" * len(rest)), (model, run_key, *rest))
+            fresh = {pid: bytes(b) for pid, b in rows}
+            if pc is not None and fresh:
+                pc.put(model, run_key, fresh)
+            got.update(fresh)
+        return got
+
+    def _before_big_read(self) -> None:
+        """Hook: a backend that has a read budget refuses here (see app/egress.py)."""
 
     runs_ttl = 0.0        # seconds a runs() answer may be reused; a web-only process sets it (another process writes the runs)
+    read_ttl = 0.0        # seconds the read methods below may reuse an answer; a web-only process sets it (see open_archive)
+    READ_MEMO_MAX = 256   # entries kept; the memo is simply emptied when it fills (keys are few: resorts x a handful of windows)
+
+    def _memo(self, key: tuple, fn):
+        """Reuse `fn()` for `read_ttl` seconds. Callers get their own copy, so mutating an answer never changes the stored one.
+        Off (read_ttl = 0) for the all-in-one app, where the same process writes and must see its own writes at once."""
+        if not self.read_ttl:
+            return fn()
+        lock = self.__dict__.setdefault("_read_lock", threading.Lock())
+        cache = self.__dict__.setdefault("_read_cache", {})
+        now = time.monotonic()
+        with lock:
+            hit = cache.get(key)
+        if hit is not None and now - hit[0] < self.read_ttl:
+            return copy.deepcopy(hit[1])
+        val = fn()
+        with lock:
+            if len(cache) >= self.READ_MEMO_MAX:
+                cache.clear()
+            cache[key] = (now, val)
+        return copy.deepcopy(val)
 
     def runs(self, model: str) -> list[dict]:
         """All stored runs of a model, oldest first."""
@@ -167,6 +359,9 @@ class ArchiveBase:
         return [dict(r) for r in out]
 
     def summary(self) -> dict:
+        return self._memo(("summary",), self._summary)
+
+    def _summary(self) -> dict:
         n, size, first, last = self._q(
             "SELECT COUNT(*), COALESCE(SUM(LENGTH(payload)),0), MIN(init_utc), MAX(init_utc) FROM snapshots")[0]
         by_model = self._q("SELECT model, COUNT(DISTINCT run_key) FROM snapshots GROUP BY model")
@@ -179,6 +374,9 @@ class ArchiveBase:
                 (time.time(), kind, label, status, detail[:300]))
 
     def usage(self, hours: float = 24.0) -> dict:
+        return self._memo(("usage", hours), lambda: self._usage(hours))
+
+    def _usage(self, hours: float) -> dict:
         since = time.time() - hours * 3600
         c = dict(self._q("SELECT kind, COUNT(*) FROM request_log WHERE ts>=? GROUP BY kind", (since,)))
         t = dict(self._q("SELECT kind, COUNT(*) FROM request_log GROUP BY kind"))
@@ -186,6 +384,9 @@ class ArchiveBase:
                 "total_forecast": t.get("forecast", 0), "total_meta": t.get("meta", 0), "total_error": t.get("error", 0)}
 
     def recent(self, n: int = 12) -> list[dict]:
+        return self._memo(("recent", n), lambda: self._recent(n))
+
+    def _recent(self, n: int) -> list[dict]:
         rows = self._q("SELECT ts, kind, label, status, detail FROM request_log ORDER BY id DESC LIMIT ?", (n,))
         return [{"ts": r[0], "kind": r[1], "label": r[2], "status": r[3], "detail": r[4]} for r in rows]
 
@@ -203,6 +404,9 @@ class ArchiveBase:
 
     def hrrr_latest(self, point_id: str):
         """-> (run_key, init_utc, fetched_at, payload) of the newest stored run for a point, or None."""
+        return self._memo(("hrrr_latest", point_id), lambda: self._hrrr_latest(point_id))
+
+    def _hrrr_latest(self, point_id: str):
         rows = self._q("SELECT run_key, init_utc, fetched_at, payload FROM hrrr WHERE point_id=? ORDER BY init_utc DESC LIMIT 1",
                        (point_id,))
         if not rows:
@@ -211,6 +415,9 @@ class ArchiveBase:
         return (r[0], int(r[1]), float(r[2]), _unpack(r[3]))
 
     def hrrr_summary(self) -> dict:
+        return self._memo(("hrrr_summary",), self._hrrr_summary)
+
+    def _hrrr_summary(self) -> dict:
         n, first, last = self._q("SELECT COUNT(DISTINCT run_key), MIN(init_utc), MAX(init_utc) FROM hrrr")[0]
         return {"runs": int(n), "first_init": first, "last_init": last}
 
@@ -228,12 +435,18 @@ class ArchiveBase:
         return {r[0] for r in self._q("SELECT DISTINCT date FROM obs WHERE station=?", (station,))}
 
     def obs_series(self, station: str, since: str = "0000-00-00") -> dict[str, dict[str, float]]:
+        return self._memo(("obs_series", station, since), lambda: self._obs_series(station, since))
+
+    def _obs_series(self, station: str, since: str) -> dict[str, dict[str, float]]:
         out: dict[str, dict[str, float]] = {}
         for d, el, v in self._q("SELECT date, element, value FROM obs WHERE station=? AND date>=? ORDER BY date", (station, since)):
             out.setdefault(d, {})[el] = v
         return out
 
     def obs_summary(self) -> dict:
+        return self._memo(("obs_summary",), self._obs_summary)
+
+    def _obs_summary(self) -> dict:
         n, st, first, last = self._q("SELECT COUNT(*), COUNT(DISTINCT station), MIN(date), MAX(date) FROM obs")[0]
         return {"rows": int(n), "stations": int(st), "first": first, "last": last}
 
@@ -268,10 +481,61 @@ class ArchiveBase:
         return {d: float(t) for d, t in self._q("SELECT day, MAX(state_t) FROM rollup_daily GROUP BY day")}
 
     def rollup_series(self, point_id: str, span: str = "full", since: str = "0000-00-00") -> list[dict]:
+        return self._memo(("rollup_series", point_id, span, since), lambda: self._rollup_series(point_id, span, since))
+
+    def _rollup_series(self, point_id: str, span: str, since: str) -> list[dict]:
         rows = self._q("SELECT day, state_t, init_utc, horizon, n_members, p10, p50, p90, mean, p_total_ge FROM rollup_daily "
                        "WHERE point_id=? AND span=? AND day>=? ORDER BY day", (point_id, span, since))
         keys = ("day", "state_t", "init_utc", "horizon", "n_members", "p10", "p50", "p90", "mean", "p_total_ge")
         return [dict(zip(keys, r)) for r in rows]
+
+    # ---- station forecast snapshots (app/verify.py): what each model said about a station's day, N days ahead ----
+    # One row per (model, station, target day, lead in days). A later run replaces the row only if its lead is closer to the
+    # nominal lead_d * 24 h, so the snapshot is "the forecast issued about N days before", whichever run that was.
+    FCST_COLS = ("model", "station", "target_day", "lead_d", "init_utc", "lead_h", "n_members",
+                 "mean", "p10", "p50", "p90", "p_ge10", "p_ge25", "p_ge50")
+
+    def fcst_put(self, rows: list[dict]) -> int:
+        cols = self.FCST_COLS
+        sql = (f"INSERT INTO fcst_station_daily ({', '.join(cols)}) VALUES ({','.join('?' * len(cols))}) "
+               f"ON CONFLICT (model, station, target_day, lead_d) DO UPDATE SET "
+               + ", ".join(f"{c}=excluded.{c}" for c in cols[4:])
+               + " WHERE ABS(excluded.lead_h - excluded.lead_d * 24) < ABS(fcst_station_daily.lead_h - fcst_station_daily.lead_d * 24)")
+        with self._tx() as run:
+            for r in rows:
+                run(sql, tuple(r.get(c) for c in cols))
+        return len(rows)
+
+    def fcst_since(self, since_day: str) -> list[dict]:
+        """Every stored snapshot for a target day on or after `since_day` ('YYYY-MM-DD')."""
+        return self._memo(("fcst_since", since_day), lambda: self._fcst_since(since_day))
+
+    def _fcst_since(self, since_day: str) -> list[dict]:
+        rows = self._q(f"SELECT {', '.join(self.FCST_COLS)} FROM fcst_station_daily WHERE target_day>=? "
+                       "ORDER BY target_day, model, station, lead_d", (since_day,))
+        return [dict(zip(self.FCST_COLS, r)) for r in rows]
+
+    def fcst_prune(self, days: float, now: float | None = None) -> int:
+        """Drop snapshots whose target day is older than `days` (0 = keep everything)."""
+        if days <= 0:
+            return 0
+        now = time.time() if now is None else now
+        day = datetime.fromtimestamp(now - days * 86400, timezone.utc).date().isoformat()
+        return self._w("DELETE FROM fcst_station_daily WHERE target_day < ?", (day,))
+
+    def prune_points(self, prefix: str, keep_days: float, now: float | None = None) -> int:
+        """Drop the stored points whose id starts with `prefix` from runs older than `keep_days` (0 = keep), except each model's
+        newest run. For the SNOTEL station points: once a run's station snapshots are in fcst_station_daily the full payloads are
+        not needed, and they would otherwise add two thirds to the stored forecast data."""
+        if keep_days <= 0:
+            return 0
+        now = time.time() if now is None else now
+        cut = int(now - keep_days * 86400)
+        n = self._w("DELETE FROM snapshots WHERE substr(point_id, 1, ?) = ? AND init_utc < ? AND init_utc < "
+                    "(SELECT MAX(s2.init_utc) FROM snapshots s2 WHERE s2.model = snapshots.model)", (len(prefix), prefix, cut))
+        if n:
+            self.__dict__.pop("_runs_cache", None)
+        return n
 
     # ---- retention ----
     def prune(self, retention_days: float = 0, rollup_days: float = 0, now: float | None = None) -> dict:
@@ -323,7 +587,7 @@ class Archive(ArchiveBase):
             self._db.commit()
 
     def _q(self, sql: str, params: tuple = ()) -> list[tuple]:
-        with self._lock:
+        with db_timer(), self._lock:
             return self._db.execute(sql, params).fetchall()
 
     def storage_bytes(self) -> int:
@@ -339,6 +603,15 @@ def open_archive(settings) -> ArchiveBase:
         arch = PgArchive(settings.db_url, create_schema=settings.role == "all", schema=settings.db_schema or None)
     else:
         arch = Archive(settings.archive_path)
+    arch.run_memo_bytes = int(max(getattr(settings, "run_cache_mb", 48), 0) * 1_000_000)
     if settings.role == "web":
         arch.runs_ttl = 60.0                       # the ingest job writes runs from another process; looking every minute is enough
+        arch.read_ttl = max(settings.cache_ttl_s, 0.0)   # likewise for HRRR, SNOTEL, rollups and the status counts
+    cache_dir = getattr(settings, "cache_dir", "")
+    if cache_dir and settings.db_url:              # a remote database: keep what is read from it on local disk (see PayloadCache)
+        arch.payload_cache = PayloadCache(Path(cache_dir) / "payloads.db", getattr(settings, "cache_dir_mb", 600))
+    if settings.role == "web":
+        from .egress import METER
+        METER.configure(Path(cache_dir) / "egress.json" if cache_dir else None, getattr(settings, "egress_budget_mb", 0.0),
+                        getattr(settings, "egress_day_fraction", 0.05))
     return arch

@@ -1,6 +1,6 @@
 'use strict';
 /* Radar: NOAA model-simulated reflectivity (HRRR then GFS) frames over a Leaflet map. Frames are built by app/radar.py. */
-let RM = null, rmap = null, overlay = null, playTimer = null, frameIdx = 0;
+let RM = null, rmap = null, overlay = null, playTimer = null, frameIdx = 0, siteLayer = null;
 const STEP_SHORT_MS = 550, STEP_LONG_MS = 1200;      // time on each frame while playing: first 48 hours, then the long range
 const rfmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
@@ -11,6 +11,16 @@ function radarShow(i) {
   $('#r-slider').value = i;
   $('#r-label').textContent = `${rfmt.format(new Date(f.time))}`;
   $('#r-model').textContent = f.model;
+}
+
+// Resort markers and the view follow the chosen resorts. One or a few resorts: a close look (never tighter than about 260 km tall, so the state borders still frame it).
+// All resorts: the whole set, which spans Colorado to Montana.
+function radarScope(animate) {
+  siteLayer.clearLayers();
+  const rs = scopedResorts();
+  for (const r of rs) L.circleMarker([r.lat, r.lon], { radius: 5, color: cssVar('--ink'), weight: 2, fillColor: cssVar('--page'), fillOpacity: 1 })
+    .bindTooltip(r.name, { permanent: rs.length <= 4, direction: 'right', offset: [6, 0], className: 'map-label' }).on('click', () => { location.href = `/resort/${r.id}`; }).addTo(siteLayer);
+  rmap.fitBounds(scopeBounds(0.2, 1.2), { animate: !!animate, padding: [10, 10] });
 }
 
 function radarBuild(m) {
@@ -36,12 +46,15 @@ function radarBuild(m) {
       for (const st of [{ color: cssVar('--halo'), weight: 4.2, opacity: 0.55 }, { color: cssVar('--geo'), weight: 1.4, opacity: 0.85 }]) L.geoJSON(gj, { pane: 'geo', interactive: false, style: { fill: false, ...st } }).addTo(rmap);
     }).catch(() => {});
   }
-  rmap.fitBounds([[38.7, -107.6], [40.9, -104.3]]);
+  siteLayer = L.layerGroup().addTo(rmap);
+  radarScope(false);
   overlay = L.imageOverlay(m.frames[m.now_index].url, m.bounds, { opacity: 0.8, interactive: false }).addTo(rmap);
-  for (const r of m.resorts) L.circleMarker([r.lat, r.lon], { radius: 5, color: cssVar('--ink'), weight: 2, fillColor: cssVar('--page'), fillOpacity: 1 })
-    .bindTooltip(r.name).on('click', () => { location.href = `/resort/${r.id}`; }).addTo(rmap);
   const stopPlay = () => { clearTimeout(playTimer); playTimer = null; $('#r-play').textContent = 'Play'; };
-  $('#r-slider').oninput = (e) => { stopPlay(); radarShow(+e.target.value); };
+  // Only the frame on screen and its neighbours load with the page; the rest load when the visitor presses Play or touches the
+  // slider, so a visit that just looks at the map downloads a few frames, not all of them (every download is bandwidth the host pays for).
+  let warmed = false;
+  const warm = () => { if (warmed) return; warmed = true; m.frames.forEach((f) => { new Image().src = f.url; }); };
+  $('#r-slider').oninput = (e) => { warm(); stopPlay(); radarShow(+e.target.value); };
   $('#r-now').onclick = () => { stopPlay(); radarShow(m.now_index); };
   // Play runs once from the current frame to the last and stops there; at the end it starts again from the first frame.
   // The hourly short range (HRRR) plays a little slower than before, and the 4-hour long range (GFS) more slowly still,
@@ -55,27 +68,29 @@ function radarBuild(m) {
     }, RM.frames[frameIdx + 1].model === 'HRRR' ? STEP_SHORT_MS : STEP_LONG_MS);
   };
   $('#r-play').onclick = () => {
+    warm();
     if (playTimer) { stopPlay(); return; }
     if (frameIdx >= RM.frames.length - 1) radarShow(0);
     $('#r-play').textContent = 'Pause';
     tick();
   };
   radarShow(m.now_index);
-  m.frames.forEach((f) => { new Image().src = f.url; });
+  [m.now_index - 1, m.now_index + 1].forEach((i) => { if (m.frames[i]) new Image().src = m.frames[i].url; });
 }
 
 start({
   nav: 'radar', windowTools: false, needsData: false,
+  onScope() { if (rmap) radarScope(true); },
   async render() {
     if (rmap) return;
         const body = clear($('#body'));
-    const msg = h('div', { class: 'radar-msg overlay', role: 'status' }, 'Loading radar frames…');
+    const msg = waitNote('Loading radar frames…', 'radar-msg overlay');
     body.append(h('div', { class: 'radar-wrap' }, msg));
     for (;;) {
       let m;
-      try { m = await (await fetch('/api/radar/manifest')).json(); } catch { msg.textContent = 'Server unreachable'; await sleep(3000); continue; }
+      try { m = await (await fetch('/api/radar/manifest')).json(); } catch { msg.set('Server unreachable'); await sleep(3000); continue; }
       if (m.frames && m.frames.length) { RM = m; $('#ttl').remove(); $('#toolbar').remove(); radarBuild(m); return; }
-      msg.textContent = m.state === 'error' ? `Radar failed: ${m.error}` : `Building frames: ${m.progress.done} of ${m.progress.total}`;
+      msg.set(m.state === 'error' ? `Radar failed: ${m.error}` : `Building frames: ${m.progress.done} of ${m.progress.total}`);
       await sleep(3000);
     }
   },

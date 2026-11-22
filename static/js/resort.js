@@ -54,19 +54,20 @@ async function drawObservedTab(host) {
 }
 
 start({
-  nav: 'resorts', windowTools: true,
+  nav: 'resorts', windowTools: true, skeleton: 'tiles',
   async render(my) {
     const data = await api('/api/resort/' + RID, P());
     if (stale(my)) return;
     const o = data.summary, r = data.resort, ch = data.change;
     const tab = TABS.some(([k]) => k === getParam('tab')) ? getParam('tab') : 'daily';
-    const ids = META.resorts.map((x) => x.id), i = ids.indexOf(RID);
-    const prev = META.resorts[(i + ids.length - 1) % ids.length], next = META.resorts[(i + 1) % ids.length];
+    // the arrows step through the chosen resorts (all of them when this one was opened from outside the choice)
+    const pool = inScope(RID) ? scopedResorts() : META.resorts, ids = pool.map((x) => x.id), i = ids.indexOf(RID);
+    const prev = pool[(i + ids.length - 1) % ids.length], next = pool[(i + 1) % ids.length];
     const ft = { base: r.base_ft, mid: r.elev_ft, top: r.top_ft }[S.level];
     setTitle(r.name, `${LEVEL_LABEL[S.level]} ${ft.toLocaleString()} ft`);
     const t = $('#ttl');
-    t.prepend(h('a', { class: 'btn', href: `/resorts?${settingsQuery()}`, 'aria-label': 'All resorts' }, icon('left'), 'Resorts'));
-    t.append(h('span', { class: 'pager' }, h('a', { class: 'btn icon', href: `/resort/${prev.id}?${settingsQuery()}`, 'aria-label': `Previous: ${prev.name}` }, icon('left')), h('a', { class: 'btn icon', href: `/resort/${next.id}?${settingsQuery()}`, 'aria-label': `Next: ${next.name}` }, icon('right'))));
+    t.prepend(h('a', { class: 'btn', href: '/resorts', 'aria-label': 'All resorts' }, icon('left'), 'Resorts'));
+    t.append(ids.length < 2 ? null : h('span', { class: 'pager' }, h('a', { class: 'btn icon', href: `/resort/${prev.id}`, 'aria-label': `Previous: ${prev.name}` }, icon('left')), h('a', { class: 'btn icon', href: `/resort/${next.id}`, 'aria-label': `Next: ${next.name}` }, icon('right'))));
     const body = clear($('#body'));
     const d50 = ch.available && ch.delta ? ch.delta.p50 : null;
     body.append(h('div', { class: 'tiles' },

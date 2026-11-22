@@ -1,7 +1,7 @@
 'use strict';
 /* Outlook: snowfall accumulating half day by half day over a USGS topographic basemap (left) and the resort ranking (right). */
 
-const resortHref = (id) => `/resort/${id}?${settingsQuery()}`;
+const resortHref = (id) => `/resort/${id}`;
 const TOPO = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}';
 let omap = null, omapView = null;
 const ANIM = { j: -1, playing: false, timer: null };    // -1 = not chosen yet: the map rests on the last step. Position survives a metric or settings change.
@@ -71,22 +71,26 @@ function heatDataUrl(g, values, alphaIn, edges) {
   return cv.toDataURL('image/png');
 }
 
-const SHORT = { 'winter-park': 'Winter Park', copper: 'Copper', 'arapahoe-basin': 'A-Basin', loveland: 'Loveland', eldora: 'Eldora', vail: 'Vail', breckenridge: 'Breck', keystone: 'Keystone', aspen: 'Aspen', 'crested-butte': 'Crested Butte', steamboat: 'Steamboat', 'jackson-hole': 'Jackson Hole', alta: 'Alta', 'deer-valley': 'Deer Valley', brighton: 'Brighton', 'big-sky': 'Big Sky' };
+const SHORT = { 'winter-park': 'Winter Park', copper: 'Copper', 'arapahoe-basin': 'A-Basin', loveland: 'Loveland', eldora: 'Eldora', vail: 'Vail', breckenridge: 'Breck', keystone: 'Keystone', aspen: 'Aspen', 'crested-butte': 'Crested Butte', steamboat: 'Steamboat', 'jackson-hole': 'Jackson Hole', alta: 'Alta', 'deer-valley': 'Deer Valley', brighton: 'Brighton', 'big-sky': 'Big Sky', 'palisades-tahoe': 'Palisades', northstar: 'Northstar', heavenly: 'Heavenly', kirkwood: 'Kirkwood', mammoth: 'Mammoth', 'big-bear': 'Big Bear' };
 // label side keeps the Summit County cluster apart
-const LABEL_SIDE = { 'winter-park': 'left', eldora: 'right', copper: 'left', 'arapahoe-basin': 'right', loveland: 'top', vail: 'left', breckenridge: 'bottom', keystone: 'bottom', aspen: 'left', 'crested-butte': 'right', steamboat: 'right', 'jackson-hole': 'right', alta: 'left', 'deer-valley': 'right', brighton: 'bottom', 'big-sky': 'right' };
+const LABEL_SIDE = { 'winter-park': 'left', eldora: 'right', copper: 'left', 'arapahoe-basin': 'right', loveland: 'top', vail: 'left', breckenridge: 'bottom', keystone: 'bottom', aspen: 'left', 'crested-butte': 'right', steamboat: 'right', 'jackson-hole': 'right', alta: 'left', 'deer-valley': 'right', brighton: 'bottom', 'big-sky': 'right', 'palisades-tahoe': 'left', northstar: 'right', heavenly: 'right', kirkwood: 'bottom', mammoth: 'right', 'big-bear': 'right' };
 // zoomed out the Colorado cluster is too tight to name every resort: the busier names wait until the map is zoomed in
-const LABEL_ZOOM = { copper: 7.5, 'arapahoe-basin': 7.5, loveland: 7.5, eldora: 7.5, breckenridge: 7.5, keystone: 7.5, brighton: 7.5, 'winter-park': 6.8 };
+const LABEL_ZOOM = { copper: 7.5, 'arapahoe-basin': 7.5, loveland: 7.5, eldora: 7.5, breckenridge: 7.5, keystone: 7.5, brighton: 7.5, 'winter-park': 6.8, 'palisades-tahoe': 7.5, northstar: 7.5, heavenly: 7.5, kirkwood: 7.5 };
 const OFFSET = { right: [4, 0], left: [-4, 0], top: [0, -4], bottom: [0, 4] };
-const pointsBounds = () => { const all = [...META.resorts, ...META.points]; return L.latLngBounds(all.map((p) => [p.lat, p.lon])).pad(0.12); };
+// All resorts: frame every resort and forecast point (the field around them is part of the picture). A chosen few: frame just those.
+const pointsBounds = () => { if (!scopeIsAll()) return scopeBounds(0.25, 0.3); const all = [...META.resorts, ...META.points]; return L.latLngBounds(all.map((p) => [p.lat, p.lon])).pad(0.12); };
 const kmBetween = (la1, lo1, la2, lo2) => Math.hypot((la1 - la2) * 111.2, (lo1 - lo2) * 111.32 * Math.cos((((la1 + la2) / 2) * Math.PI) / 180));
-const nearestResort = (lat, lng) => META.resorts.map((r) => [r, kmBetween(lat, lng, r.lat, r.lon)]).sort((a, b) => a[1] - b[1])[0];
+const nearestResort = (lat, lng) => scopedResorts().map((r) => [r, kmBetween(lat, lng, r.lat, r.lon)]).sort((a, b) => a[1] - b[1])[0];
 const stepText = (st) => `${wdMd(st.date)} ${st.half ? 'PM' : 'AM'}`;
 
 function stopAnim() { clearTimeout(ANIM.timer); ANIM.timer = null; }
 
-function drawMap(host, fr) {
-  const g = fr.grid, packed = unpackFrames(fr), edges = bandsFor(), n = packed.count;
-  const bounds = L.latLngBounds([g.lat_min, g.lon_min], [g.lat_max, g.lon_max]);
+// frs: one /api/frames answer per map grid the chosen resorts lie on (Rockies, California). Each is drawn as its own image on the one map.
+function drawMap(host, frs) {
+  const fr = frs[0], edges = bandsFor(), n = fr.steps.length;
+  const layers = frs.map((f) => ({ fr: f, g: f.grid, packed: unpackFrames(f), bounds: L.latLngBounds([f.grid.lat_min, f.grid.lon_min], [f.grid.lat_max, f.grid.lon_max]), urls: new Map(), vals: new Map() }));
+  const bounds = layers.reduce((b, l) => b.extend(l.bounds), L.latLngBounds(layers[0].bounds.getSouthWest(), layers[0].bounds.getNorthEast()));
+  const valueOf = (id, j) => { for (const l of layers) if (l.fr.values[id]) return l.fr.values[id][j]; return undefined; };
   const wide = innerWidth > 1000, top = host.getBoundingClientRect().top;
   const H = wide ? Math.max(440, Math.min(760, innerHeight - top - 150)) : Math.round(Math.min(560, innerWidth * 0.95));
   host.style.width = '100%'; host.style.height = H + 'px';
@@ -94,17 +98,16 @@ function drawMap(host, fr) {
   if (ANIM.j < 0 || ANIM.j >= n) { ANIM.j = n - 1; ANIM.playing = false; }
 
   if (omap) { try { omap.remove(); } catch { /* already detached */ } omap = null; }
-  omap = L.map(host, { zoomSnap: 0.25, minZoom: 5.5, maxZoom: 12, maxBounds: bounds.pad(0.4), attributionControl: true, zoomControl: false });
+  omap = L.map(host, { zoomSnap: 0.25, minZoom: layers.length > 1 ? 4 : 5, maxZoom: 12, maxBounds: bounds.pad(0.4), attributionControl: true, zoomControl: false });
   L.control.zoom({ position: 'topright' }).addTo(omap);
   L.tileLayer(TOPO, { maxZoom: 14, attribution: 'USGS The National Map', className: 'topo-tiles' }).addTo(omap);
   if (omapView) omap.setView(omapView.c, omapView.z); else omap.fitBounds(pointsBounds(), { padding: [6, 6] });
   L.control.scale({ metric: true, imperial: false, position: 'bottomleft' }).addTo(omap);
 
   // frames are painted when first needed and kept
-  const urls = new Map(), vals = new Map();
-  const valuesAt = (j) => { if (!vals.has(j)) vals.set(j, packed.frame(j)); return vals.get(j); };
-  const urlAt = (j) => { if (!urls.has(j)) urls.set(j, heatDataUrl(g, valuesAt(j), packed.alpha, edges)); return urls.get(j); };
-  const overlay = L.imageOverlay(urlAt(ANIM.j), bounds, { opacity: 0.86, interactive: false }).addTo(omap);
+  const valuesAt = (l, j) => { if (!l.vals.has(j)) l.vals.set(j, l.packed.frame(j)); return l.vals.get(j); };
+  const urlAt = (l, j) => { if (!l.urls.has(j)) l.urls.set(j, heatDataUrl(l.g, valuesAt(l, j), l.packed.alpha, edges)); return l.urls.get(j); };
+  for (const l of layers) l.overlay = L.imageOverlay(urlAt(l, ANIM.j), l.bounds, { opacity: 0.86, interactive: false }).addTo(omap);
 
   // readout (top left): the day and AM / PM the map is accumulated through
   const tkDay = h('span', { class: 'tk-day' }), tkHalf = h('span', { class: 'tk-half' });
@@ -113,11 +116,11 @@ function drawMap(host, fr) {
 
   // resort names: plain labels, short when zoomed out, name and value when zoomed in
   const labels = [];
-  const labelEl = (r, v, z) => h('span', {}, z < 10 ? SHORT[r.id] : r.name, z < 9 || v == null ? null : h('span', { class: 'val' }, ' ' + metricFmt(S.metric, v)));
-  for (const r of META.resorts) {
+  const labelEl = (r, v, z) => h('span', {}, z < 10 ? SHORT[r.id] || r.name : r.name, z < 9 && scopedResorts().length > 3 || v == null ? null : h('span', { class: 'val' }, ' ' + metricFmt(S.metric, v)));
+  for (const r of scopedResorts()) {
     const side = LABEL_SIDE[r.id] || 'right';
     const m = L.circleMarker([r.lat, r.lon], { radius: 1, opacity: 0, fillOpacity: 0, interactive: false }).addTo(omap);
-    m.bindTooltip(labelEl(r, (fr.values[r.id] || [])[ANIM.j], omap.getZoom()), { permanent: true, direction: side, offset: OFFSET[side], className: 'map-label', interactive: false });
+    m.bindTooltip(labelEl(r, valueOf(r.id, ANIM.j), omap.getZoom()), { permanent: true, direction: side, offset: OFFSET[side], className: 'map-label', interactive: false });
     labels.push([m, r]);
   }
 
@@ -132,13 +135,13 @@ function drawMap(host, fr) {
   const syncBtn = () => { btn.textContent = ANIM.playing ? 'Pause' : 'Play'; btn.setAttribute('aria-pressed', String(!!ANIM.playing)); };
 
   const placeLabels = (j) => labels.forEach(([m, r]) => {
-    m.setTooltipContent(labelEl(r, (fr.values[r.id] || [])[j], omap.getZoom()));
+    m.setTooltipContent(labelEl(r, valueOf(r.id, j), omap.getZoom()));
     const el = m.getTooltip() && m.getTooltip().getElement();
-    if (el) el.style.display = omap.getZoom() >= (LABEL_ZOOM[r.id] || 0) ? '' : 'none';
+    if (el) el.style.display = omap.getZoom() >= (scopedResorts().length <= 6 ? 0 : LABEL_ZOOM[r.id] || 0) ? '' : 'none';
   });
   function setFrame(j) {
     ANIM.j = j;
-    overlay.setUrl(urlAt(j));
+    for (const l of layers) l.overlay.setUrl(urlAt(l, j));
     const st = fr.steps[j];
     tkDay.textContent = wdMd(st.date); tkHalf.textContent = st.half ? 'PM' : 'AM'; tkHalf.className = 'tk-half ' + (st.half ? 'pm' : 'am');
     slider.value = j;
@@ -156,10 +159,13 @@ function drawMap(host, fr) {
   omap.on('zoomend', () => placeLabels(ANIM.j));
 
   const cellAt = (latlng) => {
-    const ix = Math.round(((latlng.lng - g.lon_min) / (g.lon_max - g.lon_min)) * (g.nx - 1)), iy = Math.round(((g.lat_max - latlng.lat) / (g.lat_max - g.lat_min)) * (g.ny - 1));
-    if (ix < 0 || iy < 0 || ix >= g.nx || iy >= g.ny) return null;
-    const v = valuesAt(ANIM.j)[iy * g.nx + ix];
-    return Number.isNaN(v) ? null : v;
+    for (const l of layers) {
+      const g = l.g, ix = Math.round(((latlng.lng - g.lon_min) / (g.lon_max - g.lon_min)) * (g.nx - 1)), iy = Math.round(((g.lat_max - latlng.lat) / (g.lat_max - g.lat_min)) * (g.ny - 1));
+      if (ix < 0 || iy < 0 || ix >= g.nx || iy >= g.ny) continue;
+      const v = valuesAt(l, ANIM.j)[iy * g.nx + ix];
+      if (!Number.isNaN(v)) return v;
+    }
+    return null;
   };
   omap.on('mousemove', (e) => {
     const v = cellAt(e.latlng), x = e.originalEvent.clientX, y = e.originalEvent.clientY;
@@ -167,7 +173,7 @@ function drawMap(host, fr) {
     const [r, km] = nearestResort(e.latlng.lat, e.latlng.lng), near = km <= 20;
     if (near) host.style.cursor = 'pointer';
     if (v == null) return near ? showTip(x, y, r.name, [['Click', 'Open resort page']]) : hideTip();
-    const own = (fr.values[r.id] || [])[ANIM.j];
+    const own = valueOf(r.id, ANIM.j);
     showTip(x, y, metricFmt(S.metric, v), [
       [metricLabel(), bandText(v)],
       ['Through end of', stepText(fr.steps[ANIM.j])],
@@ -188,12 +194,12 @@ function drawMap(host, fr) {
     h('div', { class: 'anim' }, btn, slider, h('span', { class: 'small anim-range' }, `${stepText(fr.steps[0])} to ${stepText(fr.steps[n - 1])}`)),
     h('div', { class: 'map-legend' },
       h('div', { class: 'bands', role: 'img', 'aria-label': `Color bands for ${metricLabel()}` }, ...swatches),
-      h('span', { class: 'small' }, `${metricLabel()}, accumulated from ${stepText(fr.steps[0])}. Interpolated from ${META.resorts.length + META.points.length} forecast points.`)));
+      h('span', { class: 'small' }, `${metricLabel()}, accumulated from ${stepText(fr.steps[0])}. Interpolated from ${META.resorts.length + META.points.length} forecast points; ${scopeIsAll() ? 'all resorts shown' : 'zoomed to ' + scopeText()}.`)));
 }
 const rgbCss = (rgb) => `rgb(${rgb.map(Math.round).join(',')})`;
 
 function drawRank(host, outlook) {
-  const rs = Object.entries(outlook.resorts).sort((a, b) => b[1].total.p50 - a[1].total.p50);
+  const rs = Object.entries(outlook.resorts).filter(([id]) => inScope(id)).sort((a, b) => b[1].total.p50 - a[1].total.p50);
   const max = niceMax(Math.max(...rs.map(([, r]) => r.total.p90)));
   const ch = outlook.change;
   clear(host).append(h('div', { class: 'rank-head' }, h('span', {}, 'Resort'), h('span', {}, '10–90% range'), h('span', {}, 'Median'), h('span', { title: `Probability the window total is at least ${S.TT}${IN}` }, `≥${S.TT}${IN}`), h('span', { title: ch.available ? `Change in the median since the run 24 hours earlier (${ch.models.join(' + ')})` : ch.reason }, 'Δ 24 h')));
@@ -216,23 +222,36 @@ function drawRank(host, outlook) {
   }
 }
 
+// The server's headline names the best of every resort; this one names the best of the chosen ones.
+function scopedHeadline(outlook) {
+  const rs = Object.entries(outlook.resorts).filter(([id]) => inScope(id));
+  if (!rs.length) return null;
+  const [id, r] = rs.reduce((a, b) => ((b[1].total.p50 || 0) > (a[1].total.p50 || 0) ? b : a)), [d1, d2] = outlook.window, span = d1 === d2 ? mdShort(d1) : `${mdShort(d1)} to ${mdShort(d2)}`;
+  return `${rs.length > 1 ? 'Highest median' : 'Median'}: ${resortName(id)}, ${f1(r.total.p50)}″ over ${span} (10–90%: ${f1(r.total.p10)} to ${f1(r.total.p90)}″)`;
+}
+
 start({
-  nav: 'outlook', windowTools: true,
+  nav: 'outlook', windowTools: true, skeleton: 'hero',
+  onScope() { omapView = null; render(); },                // a new choice zooms the map to it
   async render(my) {
     if (S.metric === 'p_any_ge') S.metric = 'median';      // a snow-day chance has no running total; the animation uses the three below
     const p = P();
-    const [outlook, frames] = await Promise.all([api('/api/outlook', p), api('/api/frames', { ...p, metric: S.metric })]);
+    // one map grid per area the chosen resorts lie on; an area no stored run covers yet (404) is left off rather than failing the page
+    const areas = [...new Set(scopedResorts().map((r) => r.region))];
+    const [outlook, ...got] = await Promise.all([api('/api/outlook', p), ...areas.map((region) => api('/api/frames', { ...p, metric: S.metric, region }).catch((e) => { if (/HTTP 404/.test(e.message)) return null; throw e; }))]);
+    const frames = got.filter(Boolean);
     if (stale(my)) return;
-    setTitle('Outlook', outlook.headline);
+    setTitle('Outlook', scopedHeadline(outlook));
     const body = clear($('#body'));
     const mapHost = h('div', { class: 'map', id: 'map', role: 'img', 'aria-label': 'Animated map of accumulated forecast snowfall around the Rockies resorts' });
     const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Map metric' }, ...[['median', 'Median'], ['mean', 'Mean'], ['p_total_ge', `P(≥ ${S.TT}${IN})`]].map(([v, t]) =>
       h('button', { type: 'button', 'aria-pressed': String(S.metric === v), onclick: () => { S.metric = v; changed(); } }, t)));
     const mapPanel = h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Accumulated snowfall'), seg), mapHost);
     const rankHost = h('div', { id: 'rank' });
-    body.append(h('div', { class: 'grid-hero' }, mapPanel, h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Resort totals'), h('span', { class: 'small' }, `${outlook.resorts[Object.keys(outlook.resorts)[0]].n_members} ensemble members`)), rankHost)));
+    body.append(h('div', { class: 'grid-hero' }, mapPanel, h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Resort totals'), h('span', { class: 'small' }, `${outlook.resorts[scopedResorts()[0].id].n_members} ensemble members`)), rankHost)));
     drawRank(rankHost, outlook);
-    mapPanel.append(drawMap(mapHost, frames));
+    if (frames.length) mapPanel.append(drawMap(mapHost, frames));
+    else mapHost.replaceWith(h('p', { class: 'small muted' }, 'No map yet: the forecast for these resorts has not been stored.'));
   },
 });
 let rz = null;

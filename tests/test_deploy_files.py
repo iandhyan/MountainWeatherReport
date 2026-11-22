@@ -78,7 +78,10 @@ def test_dockerfile_has_a_slim_web_target_and_a_full_target():
 
 def test_images_run_as_a_non_root_user_with_a_health_check_and_no_baked_in_data():
     text = read("Dockerfile")
-    assert text.count("USER snow") == 2 and text.count("HEALTHCHECK") == 2 and "/healthz" in text
+    web = text[text.index("AS web"):text.index("AS full")]
+    # the full image runs as snow; the web image starts as root only to own the mounted volume, then the server runs as uid 10001
+    assert text.count("USER snow") == 1 and "exec setpriv --reuid=10001" in web and "uvicorn" in web
+    assert text.count("HEALTHCHECK") == 2 and "/healthz" in text
     copies = re.findall(r"^COPY (.+)$", text, re.M)
     for c in copies:
         assert not re.search(r"data|radar_cache|\.env|\.db|tests", c.split()[0]), f"COPY {c}"
@@ -109,7 +112,7 @@ TILE_HOSTS = ("server.arcgisonline.com", "basemap.nationalmap.gov")
 
 
 def test_no_page_asks_google_for_fonts_and_every_page_loads_the_local_ones():
-    assert len(PAGES) == 7
+    assert len(PAGES) == 8
     for p in PAGES:
         t = p.read_text(encoding="utf-8")
         assert "fonts.googleapis.com" not in t and "fonts.gstatic.com" not in t, p.name

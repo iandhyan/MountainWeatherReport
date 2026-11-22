@@ -77,3 +77,16 @@ def test_dotenv_does_not_override_real_environment(tmp_path, monkeypatch):
 
 def test_dotenv_missing_file_is_fine(tmp_path):
     load_dotenv(tmp_path / "nope.env")
+
+
+def test_model_performance_settings():
+    s = Settings.from_env({})
+    assert (s.verify_days, s.verify_stations, s.obs_day_shift, s.station_keep_days) == (200, 3, 0, 2)
+    s = Settings.from_env({"SNOW_VERIFY_DAYS": "30", "SNOW_VERIFY_STATIONS_PER_RESORT": "0", "SNOW_OBS_DAY_SHIFT": "-1", "SNOW_STATION_KEEP_DAYS": "5"})
+    assert (s.verify_days, s.verify_stations, s.obs_day_shift, s.station_keep_days) == (30, 0, -1, 5)
+
+
+@pytest.mark.parametrize("name,val", [("SNOW_OBS_DAY_SHIFT", "2"), ("SNOW_OBS_DAY_SHIFT", "x"), ("SNOW_VERIFY_DAYS", "-1")])
+def test_bad_model_performance_settings_rejected(name, val):
+    with pytest.raises(ValueError):
+        Settings.from_env({name: val})

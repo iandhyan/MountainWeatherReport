@@ -2,7 +2,7 @@
 /* Pattern: the large-scale weather pattern from the analysis to day 16 (NOAA GEFS ensemble mean), drawn over a map.
    Contours, shading, high and low centers are computed here from the fields the server sends; nothing is typed. */
 
-const PT = { meta: null, data: {}, j: 0, mean: null, view: 'storm', opts: {}, playing: false, timer: null, urls: new Map(), point: null, map: null, overlay: null, sizes: null, tracks: [], reliable: 168, trackLayer: null, events: [], extent: 'west', slow: false };
+const PT = { meta: null, data: {}, j: 0, mean: null, view: 'storm', opts: {}, playing: false, timer: null, urls: new Map(), point: null, map: null, overlay: null, sizes: null, tracks: [], reliable: 168, trackLayer: null, events: [], extent: 'sel', slow: false };
 const STEP_MS = 800;                 // time on each 6-hour frame while playing; midnight UTC frames (a new day) are held twice as long
 const SLOW = 1.6;                    // multiplier when the Slow button is on
 const CO = { lat: 39.5, lon: -106.0 };
@@ -321,7 +321,10 @@ const RANGES = [['Cascades', 45.9, -121.6, 0], ['Sierra Nevada', 37.6, -119.1, 0
   ['Medicine Bow', 41.2, -106.3, 1], ['Park Range', 40.62, -106.78, 1], ['Front Range', 39.45, -105.35, 1], ['Gore Range', 39.78, -106.24, 1], ['Sawatch Range', 38.95, -106.3, 1], ['Elk Mountains', 39.05, -107.05, 1], ['San Juan Mts', 37.85, -107.5, 1], ['Sangre de Cristo', 37.75, -105.5, 1]];
 const RESORT_SIDE = { 'winter-park': 'right', eldora: 'right', copper: 'left', 'arapahoe-basin': 'right', loveland: 'top', vail: 'left', breckenridge: 'bottom', keystone: 'bottom', aspen: 'left', 'crested-butte': 'right', steamboat: 'right' };
 const KEY_RESORTS = ['vail', 'winter-park', 'steamboat', 'aspen'];
-const EXTENTS = { west: [[26, -166], [60, -74]], wide: null, co: [[38.3, -108.5], [41.1, -103.8]] };
+// sel is the visitor's chosen resorts (set when the page loads): the synoptic fields are coarse (0.5 degrees), so it never frames tighter than about 4 degrees
+const EXTENTS = { sel: null, west: [[26, -166], [60, -74]], wide: null, co: [[38.3, -108.5], [41.1, -103.8]] };
+const boundsPair = (b) => [[b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]];
+const scopeCenter = () => { const rs = scopedResorts(); return { lat: rs.reduce((a, r) => a + r.lat, 0) / rs.length, lon: rs.reduce((a, r) => a + r.lon, 0) / rs.length }; };
 const labelIcon = (cls, html, w = 90, hh = 16) => L.divIcon({ className: cls, html, iconSize: [w, hh], iconAnchor: [w / 2, hh / 2] });
 
 async function addReference(map) {
@@ -344,14 +347,14 @@ async function addReference(map) {
   }
   for (const [name, lat, lon, tier] of REGIONS) L.marker([lat, lon], { interactive: false, icon: labelIcon(`geo-label t${tier}`, name, 140, 16) }).addTo(map);
   for (const [name, lat, lon, tier] of RANGES) L.marker([lat, lon], { interactive: false, icon: labelIcon(`geo-range t${tier}`, name, 110, 14) }).addTo(map);
-  for (const r of PT.meta.resorts) {
+  for (const r of PT.meta.resorts.filter((x) => inScope(x.id))) {
     const side = RESORT_SIDE[r.id] || 'right', key = KEY_RESORTS.includes(r.id);
     L.marker([r.lat, r.lon], { interactive: false, icon: L.divIcon({ className: `rz side-${side}${key ? ' key' : ''}`, html: `<i></i><span>${r.name}</span>`, iconSize: [0, 0] }) }).addTo(map);
   }
   // Zoomed out the four resorts are too close together to name beside their markers, so their names stand in a column just east of
   // Colorado, each joined to its triangle by a thin line. Zoomed in, the names sit next to the triangles instead.
   PT.callouts = L.layerGroup().addTo(map);
-  const keyResorts = KEY_RESORTS.map((id) => PT.meta.resorts.find((r) => r.id === id)).filter(Boolean).sort((a, b) => b.lat - a.lat);
+  const keyResorts = KEY_RESORTS.filter(inScope).map((id) => PT.meta.resorts.find((r) => r.id === id)).filter(Boolean).sort((a, b) => b.lat - a.lat);
   const layoutCallouts = () => {
     PT.callouts.clearLayers();
     const z = map.getZoom(); if (z >= 6.2) return;
@@ -513,22 +516,24 @@ function tilesCO(pt) {
 
 start({
   nav: 'pattern', windowTools: false, needsData: false,
+  onScope() { location.reload(); },                  // the markers, the map frame and the point forecast are all built for one choice
   async render() {
     if (PT.map) return;
+    EXTENTS.sel = boundsPair(scopeBounds(0.25, 2));
     setTitle('Pattern', 'GEFS ensemble mean, 0 to 16 days');
     const body = clear($('#body'));
-    const msg = h('div', { class: 'panel small', role: 'status' }, 'Loading GEFS data…');
+    const msg = waitNote('Loading GEFS data…', 'panel');
     body.append(msg);
     let meta;
     for (;;) {
       try { meta = await api('/api/pattern/meta'); break; } catch (e) {
-        if (e.loading) { const st = (await api('/api/status')).pattern || {}; msg.textContent = st.error ? `GEFS download failed: ${st.error}` : st.progress && st.progress.total ? `Downloading GEFS cycle: ${st.progress.done} of ${st.progress.total}` : 'Waiting for first GEFS cycle'; await sleep(3000); continue; }
-        msg.textContent = 'Server unreachable'; await sleep(3000);
+        if (e.loading) { const st = (await api('/api/status')).pattern || {}; msg.set(st.error ? `GEFS download failed: ${st.error}` : st.progress && st.progress.total ? `Downloading GEFS cycle: ${st.progress.done} of ${st.progress.total}` : 'Waiting for first GEFS cycle'); await sleep(3000); continue; }
+        msg.set('Server unreachable'); await sleep(3000);
       }
     }
     PT.meta = meta;
     const saved = store.get('snow.pattern.view'); if (saved && VIEWS.some((v) => v.id === saved)) PT.view = saved;
-    const [pt, trk] = await Promise.all([api('/api/pattern/point', CO), api('/api/pattern/tracks'), loadFor()]);
+    const [pt, trk] = await Promise.all([api('/api/pattern/point', scopeIsAll() ? CO : { ...scopeCenter(), resorts: S.resorts.join(',') }), api('/api/pattern/tracks'), loadFor()]);
     PT.point = pt; PT.tracks = trk.tracks; PT.reliable = trk.reliable_hours;
     PT.events = eventsCO(pt);
 
@@ -548,13 +553,13 @@ start({
       PT.opts[`${PT.view}.arrows`] = !optOn('arrows'); await loadFor(); show();
     } }, 'Winds');
     ui.tracksBtn = h('button', { type: 'button', class: 'btn', 'aria-pressed': 'false', title: 'Surface low tracks', onclick: () => { PT.opts[`${PT.view}.tracks`] = !optOn('tracks'); show(); } }, 'Tracks');
-    ui.extent = h('div', { class: 'seg wrap', role: 'group', 'aria-label': 'Map extent' }, ...[['west', 'West'], ['wide', 'Wide'], ['co', 'Colorado']].map(([k, t]) =>
+    ui.extent = h('div', { class: 'seg wrap', role: 'group', 'aria-label': 'Map extent' }, ...[['sel', scopeIsAll() ? 'All resorts' : 'My resorts'], ['west', 'West'], ['wide', 'Wide'], ['co', 'Colorado']].map(([k, t]) =>
       h('button', { type: 'button', 'data-k': k, onclick: () => applyExtent(k) }, t)));
     const mapPanel = h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Synoptic map'), h('div', { class: 'tools' }, tabs, ui.tracksBtn, ui.winds)), mapHost,
       h('div', { class: 'anim' }, ui.btn, ui.speed, ui.slider, ui.extent), presets, ui.legend);
     const co1 = chartCO(pt, PT.events), co2 = chartSnow(pt, PT.events);
     ui.cursor = () => { co1.sync(); co2.sync(); };
-    const side = h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Colorado point forecast'), h('span', { class: 'small' }, `${pt.lat.toFixed(1)}°N ${Math.abs(pt.lon).toFixed(1)}°W`)),
+    const side = h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, scopeIsAll() ? 'Colorado point forecast' : `${scopeText()}: point forecast`), h('span', { class: 'small' }, `${pt.lat.toFixed(1)}°N ${Math.abs(pt.lon).toFixed(1)}°W`)),
       h('h3', { class: 'sub-h first' }, 'Trough and ridge timing'), eventChips(PT.events),
       h('h3', { class: 'sub-h' }, '500 mb height'), h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'key-line', style: 'border-color:var(--amt)' }), 'Ensemble mean'), h('span', {}, h('i', { class: 'key-line dash', style: 'border-color:var(--muted)' }), 'Climatological normal'), h('span', {}, h('i', { class: 'key-wash', style: 'background:var(--amt)' }), '±1 member spread')), co1.el,
       h('h3', { class: 'sub-h' }, 'Modeled snowfall'), co2.el,

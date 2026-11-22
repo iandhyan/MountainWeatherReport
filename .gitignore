@@ -11,6 +11,9 @@ radar_cache/
 *.db-shm
 *.npz
 
+# owner-specific deployment notes for agents (live names and operating notes; never commit)
+AGENT_DEPLOY_NOTES.md
+
 # python
 .venv/
 venv/

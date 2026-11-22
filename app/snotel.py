@@ -93,8 +93,10 @@ def assign_stations(stations: list[dict], resorts: list[dict] | None = None) -> 
 
 
 class Snotel:
-    def __init__(self, archive: Archive, client: Client, poll_s: float = POLL_S):
+    def __init__(self, archive: Archive, client: Client, poll_s: float = POLL_S, extra: list[str] | None = None):
+        """`extra`: station triplets to download as well as each resort's nearest (the verification stations, app/stations.py)."""
         self.archive, self.client, self.poll_s = archive, client, poll_s
+        self.extra = sorted(set(extra or ()))
         self.last_ok: float | None = None
         self.last_error: str | None = None
         self.next_try: float | None = None
@@ -141,7 +143,7 @@ class Snotel:
         assign = self.ensure_stations()
         first, last = water_year_start(today), today - timedelta(days=1)
         added = 0
-        for trip in sorted({a["triplet"] for a in assign.values()}):
+        for trip in sorted({a["triplet"] for a in assign.values()} | set(self.extra)):
             through = self.archive.kv_get(f"snotel_through:{trip}")
             begin = date.fromisoformat(through) + timedelta(days=1) if through else first
             begin = max(begin, first)

@@ -24,7 +24,7 @@ SNOW_RX = re.compile(r":ASNOW:surface:0-\d+ (hour|day) acc fcst")
 HGT_RX = re.compile(r":HGT:surface")
 M_TO_IN = 39.3701
 HOURS = 48
-POLL_S = 1800
+POLL_S = 7200                              # HRRR runs reach 48 h only at 00/06/12/18Z, so a look every 2 hours loses nothing
 WORKERS = 4
 
 

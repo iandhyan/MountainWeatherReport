@@ -81,7 +81,7 @@ def test_ingest_job_configuration():
 
 def test_cron_cadence():
     cron = lambda n: load(n)["on"]["schedule"][0]["cron"]
-    assert cron("ingest.yml") == "*/30 * * * *" and cron("pattern.yml").split()[1] == "*/3"
+    assert cron("ingest.yml") == "20 */2 * * *" and cron("pattern.yml").split()[1] == "*/3"
     assert cron("keepalive.yml").split()[2:] == ["1", "*", "*"]                      # monthly
 
 

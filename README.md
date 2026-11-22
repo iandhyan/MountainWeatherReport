@@ -80,7 +80,7 @@ Forecast method notes: the 40+ forecast points are blended into a map with a Gau
 
 | Piece | Where | Cost |
 |---|---|---|
-| Data job (every 30 minutes) | GitHub Actions on a public repository: [`.github/workflows`](.github/workflows) | free |
+| Data job (every 2 hours) | GitHub Actions on a public repository: [`.github/workflows`](.github/workflows) | free |
 | Database + file storage | a Supabase free project: [`supabase/README.md`](supabase/README.md) | free (500 MB database, 1 GB storage) |
 | Website | one small Fly.io machine, read-only: [`docs/deploy-fly.md`](docs/deploy-fly.md) | roughly $2 to $4 a month, less if it sleeps between visits |
 
