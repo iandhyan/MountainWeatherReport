@@ -143,7 +143,7 @@ def test_the_disk_cache_drops_the_oldest_entries_when_over_its_cap(tmp_path):
 
 def test_the_dataset_path_asks_for_resort_points_only():
     src = (ROOT / "app" / "service.py").read_text(encoding="utf-8")
-    assert "get_run_lazy(m[\"id\"], r[\"run_key\"], self._dataset_ids)" in src
+    assert "load_rows(self.archive, {m[\"id\"]: r[\"run_key\"]}, self._dataset_ids" in src      # derived rows of the dataset points, never the gauge points
 
 
 # ---------- the read budget ----------

@@ -264,3 +264,19 @@ def test_prune_points_drops_only_the_prefixed_points_of_old_runs_and_never_a_mod
     assert arch.stored_points("m", "new") == {"st-1-co", "alta", "stx"}           # newer than the cut
     assert arch.stored_points("n", "only") == {"st-2-co"}                         # a model's newest run is never pruned
     assert [r["points"] for r in arch.runs("m")] == [2, 2, 3]
+
+
+# ---------- derived rows (app/derive.py): the same on both backends ----------
+def test_derived_rows_write_once_read_back_and_prune(arch):
+    from app import derive
+    from app.resorts import LOC_BY_ID
+    rows = {"vail": derive.pack(derive.derive_point(p(), LOC_BY_ID["vail"]))}
+    assert arch.put_derived("m", "old", 100, rows) == 1 and arch.put_derived("m", "old", 100, rows) == 0
+    arch.put_derived("m", "new", 200, rows)
+    assert arch.derived_points("m", "old") == {"vail"} and arch.derived_have("m") == {"old": 1, "new": 1}
+    snow, extra = arch.get_derived("m", "new", ["vail", "nowhere"])["vail"]
+    back = derive.unpack(snow, extra)
+    assert back.n_members == 4 and set(back.snow) == {"base", "mid", "top"} and "half.mid" in back.extra
+    assert arch.get_derived("m", "new", ["vail"], extra=False)["vail"][1] is None
+    out = arch.prune(retention_days=1, now=100 + 10 * DAY)
+    assert out["run_daily"] == 1 and arch.derived_have("m") == {"new": 1}

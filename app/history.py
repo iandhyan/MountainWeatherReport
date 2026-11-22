@@ -18,7 +18,8 @@ from . import stats
 from .archive import Archive
 from .ingest import MODEL_NAME, MODELS
 from .resorts import RESORTS
-from .service import Dataset, assemble, pick
+from .derive import load_rows
+from .service import Dataset, pick, stitch
 
 
 _RESORT_IDS = frozenset(r["id"] for r in RESORTS)      # the history views only ever ask about resorts, never the extra map points
@@ -90,11 +91,12 @@ class History:
                     self._memo.move_to_end(k)
                     return self._memo[k]
         wanted = _RESORT_IDS if scope is None else scope
-        # Always ask the archive for every resort of a run, not just the wanted ones: the archive keeps the compressed run in its
-        # shared memo (and on disk), so the next state, the next resort and the next caller read it from there. assemble() decodes
-        # only `wanted`, so asking for more costs one read of about half a megabyte, once, and no decoding.
-        runs = {mid: self.archive.get_run_lazy(mid, rk, _RESORT_IDS) for mid, rk in models.items()}
-        ds = assemble(runs, {mid: {"key": rk} for mid, rk in models.items()}, full=False, only=wanted)
+        # Always ask the archive for every resort of a run, not just the wanted ones: the archive keeps what it reads in a shared memo
+        # (and on disk), so the next state, the next resort and the next caller read it from there. Only the snow arrays of the derived
+        # rows are read (the history views need nothing else, which is about a fifth of a row); a point with no row is derived from its
+        # payload, so a run the data job has not processed yet still shows.
+        rows = load_rows(self.archive, dict(models), _RESORT_IDS, full=False)
+        ds = stitch(rows, {mid: {"key": rk} for mid, rk in models.items()}, full=False, only=wanted)
         if memoize:
             with self._lock:
                 self._memo[key] = ds

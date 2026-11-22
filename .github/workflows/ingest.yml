@@ -41,6 +41,10 @@ jobs:
       SNOW_RETENTION_DAYS: ${{ vars.SNOW_RETENTION_DAYS || '14' }}
       SNOW_ROLLUP_DAYS: ${{ vars.SNOW_ROLLUP_DAYS || '92' }}
       SNOW_PATTERN_KEEP: ${{ vars.SNOW_PATTERN_KEEP || '2' }}
+      # payloads and derived arrays the job has read or written are kept here between passes (the cache step below), so building the
+      # answers reads only what is new from the database instead of the whole run history every time (free plan: 5 GB of egress)
+      SNOW_CACHE_DIR: ${{ github.workspace }}/.snow-cache
+      SNOW_CACHE_DIR_MB: "300"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -49,6 +53,12 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements.txt
+      # Forecast data only (no secrets are ever written to it). A new entry is saved every pass; GitHub drops the oldest ones itself.
+      - uses: actions/cache@v4
+        with:
+          path: .snow-cache
+          key: snow-cache-${{ github.run_id }}
+          restore-keys: snow-cache-
       - name: Native ecCodes is found
         run: python -c "import eccodes; print('ecCodes', eccodes.codes_get_api_version())"
       # --lenient: a flaky side feed (SNOTEL, radar) shows up in the summary but does not fail the job; a forecast or database failure does

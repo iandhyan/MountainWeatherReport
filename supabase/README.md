@@ -21,6 +21,8 @@ The tables live in their own schema, `snow`, not `public`, so Supabase's auto-ge
 2. **Connect** (top bar) -> **Connection string**. Choose the **pooler** string (the *Session pooler*, port 5432, works everywhere; the *Transaction pooler*, port 6543, suits a web host with many connections). Use a pooler, not the direct connection: the direct host is IPv6-only on the free plan and GitHub's runners are IPv4-only.
    It looks like `postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres`. This is your **admin URL**: keep it on your own machine and never put it in a secret store the jobs can read.
 
+> **Upgrading an existing project:** the table `run_daily` (precomputed forecast arrays) was added later. Re-run step 2 (it is idempotent), then fill it once without reading the database: `python -m app.derive --from data/archive.db --to "$SNOW_DB_URL" --schema snow` (any runs the local file does not hold are filled by the next `ingest` pass), then run the `ingest` workflow once so `aggregate` stores the default answers.
+
 ## 2. Create the tables, roles and bucket
 
 From the repository, on your machine:

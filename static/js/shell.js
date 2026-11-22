@@ -381,7 +381,7 @@ async function waitReady() {
     if (st.state === 'error') { showLoading('No forecast data', st.error || 'The first download failed. Retrying every 30 minutes.', 0, true); await sleep(4000); continue; }
     const sec = Math.round((Date.now() - t0) / 1000), total = st.progress.total;
     // the server may have been asleep: say so once the wait is long enough to feel like something is wrong
-    const note = sec >= 6 ? `Waiting ${sec} s. The first visit after a quiet spell takes up to about 20 s while the server wakes and reads the forecast runs.` : null;
+    const note = sec >= 6 ? `Waiting ${sec} s. The first visit after a quiet spell can take up to a minute while the server wakes and reads the forecast.` : null;
     showLoading('Loading forecast data', `${st.progress.label || 'Reading archive'}${total ? ` (${st.progress.done} of ${total})` : ''}`, total ? st.progress.done / total : 0.05, false, note);
     await sleep(900);
   }
@@ -524,7 +524,7 @@ async function render() {
   if (ctl) ctl.abort();
   ctl = new AbortController(); SIGNAL = ctl.signal;
   setBusy(PAGE.needsData !== false);               // radar and pattern wait on their own, with their own message
-  try { await PAGE.render(my); } catch (e) {
+  try { await PAGE.render(my); const b = $('#banner'); if (b && my === token) b.remove(); } catch (e) {
     if (aborted(e) || my !== token) return;
     if (e.loading) { await start(PAGE, true); return; }
     showBanner(e.message);
@@ -536,7 +536,7 @@ function showBanner(msg) {
   b.textContent = 'Request failed: ' + msg;
 }
 window.addEventListener('error', (e) => showBanner(e.message));
-window.addEventListener('unhandledrejection', (e) => aborted(e.reason) ? e.preventDefault() : showBanner(String((e.reason && e.reason.message) || e.reason)));
+window.addEventListener('unhandledrejection', (e) => aborted(e.reason) || (e.reason && e.reason.loading) ? e.preventDefault() : showBanner(String((e.reason && e.reason.message) || e.reason)));
 const stale = (my) => my !== token;
 
 // Entry point. page = {nav, windowTools, render(my)}; pages fill #body and call setTitle().
@@ -552,8 +552,10 @@ async function start(page, again) {
     clear($('#view')); buildToolbar(); page.ready = true; await render();
     return;
   }
-  await waitReady();
-  META = await api('/api/meta');
+  for (;;) {                                 // a "loading" answer (the server is still building, or another machine answered) means wait again
+    await waitReady();
+    try { META = await api('/api/meta'); break; } catch (e) { if (!e.loading) throw e; }
+  }
   if (page.scope !== false && !scopedResorts().length) { showNoScopeData(); return; }
   S.end = Math.min(S.end || META.horizon, META.horizon);
   S.start = Math.min(Math.max(1, S.start), S.end);

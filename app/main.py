@@ -24,7 +24,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import geo, hourly, metrics, rollup, stats, verify
+from . import aggregate, answers, derive, geo, hourly, metrics, rollup, stats, verify
 from .archive import open_archive
 from .egress import METER as EGRESS, EgressPaused
 from .blobstore import open_store
@@ -83,6 +83,11 @@ def housekeeping() -> None:
     (The web tier does neither: the ingest job does.)"""
     if settings.role != "all" or not _housekeeping_lock.acquire(blocking=False):
         return
+    try:
+        derive.fill_missing(archive, MODELS)                 # runs stored before the derived rows existed (new runs get theirs when fetched)
+        aggregate.run(archive, hist)                         # the default answers and the audit for the newest runs (the data job does this on a hosted site)
+    except Exception:
+        pass
     try:
         verify.update(archive, settings, MODELS)             # before the prune: record what the runs said about each station
     except Exception:
@@ -210,29 +215,18 @@ def model_set(models: str | None):
     return None if len(idx) == len(MODEL_IDS) else idx
 
 
-def _summaries(d, ids, start, end, threshold, tt, orog, weight, level="mid", models=None) -> dict:
-    out = {}
-    for rid in ids:
-        rd = d.locs.get(rid)
-        if rd is None:
-            continue
-        snow, idx = pick(rd, level, models)
-        if not len(idx):
-            raise HTTPException(422, "no runs left after filtering models")
-        out[rid] = stats.summarize(snow, idx, d.horizon, start, end, threshold, orog, weight, tt)
-    return out
+_summaries = answers.summaries
+_md, _span, _fmt_in = answers._md, answers._span, answers._fmt_in
+_lite = answers._lite
 
 
-def _md(d: date) -> str:
-    return f"{d.strftime('%b')} {d.day}"
-
-
-def _span(d1: date, d2: date) -> str:
-    return _md(d1) if d1 == d2 else f"{_md(d1)} to {_md(d2)}"
-
-
-def _fmt_in(v) -> str:
-    return "n/a" if v is None else (f"{v:.0f}" if v >= 10 else f"{v:.1f}")
+def stored_answer(name: str, d, params: dict):
+    """The default-view answer the data job stored (app/aggregate.py), when it was built from the runs this process has loaded and
+    the request carries exactly the settings it was built for. None otherwise: the caller then computes the answer from the arrays."""
+    try:
+        return aggregate.lookup(archive, name, d.runs, params)
+    except EgressPaused:
+        return None
 
 
 def _pg(name: str):
@@ -422,24 +416,7 @@ def resort_list():
 @by_dataset
 def meta():
     d = ds()
-    rd0 = d.locs[RESORT_IDS[0]]
-    members = {m["name"]: int((rd0.model_idx == k).sum()) for k, m in enumerate(MODELS)}
-    return {
-        "dates": [x.isoformat() for x in d.dates], "horizon": d.horizon,
-        "models": [{"id": m["id"], "name": m["name"], "short": m["short"], "members": members[m["name"]]} for m in MODELS],
-        "members": members, "resorts": [r for r in RESORTS if r["id"] in d.locs], "points": [p for p in POINTS if p["id"] in d.locs],
-        "levels": list(LEVELS),
-        "runs": {m: {"name": MODEL_NAME[m], "init_utc": i["init_utc"], "fetched_at": i["fetched_at"]} for m, i in d.runs.items()},
-        "params": {"snow_max_temp_f": stats.SNOW_MAX_TEMP_F, "lapse_f_per_1000ft": round(stats.LAPSE_F_PER_M * 304.8, 2),
-                   "ratio": {"base": stats.RATIO_BASE, "slope": stats.RATIO_SLOPE, "ref_f": stats.RATIO_REF_F,
-                             "min": stats.RATIO_MIN, "max": stats.RATIO_MAX}},
-        "i70": I70, "bounds": geo.BOUNDS, "regions": geo.REGIONS, "radius_km": geo.RADIUS_KM, "built_at": d.built_at,
-    }
-
-
-def _lite(s: dict, horizon: int) -> dict:
-    return {"n_members": s["n_members"], "start": s["start"], "end": s["end"], "total": s["total"],
-            "p_total_ge": s["p_total_ge"], "p_any_ge": s["p_any_ge"], "spark": s["daily"]["median"][:horizon]}
+    return stored_answer("meta", d, {}) or answers.meta(d)
 
 
 @app.get("/api/outlook")
@@ -448,21 +425,8 @@ def outlook(start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=
             threshold: float = Query(3.0, gt=0, le=60), tt: float = Query(12.0, gt=0, le=200),
             orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightMode = "run", level: Level = "mid", models: str = ""):
     d, ms = ds(), model_set(models)
-    sums = _summaries(d, RESORT_IDS, start, end, threshold, tt, orog, weight, level, ms)
-    dod = hist.day_over_day(d, RESORT_IDS, start, end, threshold, tt, orog, weight, 24, level, ms)
-    any_s = next(iter(sums.values()))
-    d1, d2 = d.dates[any_s["start"] - 1], d.dates[any_s["end"] - 1]
-    best = max(sums.items(), key=lambda kv: kv[1]["total"]["p50"] or 0)
-    bs = best[1]["total"]
-    headline = (f"Highest median: {BY_ID[best[0]]['name']}, {_fmt_in(bs['p50'])}″ over {_span(d1, d2)} "
-                f"(10–90%: {_fmt_in(bs['p10'])} to {_fmt_in(bs['p90'])}″)")
-    return {"params": {"start": start, "end": end, "threshold": threshold, "tt": tt, "orog": orog, "weight": weight,
-                       "level": level, "models": models},
-            "window": [d1.isoformat(), d2.isoformat()], "headline": headline,
-            "resorts": {k: _lite(v, d.horizon) for k, v in sums.items()},
-            "change": {"available": dod["available"], "window": dod.get("window"), "models": dod.get("models"),
-                       "prev_init": dod.get("prev_init"), "reason": dod.get("reason"),
-                       "by_resort": {k: v["delta"] for k, v in dod["by_loc"].items()}}}
+    hit = stored_answer("outlook", d, dict(start=start, end=end, threshold=threshold, tt=tt, orog=orog, weight=weight, level=level, models=models))
+    return hit or answers.outlook(d, hist, start, end, threshold, tt, orog, weight, level, ms, models)
 
 
 @app.get("/api/resort/{rid}")
@@ -473,22 +437,8 @@ def resort(rid: str, start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_
     d, ms = ds(), model_set(models)
     if rid not in BY_ID or rid not in d.locs:
         raise HTTPException(404, "unknown resort")
-    rd = d.locs[rid]
-    s = _summaries(d, [rid], start, end, threshold, tt, orog, weight, level, ms)[rid]
-    keep = np.ones(len(rd.model_idx), bool) if ms is None else np.isin(rd.model_idx, list(ms))
-    ones = np.ones(int(keep.sum()))
-    s["temp"] = {"hi": [stats._clean(stats.wquantile(rd.hi[keep][:, i], ones, 0.5)) for i in range(rd.hi.shape[1])],
-                 "lo": [stats._clean(stats.wquantile(rd.lo[keep][:, i], ones, 0.5)) for i in range(rd.lo.shape[1])]}
-    d1, d2 = d.dates[s["start"] - 1], d.dates[s["end"] - 1]
-    dod = hist.day_over_day(d, [rid], start, end, threshold, tt, orog, weight, 24, level, ms)
-    one = dod["by_loc"].get(rid)
-    change = {"available": dod["available"], "reason": dod.get("reason"), "window": dod.get("window"),
-              "prev_init": dod.get("prev_init"), "models": dod.get("models"),
-              "delta": one["delta"] if one else None, "before": one["before"] if one else None}
-    r = BY_ID[rid]
-    return {"resort": {k: r[k] for k in ("id", "name", "elev_m", "elev_ft", "base_ft", "top_ft", "lat", "lon")}, "summary": s,
-            "change": change, "window": [d1.isoformat(), d2.isoformat()], "horizon": d.horizon,
-            "dates": [x.isoformat() for x in d.dates]}
+    hit = stored_answer(f"resort/{rid}", d, dict(start=start, end=end, threshold=threshold, tt=tt, orog=orog, weight=weight, level=level, models=models))
+    return hit or answers.resort(d, hist, rid, start, end, threshold, tt, orog, weight, level, ms)
 
 
 @app.get("/api/snowline/{rid}")
@@ -603,53 +553,8 @@ def frames(metric: Literal["median", "mean", "p_total_ge"] = "median",
            start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1, le=N_DAYS),
            tt: float = Query(12.0, gt=0, le=200), orog: float = Query(1.0, ge=0.5, le=2.0),
            weight: WeightMode = "run", level: Level = "mid", models: str = "", region: Region = "rockies"):
-    """Accumulated snow since the start of the window, at the end of every half day (AM = 00-12, PM = 12-24 local).
-    Each member is accumulated first and the quantile is taken across members after, so the map at any step is the
-    same joint-distribution number the totals use. Values are packed as little-endian uint16 (`scale` per unit)."""
     d, ms = ds(), model_set(models)
-    end = min(end, d.horizon)
-    start = max(1, min(start, end))
-    if d.horizon < 1:
-        raise HTTPException(503, "no complete forecast days yet")
-    first = next(iter(d.locs.values()))
-    sidx = stats.half_day_index(first.times, d.dates)
-    n_slots, lo, hi = len(d.dates) * 2, (start - 1) * 2, end * 2
-    scale = 10000 if metric == "p_total_ge" else 100
-    coords, rows, ids = [], [], []
-    for lid, rd in d.locs.items():
-        loc = LOC_BY_ID[lid]
-        if loc["region"] != region:                  # each grid blends only the points that lie on it
-            continue
-        keep = np.ones(len(rd.model_idx), bool) if ms is None else np.isin(rd.model_idx, list(ms))
-        if not keep.any():
-            raise HTTPException(422, "no runs left after filtering models")
-        z = {"base": loc.get("base_m"), "mid": loc["elev_m"], "top": loc.get("top_m")}[level]
-        t = rd.temp_h if (level == "mid" or z is None) else stats.temp_at(rd.temp_h, loc["elev_m"], z)
-        snow = stats.hourly_snow(rd.precip_h[keep], t[keep], orog)
-        half = stats.slot_sum(snow, sidx, n_slots, 11)[:, lo:hi]
-        ok = ~np.isnan(half).any(axis=1)
-        if not ok.any():
-            continue
-        cm, w = np.cumsum(half[ok], axis=1), stats.weights(rd.model_idx[keep][ok], weight)
-        valid = np.ones(cm.shape[0], bool)
-        row = []
-        for j in range(cm.shape[1]):
-            col = cm[:, j]
-            row.append(stats.wquantile(col, w, 0.5) if metric == "median" else stats.wmean(col, w) if metric == "mean"
-                       else stats.wprob(col >= tt, valid, w))
-        coords.append((loc["lat"], loc["lon"])); rows.append(row); ids.append(lid)
-    if not rows:                                      # e.g. a resort added to the registry that no stored run has data for yet
-        raise HTTPException(404, "no forecast data for this region yet")
-    vals = np.array(rows, dtype=float)
-    g = geo.idw_frames(coords, vals, region=region)
-    packed = np.where(np.isnan(g["frames"]), 65535, np.clip(np.round(g["frames"] * scale), 0, 65534)).astype("<u2")
-    alpha = g.pop("alpha")
-    g.pop("frames")
-    steps = [{"date": d.dates[(lo + j) // 2].isoformat(), "half": (lo + j) % 2} for j in range(hi - lo)]
-    return {"metric": metric, "grid": g, "scale": scale, "steps": steps,
-            "alpha": base64.b64encode(alpha.tobytes()).decode(),
-            "frames": base64.b64encode(packed.tobytes()).decode(),
-            "values": {lid: [None if np.isnan(v) else round(float(v), 4) for v in vals[i]] for i, lid in enumerate(ids)}}
+    return answers.frames(d, metric, start, end, tt, orog, weight, level, ms, region)
 
 
 @app.get("/api/members/{rid}")
@@ -672,7 +577,9 @@ def example(rid: str, day: int | None = Query(None, ge=1, le=N_DAYS), orog: floa
     d = ds()
     if rid not in BY_ID or rid not in d.locs:
         raise HTTPException(404, "unknown resort")
-    rd = d.locs[rid]
+    rd = svc.hourly_detail(rid)                          # the stitched dataset has daily arrays only; this point's hours come from its payloads
+    if rd is None:
+        raise HTTPException(503, "hourly data not available")
     H = max(d.horizon, 1)
     tot = rd.snow1[:, :H].sum(axis=1)                    # NaN for a member whose data ends early
     med = np.nanmedian(tot)
@@ -704,7 +611,7 @@ def audit(start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=1,
     d, ms = ds(), model_set(models)
     sums = _summaries(d, RESORT_IDS, start, end, threshold, tt, orog, weight, level, ms)
     return {"params": {"start": start, "end": end, "threshold": threshold, "tt": tt, "orog": orog, "weight": weight},
-            "horizon": d.horizon, "audit": d.audit, "naive": {rid: s["naive"] for rid, s in sums.items()},
+            "horizon": d.horizon, "audit": svc.get_audit(), "naive": {rid: s["naive"] for rid, s in sums.items()},
             "members": {rid: s["n_members"] for rid, s in sums.items()},
             "formula": {"snow_max_temp_f": stats.SNOW_MAX_TEMP_F, "ratio_base": stats.RATIO_BASE,
                         "ratio_slope": stats.RATIO_SLOPE, "ratio_ref_f": stats.RATIO_REF_F,
@@ -718,14 +625,10 @@ def changes(start: int = Query(1, ge=1, le=N_DAYS), end: int = Query(N_DAYS, ge=
             orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightMode = "run", level: Level = "mid", models: str = ""):
     """Day-over-day change for every resort, plus a per-state median series for sparklines."""
     d, ms = ds(), model_set(models)
-    dod = hist.day_over_day(d, RESORT_IDS, start, end, threshold, tt, orog, weight, 24, level, ms)
-    st = hist.states()
-    spark = {}
-    for rid in RESORT_IDS:
-        sr = hist.series(d, rid, start, end, threshold, tt, orog, weight, 24, level, ms, only=RESORT_IDS)    # every resort: one dataset per state, shared
-        spark[rid] = [{"t": c["t"], "p50": (c["total"] or {}).get("p50")} for c in sr["cycles"]]
-    return {"dod": dod, "spark": spark, "stored": len(st), "first_init": st[0]["init"] if st else None,
-            "last_init": st[-1]["init"] if st else None, "poll_s": svc.ingestor.poll_s}
+    hit = stored_answer("changes", d, dict(start=start, end=end, threshold=threshold, tt=tt, orog=orog, weight=weight, level=level, models=models))
+    if hit:
+        return {**hit, "poll_s": svc.ingestor.poll_s}
+    return answers.changes(d, hist, svc.ingestor.poll_s, start, end, threshold, tt, orog, weight, level, ms)
 
 
 @app.get("/api/changes/{rid}")
@@ -765,8 +668,8 @@ def hourly_one(rid: str, orog: float = Query(1.0, ge=0.5, le=2.0), weight: Weigh
     d, ms = ds(), model_set(models)
     if rid not in BY_ID or rid not in d.locs:
         raise HTTPException(404, "unknown resort")
-    rd, loc = d.locs[rid], LOC_BY_ID[rid]
-    if rd.times is None:
+    rd, loc = svc.hourly_detail(rid), LOC_BY_ID[rid]
+    if rd is None or rd.times is None:
         raise HTTPException(503, "hourly data not loaded")
     keep = np.ones(len(rd.model_idx), bool) if ms is None else np.isin(rd.model_idx, list(ms))
     if not keep.any():

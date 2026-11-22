@@ -69,6 +69,7 @@ class Ingestor:
         self.last_check: float | None = None
         self.next_check: float | None = None
         self.last_error: str | None = None
+        self.derive_error: str | None = None
         self.progress = {"done": 0, "total": 0, "label": ""}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -133,12 +134,22 @@ class Ingestor:
                     continue
                 if got:
                     out["added"] = self.archive.put_points(model["id"], rid.key, rid.init_utc, got)
+                    self._derive(model["id"], rid, got)
                 out["status"] = f"error: {model['name']}: {err}" if err else "stored"
                 return out
             out["status"] = f"error: {model['name']}: run kept changing"
         except FetchError as e:
             out["status"] = f"error: {model['name']}: {e}"
         return out
+
+    def _derive(self, model_id: str, rid: RunId, got: dict) -> None:
+        """Work out the derived arrays of the points just stored (app/derive.py), while their payloads are still in memory. A failure
+        is not fatal: the `derive` step of the data job, and the website itself, can still derive the run from the stored payloads."""
+        try:
+            from .derive import store_run
+            store_run(self.archive, model_id, rid.key, rid.init_utc, got)
+        except Exception as e:
+            self.derive_error = f"{type(e).__name__}: {e}"
 
     def _fetch_chunk(self, chunk: list[dict], model: dict) -> dict[str, dict]:
         label = f'{model["name"]} x{len(chunk)}'

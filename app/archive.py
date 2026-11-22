@@ -31,7 +31,7 @@ from pathlib import Path
 from .metrics import db_timer
 
 LOG_KEEP_DAYS = 7
-TABLES = ("snapshots", "request_log", "hrrr", "obs", "kv", "rollup_daily", "fcst_station_daily")
+TABLES = ("snapshots", "request_log", "hrrr", "obs", "kv", "rollup_daily", "fcst_station_daily", "run_daily")
 
 _TYPES = {
     "sqlite": {"blob": "BLOB", "real": "REAL", "int": "INTEGER", "pk": "INTEGER PRIMARY KEY AUTOINCREMENT"},
@@ -67,6 +67,12 @@ CREATE TABLE IF NOT EXISTS rollup_daily (
     p10 {real}, p50 {real}, p90 {real}, mean {real}, p_total_ge {real},
     PRIMARY KEY (day, point_id, span)
 );
+CREATE TABLE IF NOT EXISTS run_daily (
+    model TEXT NOT NULL, run_key TEXT NOT NULL, point_id TEXT NOT NULL,
+    init_utc {int} NOT NULL, snow {blob} NOT NULL, extra {blob} NOT NULL,
+    PRIMARY KEY (model, run_key, point_id)
+);
+CREATE INDEX IF NOT EXISTS idx_run_daily_init ON run_daily (model, init_utc);
 CREATE TABLE IF NOT EXISTS fcst_station_daily (
     model TEXT NOT NULL, station TEXT NOT NULL, target_day TEXT NOT NULL, lead_d {int} NOT NULL,
     init_utc {int} NOT NULL, lead_h {real} NOT NULL, n_members {int} NOT NULL,
@@ -258,14 +264,26 @@ class ArchiveBase:
         Returns the number of rows actually inserted."""
         now = time.time()
         added = 0
+        packed = {pid: _pack(p) for pid, p in payloads.items()}
         with self._tx() as run:
             for pid, p in payloads.items():
                 added += run(
                     "INSERT INTO snapshots (model, run_key, point_id, init_utc, fetched_at, elevation, grid_lat, grid_lon, payload)"
                     " VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-                    (model, run_key, pid, int(init_utc), now, p.get("elevation"), p.get("latitude"), p.get("longitude"), _pack(p)))
+                    (model, run_key, pid, int(init_utc), now, p.get("elevation"), p.get("latitude"), p.get("longitude"), packed[pid]))
+        self._remember(model, run_key, packed)
         self.__dict__.pop("_runs_cache", None)
         return added
+
+    def _remember(self, model: str, run_key: str, blobs: dict[str, bytes]) -> None:
+        """Keep what this process has just written in its disk cache, so reading it back later (the data job's next steps, or its
+        next run when the cache folder is restored) costs no read from the database."""
+        pc = self.__dict__.get("payload_cache")
+        if pc is not None and blobs:
+            try:
+                pc.put(model, run_key, blobs)
+            except Exception:
+                pass                                   # a cache that cannot be written is only slower
 
     def stored_points(self, model: str, run_key: str) -> set[str]:
         rows = self._q("SELECT point_id FROM snapshots WHERE model=? AND run_key=?", (model, run_key))
@@ -293,31 +311,74 @@ class ArchiveBase:
         ids = sorted(set(point_ids))
         if not ids:
             return LazyRun({})
+        return LazyRun(self._through_memo(model, run_key, ids, "payload", "snapshots"))
+
+    def _through_memo(self, model: str, run_key: str, ids: list[str], column: str, table: str) -> dict[str, bytes]:
+        """The stored `column` of these points of a run: from the run memo, else the disk cache, else the database. `model` may carry
+        a suffix (`<model>#snow`) so that the parts of a derived row are cached apart from the payloads."""
         memo = self.__dict__.setdefault("_run_memo", RunMemo(self.run_memo_bytes)) if self.run_memo_bytes > 0 else None
         have, absent = memo.peek(model, run_key) if memo else ({}, {})
         now = time.monotonic()
         need = [i for i in ids if i not in have and now - absent.get(i, -1e9) >= self.ABSENT_S]
         if need:
-            got = self._read_points(model, run_key, need)
+            got = self._read_points(model, run_key, need, column, table)
             if memo:
                 memo.add(model, run_key, got, [i for i in need if i not in got], now)
             have = {**have, **got}
-        return LazyRun({i: have[i] for i in ids if i in have})
+        return {i: have[i] for i in ids if i in have}
 
-    def _read_points(self, model: str, run_key: str, ids: list[str]) -> dict[str, bytes]:
-        """The payloads of these points: from the disk cache when it holds them, from the database for the rest."""
+    def _read_points(self, model: str, run_key: str, ids: list[str], column: str = "payload", table: str = "snapshots") -> dict[str, bytes]:
+        """The `column` of these points: from the disk cache when it holds them, from the database for the rest."""
         pc = self.__dict__.get("payload_cache")
         got = pc.get(model, run_key, ids) if pc is not None else {}
         rest = [i for i in ids if i not in got]
         if rest:
             self._before_big_read()
-            rows = self._q("SELECT point_id, payload FROM snapshots WHERE model=? AND run_key=? AND point_id IN (%s)"
-                           % ",".join("?" * len(rest)), (model, run_key, *rest))
+            real = model.split("#", 1)[0]
+            rows = self._q(f"SELECT point_id, {column} FROM {table} WHERE model=? AND run_key=? AND point_id IN (%s)"
+                           % ",".join("?" * len(rest)), (real, run_key, *rest))
             fresh = {pid: bytes(b) for pid, b in rows}
             if pc is not None and fresh:
                 pc.put(model, run_key, fresh)
             got.update(fresh)
         return got
+
+    # ---- derived arrays (app/derive.py): one row per (model, run, point), written once when the run is stored ----
+    def put_derived(self, model: str, run_key: str, init_utc: int, rows: dict[str, dict[str, bytes]]) -> int:
+        """Store derived rows ({point_id: {"snow": bytes, "extra": bytes}}); an existing row is kept. -> rows inserted."""
+        added = 0
+        with self._tx() as run:
+            for pid, parts in rows.items():
+                added += max(run("INSERT INTO run_daily (model, run_key, point_id, init_utc, snow, extra) VALUES (?,?,?,?,?,?)"
+                                 " ON CONFLICT DO NOTHING", (model, run_key, pid, int(init_utc), parts["snow"], parts["extra"])), 0)
+        self.__dict__.pop("_derived_cache", None)
+        self._remember(f"{model}#snow", run_key, {pid: parts["snow"] for pid, parts in rows.items()})
+        self._remember(f"{model}#extra", run_key, {pid: parts["extra"] for pid, parts in rows.items()})
+        return added
+
+    def derived_points(self, model: str, run_key: str) -> set[str]:
+        return {r[0] for r in self._q("SELECT point_id FROM run_daily WHERE model=? AND run_key=?", (model, run_key))}
+
+    def derived_have(self, model: str) -> dict[str, int]:
+        """{run_key: points stored} of a model's derived rows. Small, so the web tier asks it again only after `runs_ttl`."""
+        cache = self.__dict__.setdefault("_derived_cache", {})
+        hit = cache.get(model)
+        if hit is not None and self.runs_ttl and time.monotonic() - hit[0] < self.runs_ttl:
+            return dict(hit[1])
+        out = {r[0]: int(r[1]) for r in self._q("SELECT run_key, COUNT(*) FROM run_daily WHERE model=? GROUP BY run_key", (model,))}
+        if self.runs_ttl:
+            cache[model] = (time.monotonic(), out)
+        return dict(out)
+
+    def get_derived(self, model: str, run_key: str, point_ids, extra: bool = True) -> dict[str, tuple]:
+        """{point_id: (snow_blob, extra_blob or None)} for the points that have a row. `extra=False` reads only the snow arrays
+        (what the history views use), which is about a fifth of the bytes. Shares the memo and the disk cache with payload reads."""
+        ids = sorted(set(point_ids))
+        if not ids:
+            return {}
+        snow = self._through_memo(f"{model}#snow", run_key, ids, "snow", "run_daily")
+        ex = self._through_memo(f"{model}#extra", run_key, sorted(snow), "extra", "run_daily") if extra else {}
+        return {pid: (b, ex.get(pid)) for pid, b in snow.items() if not extra or pid in ex}
 
     def _before_big_read(self) -> None:
         """Hook: a backend that has a read budget refuses here (see app/egress.py)."""
@@ -543,12 +604,14 @@ class ArchiveBase:
         The newest run of each model (and the newest HRRR run) is always kept, however old, so a long ingest outage never
         leaves nothing to serve. Observations are tiny and kept. Request-log rows older than a week are always dropped."""
         now = time.time() if now is None else now
-        out = {"snapshots": 0, "hrrr": 0, "rollup": 0, "request_log": 0}
+        out = {"snapshots": 0, "run_daily": 0, "hrrr": 0, "rollup": 0, "request_log": 0}
         with self._tx() as run:
             if retention_days > 0:
                 cut = int(now - retention_days * 86400)
                 out["snapshots"] = run("DELETE FROM snapshots WHERE init_utc < ? AND init_utc < "
                                        "(SELECT MAX(s2.init_utc) FROM snapshots s2 WHERE s2.model = snapshots.model)", (cut,))
+                out["run_daily"] = run("DELETE FROM run_daily WHERE init_utc < ? AND init_utc < "
+                                       "(SELECT MAX(d2.init_utc) FROM run_daily d2 WHERE d2.model = run_daily.model)", (cut,))
                 out["hrrr"] = run("DELETE FROM hrrr WHERE init_utc < ? AND init_utc < (SELECT MAX(h2.init_utc) FROM hrrr h2)", (cut,))
             if rollup_days > 0:
                 day = datetime.fromtimestamp(now - rollup_days * 86400, timezone.utc).date().isoformat()

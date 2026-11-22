@@ -11,6 +11,8 @@ so running this twice in a row does almost nothing the second time):
     forecast       new ensemble runs from Open-Meteo                       -> archive
     hrrr           HRRR 48 h snowfall at every point                       -> archive
     snotel         completed SNOTEL days                                    -> archive
+    derive         per-point forecast arrays of any stored run that lacks them (new runs get them when fetched) -> archive
+    aggregate      the default-view answers (outlook, resorts, changes, map) for the newest runs, stored for the site to serve -> archive
     verify         per-model station forecast snapshots + performance scores -> archive
     radar         model radar frames when a newer HRRR/GFS run exists     -> storage
     pattern        a GEFS pressure-pattern cycle                            -> storage
@@ -30,9 +32,9 @@ from .config import settings as default_settings
 
 NL = "\n"
 
-STEPS = ("forecast", "hrrr", "snotel", "verify", "radar", "pattern", "housekeeping")
-FAST = ("forecast", "hrrr", "snotel", "verify", "radar", "housekeeping")
-CRITICAL = ("forecast", "housekeeping")              # --lenient: other steps may fail without failing the job
+STEPS = ("forecast", "hrrr", "snotel", "derive", "aggregate", "verify", "radar", "pattern", "housekeeping")
+FAST = ("forecast", "hrrr", "snotel", "derive", "aggregate", "verify", "radar", "housekeeping")
+CRITICAL = ("forecast", "derive", "aggregate", "housekeeping")              # --lenient: other steps may fail without failing the job
 COOLDOWN_KEY = "rate_limit_until"
 
 
@@ -130,6 +132,25 @@ def step_snotel(p: Parts, force: bool = False):
     return ("error", p.snotel.last_error) if p.snotel.last_error else ("ok", "up to date")
 
 
+def step_derive(p: Parts, force: bool = False):
+    """Work out the per-point arrays (app/derive.py) of every stored run that has none. A run fetched by this pass already has them,
+    so this only does something for runs stored before the table existed or by a pass that failed half way."""
+    from . import derive
+    from .ingest import MODELS
+    out = derive.fill_missing(p.archive, MODELS)
+    err = getattr(p._made.get("ingestor"), "derive_error", None)
+    if err:
+        return "error", f"while storing a new run: {err}"
+    return ("stored" if out["rows"] else "have"), (f"{out['rows']} rows for {out['runs']} runs" if out["rows"] else "up to date")
+
+
+def step_aggregate(p: Parts, force: bool = False):
+    """Build the default-view answers for the newest run of every model and store them, unless they are already stored for these runs."""
+    from . import aggregate
+    out = aggregate.run(p.archive, p.history, force=force)
+    return ("have", "up to date") if out["have"] else ("stored", f"{out['built']} answers") if out["built"] else ("ok", "no runs yet")
+
+
 def step_verify(p: Parts, force: bool = False):
     """Keep what each new run said about each station's coming days, and refresh the model-performance summary."""
     from . import verify
@@ -160,7 +181,8 @@ def step_housekeeping(p: Parts, force: bool = False):
     return "ok", f"{out['rolled']} rollup rows" + (f", pruned {pruned}" if pruned else "")
 
 
-HANDLERS = {"forecast": step_forecast, "hrrr": step_hrrr, "snotel": step_snotel, "verify": step_verify, "radar": step_radar,
+HANDLERS = {"forecast": step_forecast, "hrrr": step_hrrr, "snotel": step_snotel, "derive": step_derive, "aggregate": step_aggregate,
+            "verify": step_verify, "radar": step_radar,
             "pattern": step_pattern, "housekeeping": step_housekeeping}
 
 

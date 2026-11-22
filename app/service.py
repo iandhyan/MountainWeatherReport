@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -15,6 +16,7 @@ import numpy as np
 
 from . import stats
 from .archive import Archive
+from .derive import LEVELS, Derived, derive_point, load_rows, parse_members, unpack as unpack_derived   # noqa: F401 (re-exported)
 from .fetch import FORECAST_URL, Client, FetchError
 from .ingest import DAYS_AHEAD, MODEL_NAME, MODELS, N_DAYS, TZ, Ingestor
 from .resorts import LOC_BY_ID, LOCS
@@ -23,18 +25,6 @@ LEGACY_BUCKETS = [(1, 5), (6, 10), (11, 15)]
 MODEL_LABELS = [m["name"] for m in MODELS]
 
 
-def parse_members(payload: dict):
-    """-> times[H] (datetime64[h]), precip[M,H], temp[M,H]; control member first."""
-    h = payload["hourly"]
-    times = np.array(h["time"], dtype="datetime64[h]")
-    tcols = sorted([k for k in h if k.startswith("temperature_2m")], key=lambda k: (k != "temperature_2m", k))
-    temp = np.array([[np.nan if v is None else v for v in h[k]] for k in tcols], dtype=float)
-    pcols = [k.replace("temperature_2m", "precipitation", 1) for k in tcols]
-    precip = np.array([[np.nan if v is None else v for v in h[k]] for k in pcols], dtype=float)
-    return times, precip, temp
-
-
-LEVELS = ("base", "mid", "top")
 
 
 @dataclass
@@ -54,6 +44,7 @@ class LocData:
     hi: np.ndarray | None = None
     lo: np.ndarray | None = None
     grid: tuple | None = None       # model grid cell (lat, lon) the API snapped to
+    half_lv: dict | None = None     # level -> members x half-days (AM/PM) of snow at orographic 1, for the map (stitched datasets only)
 
 
 @dataclass
@@ -156,6 +147,66 @@ def assemble(runs: dict[str, dict[str, dict]], run_info: dict | None = None, ful
     return Dataset(dates=dates, horizon=horizon, locs=locs, runs=run_info or {}, built_at=time.time(), full=full)
 
 
+def _shifted(a: np.ndarray, shift: int, width: int) -> np.ndarray:
+    """Columns `shift..` of `a` placed at column 0 of a `width`-wide array, NaN where the row has no data."""
+    out = np.full((a.shape[0], width), np.nan)
+    n = min(a.shape[1] - shift, width)
+    if n > 0:
+        out[:, :n] = a[:, shift:shift + n]
+    return out
+
+
+def stitch(rows: dict[str, dict[str, Derived]], run_info: dict | None = None, full: bool = True,
+           only: frozenset | set | None = None) -> Dataset | None:
+    """rows[model_id][location_id] = the derived arrays of that point (app/derive.py). Returns None if nothing usable.
+    The same Dataset `assemble` builds from the payloads, without decoding any: the rows are lined up on one calendar (day 1 is
+    the latest first day of any row, so every model's day d is the same date) and stacked over models. `full=False` needs only the
+    snow arrays (`unpack(snow_blob)`), which is what the history views read; `full=True` needs the whole row. The hourly arrays
+    (`times`, `precip_h`, `temp_h`) are not part of a stitched dataset: see `Service.hourly_detail`."""
+    starts = [r.d0 for by in rows.values() for lid, r in by.items() if only is None or lid in only]
+    if not starts:
+        return None
+    anchor = max(starts)
+    dates = [anchor + timedelta(days=i) for i in range(N_DAYS)]
+    D = len(dates)
+    locs: dict[str, LocData] = {}
+    for loc in LOCS:
+        if only is not None and loc["id"] not in only:
+            continue
+        snow: dict[str, list] = {}
+        extra: dict[str, list] = {}
+        midx, grid = [], None
+        for k, m in enumerate(MODELS):
+            r = rows.get(m["id"], {}).get(loc["id"])
+            if r is None:
+                continue
+            shift = (anchor - r.d0).days
+            for lv, a in r.snow.items():
+                snow.setdefault(lv, []).append(_shifted(a, shift, D))
+            if full:
+                for name, a in (r.extra or {}).items():
+                    extra.setdefault(name, []).append(_shifted(a, shift * 2 if name.startswith("half.") else shift,
+                                                               2 * D if name.startswith("half.") else D))
+            midx += [k] * r.n_members
+            grid = grid or r.grid
+        if not snow:
+            continue
+        snow_lv = {lv: np.vstack(v) for lv, v in snow.items()}
+        ld = LocData(id=loc["id"], model_idx=np.array(midx), snow1=snow_lv["mid"], snow_lv=snow_lv, grid=grid)
+        if full:
+            ex = {name: np.vstack(v) for name, v in extra.items()}
+            ld.elig_lv = {lv: ex["elig." + lv] for lv in snow_lv}
+            ld.half_lv = {lv: ex["half." + lv] for lv in snow_lv}
+            ld.precip_d, ld.snowline, ld.snowline_day = ex["precip_d"], ex["snowline"], ex["snowline_day"]
+            ld.elig, ld.hi, ld.lo = ld.elig_lv["mid"], ex["hi"], ex["lo"]
+        locs[loc["id"]] = ld
+    if not locs:
+        return None
+    early = {k for k, m in enumerate(MODELS) if m.get("may_end_early")}
+    horizon = min(stats.common_horizon(ld.snow1[~np.isin(ld.model_idx, list(early))]) for ld in locs.values())
+    return Dataset(dates=dates, horizon=horizon, locs=locs, runs=run_info or {}, built_at=time.time(), full=full)
+
+
 def _legacy_total(snow_h: np.ndarray, times: np.ndarray, dates: list) -> dict:
     """Faithful replica of basefile.py's Total: unshifted day grouping, partial days summed
     (min_count=1), a window requires all of its days, Total requires all three windows."""
@@ -231,6 +282,13 @@ def audit(ds: Dataset, deterministic: dict | None) -> dict:
             "deterministic": deterministic}
 
 
+def compute_audit(archive, run_info: dict, deterministic: dict | None, point_ids) -> dict | None:
+    """`audit` of the runs in `run_info`, worked out from their stored payloads (it needs the hourly series)."""
+    runs = {mid: archive.get_run_lazy(mid, i["key"], point_ids) for mid, i in run_info.items()}
+    ds = assemble(runs, run_info, full=True)
+    return audit(ds, deterministic) if ds is not None else None
+
+
 class Service:
     """Owns the archive, the poller and the current dataset. Reads never touch the network."""
 
@@ -249,6 +307,8 @@ class Service:
         self.progress = {"done": 0, "total": 0, "label": ""}   # what reload() is doing, for the loading screen
         self.after_reload = None                    # optional callable, run in its own thread after every successful reload
         self._lock = threading.Lock()
+        self._hourly: OrderedDict = OrderedDict()           # hourly_detail results, newest last
+        self._hourly_lock = threading.Lock()
         self._stop = threading.Event()
 
     # ---- lifecycle ----
@@ -330,28 +390,73 @@ class Service:
 
     def reload(self) -> None:
         with self._lock:
-            runs, info = {}, {}
+            keys, info, rows = {}, {}, {}
             total = len(MODELS) + 1
             for i, m in enumerate(MODELS):
                 self.progress = {"done": i, "total": total, "label": f"Reading {m['name']}"}
                 r = self.latest_run(m["id"])
                 if r:
-                    # only the points the dataset is built from (the resorts), not the gauge points beside them; a run read
-                    # before is already held by the archive's run memo, so a reload costs one model's run, not six
-                    runs[m["id"]] = self.archive.get_run_lazy(m["id"], r["run_key"], self._dataset_ids)
+                    # the derived arrays of the points the dataset is built from (the data job stored them when the run landed);
+                    # a point without a row is derived from its payload. A run read before is already held by the archive's
+                    # memo and disk cache, so a reload costs one model's run, not six.
+                    rows.update(load_rows(self.archive, {m["id"]: r["run_key"]}, self._dataset_ids, full=True))
+                    keys[m["id"]] = r["run_key"]
                     info[m["id"]] = {"key": r["run_key"], "init_utc": r["init_utc"], "fetched_at": r["fetched_at"],
                                      "name": m["name"]}
             self.progress = {"done": len(MODELS), "total": total, "label": "Building the forecast tables"}
-            ds = assemble(runs, info, full=True)
+            ds = stitch(rows, info, full=True)
             if ds is None:
                 return
-            ds.audit = audit(ds, self._deterministic(ds, fetch=False))
             self.dataset = ds
+            self._hourly.clear()
             self.error = None
             self.progress = {"done": total, "total": total, "label": "Ready"}
         cb = self.after_reload
         if cb is not None:
             threading.Thread(target=cb, daemon=True).start()
+
+    # ---- what the stitched dataset does not hold ----
+    def get_audit(self) -> dict | None:
+        """The Method page's cross-checks. The data job stores them with the run keys they were built from (`agg/audit`); a copy
+        built from other runs is not used, and this process then works the numbers out from the stored payloads itself."""
+        ds = self.dataset
+        if ds is None:
+            return None
+        if ds.audit is not None:
+            return ds.audit
+        keys = {m: i["key"] for m, i in ds.runs.items()}
+        stored = self.archive.kv_get("agg/audit")
+        if stored and stored.get("runs") == keys:
+            ds.audit = stored["audit"]
+        else:
+            ds.audit = compute_audit(self.archive, ds.runs, self._deterministic(ds, fetch=False), self._dataset_ids)
+        return ds.audit
+
+    HOURLY_KEEP = 4                                  # resorts whose hourly arrays are kept (a few MB each)
+
+    def hourly_detail(self, lid: str) -> LocData | None:
+        """One point with its hourly arrays (`times`, `precip_h`, `temp_h`), read from the stored payloads of the loaded runs. The
+        stitched dataset holds daily arrays only; the hourly views (an hour-by-hour day, the next five days) need these for one
+        point at a time, and a payload read once stays on the disk cache."""
+        ds = self.dataset
+        if ds is None or lid not in ds.locs:
+            return None
+        rd = ds.locs[lid]
+        if rd.times is not None:
+            return rd
+        key = (lid, tuple(sorted((m, i["key"]) for m, i in ds.runs.items())))
+        with self._hourly_lock:
+            if key in self._hourly:
+                self._hourly.move_to_end(key)
+                return self._hourly[key]
+        runs = {mid: self.archive.get_run_lazy(mid, i["key"], [lid]) for mid, i in ds.runs.items()}
+        one = assemble(runs, ds.runs, full=True, only={lid})
+        full = one.locs.get(lid) if one else None
+        with self._hourly_lock:
+            self._hourly[key] = full
+            while len(self._hourly) > self.HOURLY_KEEP:
+                self._hourly.popitem(last=False)
+        return full
 
     # ---- one-time deterministic precipitation check (stored once, never refetched) ----
     def _deterministic(self, ds: Dataset, fetch: bool = False) -> dict | None:
