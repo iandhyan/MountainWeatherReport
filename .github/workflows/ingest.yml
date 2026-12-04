@@ -10,7 +10,12 @@ name: ingest
 #   Settings -> Secrets and variables -> Actions
 #     Variables:  SNOW_INGEST_ENABLED = true        SNOW_SUPABASE_URL = https://<project>.supabase.co
 #                 SNOW_R2_ENDPOINT = https://<account id>.r2.cloudflarestorage.com
-#                 (optional) SNOW_R2_BUCKET (snow-blobs), SNOW_CONTACT, SNOW_RETENTION_DAYS, SNOW_ROLLUP_DAYS, SNOW_PATTERN_KEEP
+#                 (optional) SNOW_R2_BUCKET (snow-blobs), SNOW_CONTACT, SNOW_RETENTION_DAYS, SNOW_ROLLUP_DAYS, SNOW_PATTERN_KEEP,
+#                 SNOW_EGRESS_BUDGET_MB (1500: what the job may read from Supabase in a month; the website has its own 2500)
+#
+# Reads from Supabase are capped: per run (60 MB, or `read_cap_mb` when run by hand) and per month (SNOW_EGRESS_BUDGET_MB). A step
+# that would read past a cap stops with "read cap ... used" in the summary; writes, radar (R2) and SNOTEL go on.
+# Run by hand (Actions -> ingest -> Run workflow) to do only some steps (`only`, e.g. "radar") or to set this run's read cap.
 #     Secrets:    SNOW_DB_URL        the snow_ingest role's pooler connection string (from `python -m app.db_schema --set-passwords`)
 #                 SNOW_R2_ACCESS_KEY_ID / SNOW_R2_SECRET_ACCESS_KEY   an R2 API token with Object Read & Write on that bucket only
 # Secrets live encrypted in the repository settings, are masked in logs and are not given to pull requests from forks.
@@ -19,6 +24,15 @@ on:
   schedule:
     - cron: "20 */3 * * *"
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Steps to run, comma separated (empty = all of the regular job). Radar alone reads nothing from Supabase."
+        required: false
+        default: ""
+      read_cap_mb:
+        description: "Most this run may read from Supabase, in MB"
+        required: false
+        default: "60"
 
 permissions:
   contents: read
@@ -51,6 +65,10 @@ jobs:
       # answers reads only what is new from the database instead of the whole run history every time (free plan: 5 GB of egress)
       SNOW_CACHE_DIR: ${{ github.workspace }}/.snow-cache
       SNOW_CACHE_DIR_MB: "300"
+      # caps on what the job reads from Supabase (app/egress.py). Inputs reach the shell only through env, never inside a command
+      SNOW_EGRESS_PASS_CAP_MB: ${{ inputs.read_cap_mb || '60' }}
+      SNOW_EGRESS_BUDGET_MB: ${{ vars.SNOW_EGRESS_BUDGET_MB || '1500' }}
+      INGEST_STEPS: ${{ inputs.only }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -69,4 +87,4 @@ jobs:
         run: python -c "import eccodes; print('ecCodes', eccodes.codes_get_api_version())"
       # --lenient: a flaky side feed (SNOTEL, radar) shows up in the summary but does not fail the job; a forecast or database failure does
       - name: Ingest
-        run: python -m app.ingest_once --fast --lenient --summary "$GITHUB_STEP_SUMMARY"
+        run: python -m app.ingest_once --fast --lenient ${INGEST_STEPS:+--only "$INGEST_STEPS"} --summary "$GITHUB_STEP_SUMMARY"

@@ -98,6 +98,7 @@ With `SNOW_CACHE_DIR` on a persistent disk, every file and forecast payload cros
 
 - **Free-plan pause:** a project with no activity for 7 days is paused. The 3-hourly ingest keeps it active.
 - **Egress:** over the 5 GB a month the free plan allows, Supabase restricts the project until the billing cycle resets (or until an upgrade to Pro). Each `ingest` run summary prints "Read from Supabase"; expect 1-3 MB of database and no storage per pass, about 0.4-1 GB a month with the web host.
+- **Read caps:** the data job may read at most 60 MB from Supabase per run and 1,500 MB a month (GitHub variable `SNOW_EGRESS_BUDGET_MB`); the web host 2,500 MB a month. A manual run (Actions -> ingest -> Run workflow) can set its own `read_cap_mb` and run only some steps (`only`, e.g. `radar`). Writing into Supabase (new runs, `app.migrate`) is free; reading out is what counts.
 - **Scheduled workflows** are switched off by GitHub after 60 days without repository activity; `keepalive.yml` tries to prevent that (best effort, see the file). Any push also resets the clock.
 - **Rotating a secret:** `--set-passwords` again, then update the GitHub / host secret. The old password stops working immediately.
 - **Leaked a key?** service_role: Project settings -> API -> reset JWT secret (rotates every key). A role password: `--set-passwords`.

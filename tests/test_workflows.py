@@ -89,6 +89,27 @@ def test_ingest_job_configuration():
     assert env["SNOW_SUPABASE_URL"] == "${{ vars.SNOW_SUPABASE_URL }}"              # the project URL is not a secret
     run = " ".join(s.get("run", "") for s in steps_of(load("ingest.yml")))
     assert "app.ingest_once --fast --lenient" in run and '"$GITHUB_STEP_SUMMARY"' in run
+    assert '${INGEST_STEPS:+--only "$INGEST_STEPS"}' in run
+
+
+def test_the_data_job_reads_from_supabase_under_a_cap_per_run_and_per_month():
+    """Supabase's free plan allows 5 GB of egress a month: the job's monthly budget plus the website's must stay under it."""
+    from app.config import Settings
+    env = load("ingest.yml")["jobs"]["ingest"]["env"]
+    assert env["SNOW_EGRESS_PASS_CAP_MB"] == "${{ inputs.read_cap_mb || '60' }}"
+    assert env["SNOW_EGRESS_BUDGET_MB"] == "${{ vars.SNOW_EGRESS_BUDGET_MB || '1500' }}"
+    web = Settings.from_env({"SNOW_ROLE": "web"}).egress_budget_mb
+    assert web + 1500 < 5000
+    inputs = load("ingest.yml")["on"]["workflow_dispatch"]["inputs"]
+    assert inputs["read_cap_mb"]["default"] == "60" and inputs["only"]["default"] == ""
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda p: p.name)
+def test_manual_inputs_never_reach_a_shell_line_directly(path):
+    """`${{ inputs.x }}` inside `run:` is pasted into the script before it runs: a crafted value would run as code. Inputs go
+    through `env:` and are quoted in the shell."""
+    for s in steps_of(load(path.name)):
+        assert "inputs." not in s.get("run", "") and "github.event.inputs" not in s.get("run", "")
 
 
 def test_cron_cadence():

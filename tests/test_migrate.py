@@ -254,3 +254,17 @@ def test_cli_end_to_end_into_postgres_with_the_least_privileged_role(db, tmp_pat
     finally:
         web.close()
     assert M.main(args) == 0 and "snapshots 0" in capsys.readouterr().out            # repeat: nothing new
+
+
+def test_spot_checks_read_one_point_each_never_a_whole_run(src_path, tmp_path):
+    """Each spot check used to read a whole run back (about 2 MB of Supabase egress); it needs one point."""
+    import random
+    src, dst = Archive(src_path, readonly=True), Archive(tmp_path / "dst.db")
+    M.migrate(src, dst, days=14, now=NOW, rollups=False, progress=lambda m: None, spot=0)
+    asked = []
+    real = dst.get_run_lazy
+    dst.get_run_lazy = lambda m, rk, ids=None: (asked.append(ids), real(m, rk, ids))[1]
+    dst.get_run = lambda *a: (_ for _ in ()).throw(AssertionError("read a whole run"))
+    assert M.verify(src, dst, int(NOW - 14 * DAY), spot=2, rng=random.Random(1)) == []
+    assert len(asked) == 2 and all(ids is not None and len(ids) == 1 for ids in asked)
+    assert M.verify(src, dst, int(NOW - 14 * DAY), spot=0) == [] and len(asked) == 2

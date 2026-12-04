@@ -232,16 +232,28 @@ def exit_code(results: list[dict], lenient: bool = False) -> int:
     return 1 if bad else 0
 
 
-def markdown_summary(results: list[dict], code: int, secs: float) -> str:
+def read_line() -> str:
+    """What this pass read: from Supabase (billed), from R2 (not billed), and against the run cap and the month's budget."""
     from .egress import METER
-    snap = METER.snapshot()["since_boot_mb"]
+    full = METER.snapshot()
+    snap = full["since_boot_mb"]
+    line = (f"{snap.get('db', 0):.1f} MB database, {snap.get('storage', 0):.1f} MB storage"
+            f" (from R2, not billed: {snap.get('r2', 0):.1f} MB)")
+    caps = []
+    if full["pass_cap_mb"]:
+        caps.append(f"this run {full['billed_since_boot_mb']:.1f} of {full['pass_cap_mb']:.0f} MB")
+    if full["budget_mb"]:
+        caps.append(f"this month {full['month_mb']:.0f} of {full['budget_mb']:.0f} MB")
+    return line + (f"; {', '.join(caps)}" if caps else "")
+
+
+def markdown_summary(results: list[dict], code: int, secs: float) -> str:
     icon = {"error": "[x]", "limited": "[wait]", "stored": "[ok]"}
     rows = NL.join(f"| {r['step']} | {icon.get(r['status'], '')} {r['status']} | {r['secs']}s | "
                      f"{r['detail'].replace('|', '/')[:200]} |" for r in results)
     return (f"### Ingest: {'failed' if code else 'ok'} in {secs:.0f}s" + NL + NL +
             "| step | status | time | detail |" + NL + "|---|---|---|---|" + NL + rows + NL +
-            f"{NL}Read from Supabase: {snap.get('db', 0):.1f} MB database, {snap.get('storage', 0):.1f} MB storage"
-            f" (from R2, not billed: {snap.get('r2', 0):.1f} MB){NL}")
+            f"{NL}Read from Supabase: {read_line()}{NL}")
 
 
 def parse_steps(args) -> tuple[str, ...]:
@@ -277,10 +289,7 @@ def main(argv=None, settings=None, parts: Parts | None = None) -> int:
     for r in results:
         print(f"{r['step']:<{width}}  {r['status']:<8} {r['secs']:>6.1f}s  {r['detail']}")
     code = exit_code(results, args.lenient)
-    from .egress import METER
-    snap = METER.snapshot()["since_boot_mb"]
-    print(f"read from Supabase this pass: {snap.get('db', 0):.1f} MB database, {snap.get('storage', 0):.1f} MB storage"
-          f" (from R2, not billed: {snap.get('r2', 0):.1f} MB)")
+    print(f"read from Supabase this pass: {read_line()}")
     print(f"done in {time.time() - t0:.1f}s -> exit {code}")
     if args.summary:
         try:

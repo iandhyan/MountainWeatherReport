@@ -293,3 +293,42 @@ def test_unbilled_reads_are_shown_but_never_spend_the_budget():
     assert snap["since_boot_mb"]["r2"] == 5.0 and snap["month_mb"] == snap["day_mb"] == 0 and m.paused() is None
     m.add("storage", 1_000_000)
     assert m.paused()
+
+
+def test_a_run_cap_refuses_big_reads_after_n_billed_megabytes_whatever_the_month_says():
+    """The data job's per-run cap (SNOW_EGRESS_PASS_CAP_MB): a single pass can never read more than this from Supabase. R2 bytes
+    never count towards it."""
+    m = EgressMeter()
+    m.configure(None, budget_mb=0, pass_cap_mb=2)
+    m.add("r2", 50_000_000, billed=False)
+    m.add("db", 1_500_000)
+    assert m.paused() is None
+    m.check()
+    m.add("db", 600_000)
+    assert "this run's read cap of 2 MB" in m.paused()
+    with pytest.raises(EgressPaused):
+        m.check()
+    snap = m.snapshot()
+    assert snap["billed_since_boot_mb"] == 2.1 and snap["pass_cap_mb"] == 2
+
+
+def test_the_data_job_gets_a_budget_and_a_saved_counter_too(tmp_path, monkeypatch):
+    """open_archive used to configure the meter on the web tier only, so the data job read without any limit."""
+    from app import archive as A
+    from app import egress as E
+    from app.config import Settings
+    seen = {}
+    monkeypatch.setattr(E.METER, "configure", lambda path=None, budget_mb=0.0, day_fraction=0.05, pass_cap_mb=0.0:
+                        seen.update(path=path, budget=budget_mb, day=day_fraction, cap=pass_cap_mb))
+
+    class FakePg:
+        def __init__(self, *a, **kw):
+            pass
+    monkeypatch.setattr("app.archive_pg.PgArchive", FakePg, raising=False)
+    s = Settings.from_env({"SNOW_ROLE": "ingest", "SNOW_DB_URL": "postgresql://example/db", "SNOW_CACHE_DIR": str(tmp_path),
+                           "SNOW_EGRESS_BUDGET_MB": "1500", "SNOW_EGRESS_PASS_CAP_MB": "60"})
+    try:
+        A.open_archive(s)
+    except Exception:
+        pass                                                      # the fake backend may not satisfy every later setup step
+    assert seen == {"path": tmp_path / "egress.json", "budget": 1500.0, "day": 0.05, "cap": 60.0}

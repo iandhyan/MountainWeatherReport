@@ -36,6 +36,8 @@ Defaults reproduce the original single-process, local behaviour, so a plain `uvi
     SNOW_CACHE_DIR_MB   cap of the payload cache there (default 600)
     SNOW_EGRESS_BUDGET_MB   megabytes the web tier may read from Supabase per month before it pauses big reads (default 2500 on
                    SNOW_ROLE=web, otherwise 0 = no limit); SNOW_EGRESS_DAY_FRACTION is the share one day may use (default 0.05)
+    SNOW_EGRESS_PASS_CAP_MB   megabytes one process may read from Supabase before big reads are refused (default 0 = no cap; the
+                   data job's workflow sets it per run)
     SNOW_OBS_DAY_SHIFT   which forecast day a SNOTEL daily precipitation increment belongs to: 0 = the day it is dated (default),
                    -1 = the day before (NRCS labels the daily PREC column "start of day"). Scores report their own check of this
 """
@@ -126,6 +128,7 @@ class Settings:
     cache_dir_mb: float = 600    # cap of the payload cache in that folder
     egress_budget_mb: float = 0  # megabytes the web tier may read from Supabase per month (0 = no limit); see app/egress.py
     egress_day_fraction: float = 0.05   # the share of that budget one day may use
+    egress_pass_cap_mb: float = 0.0      # megabytes one process may read from Supabase (0 = no cap); the data job sets it per run
 
     @classmethod
     def from_env(cls, env=None) -> "Settings":
@@ -192,6 +195,7 @@ class Settings:
                 2500.0 if role == "web" else 0.0),
             egress_day_fraction=min(max(_days(env, "SNOW_EGRESS_DAY_FRACTION"), 0.0), 1.0)
             if env.get("SNOW_EGRESS_DAY_FRACTION", "").strip() else 0.05,
+            egress_pass_cap_mb=max(_days(env, "SNOW_EGRESS_PASS_CAP_MB"), 0.0),
         )
 
 

@@ -7,6 +7,7 @@
   --days    full forecast runs from the last N days are copied, plus the newest run of every model however old
             (0 = copy everything). Older days are not lost: they become daily rollups (app/rollup.py).
   --dry-run count and size what would be copied; write nothing
+  --spot-checks N   payloads read back and compared afterwards (default 5; one point each, so a few tens of KB of egress)
 
 Rows are copied verbatim (the compressed payloads and the original fetched_at times), so run-over-run history lines up exactly.
 Existing destination rows are never changed (ON CONFLICT DO NOTHING), so a half-finished or repeated migration is safe to re-run.
@@ -124,13 +125,14 @@ def verify(src: Archive, dst: ArchiveBase, cutoff: int | None, spot: int = SPOT_
         for model, run_key, _ in rng.sample(want, min(spot, len(want))):
             pid = rng.choice(sorted(dst.stored_points(model, run_key)))
             a = src._q("SELECT payload FROM snapshots WHERE model=? AND run_key=? AND point_id=?", (model, run_key, pid))[0][0]
-            if dst.get_run(model, run_key).get(pid) != json.loads(zlib.decompress(bytes(a))):
+            got = dst.get_run_lazy(model, run_key, [pid])                # that one point only, not the whole run (egress)
+            if pid not in got or got[pid] != json.loads(zlib.decompress(bytes(a))):
                 problems.append(f"{model} {run_key} {pid}: payload differs from the source")
     return problems
 
 
 def migrate(src: Archive, dst: ArchiveBase, days: float = 14, now: float | None = None, dry_run: bool = False,
-            rollups: bool = True, progress=print) -> dict:
+            rollups: bool = True, progress=print, spot: int = SPOT_CHECKS) -> dict:
     now = time.time() if now is None else now
     cutoff = int(now - days * 86400) if days > 0 else None
     p = plan(src, cutoff)
@@ -153,7 +155,7 @@ def migrate(src: Archive, dst: ArchiveBase, days: float = 14, now: float | None 
         from .history import History
         progress("summarising days into rollups (this reads the whole source history, a few seconds per day) ...")
         report["rollups"] = rollup.compute(History(src), dst)
-    report["problems"] = verify(src, dst, cutoff)
+    report["problems"] = verify(src, dst, cutoff, spot=spot)
     return report
 
 
@@ -165,6 +167,9 @@ def main(argv=None) -> int:
     ap.add_argument("--days", type=float, default=14, help="copy full runs from the last N days (0 = all); default 14")
     ap.add_argument("--no-rollups", action="store_true", help="do not compute daily rollups")
     ap.add_argument("--dry-run", action="store_true", help="show what would be copied and stop")
+    ap.add_argument("--spot-checks", type=int, default=SPOT_CHECKS,
+                    help=f"payloads read back and compared after copying (default {SPOT_CHECKS}); each reads one point "
+                         "from the destination (tens of KB of egress on Supabase)")
     args = ap.parse_args(argv)
     if args.days < 0:
         ap.error("--days must not be negative")
@@ -190,7 +195,7 @@ def main(argv=None) -> int:
               "(apply the schema first: python -m app.db_schema --apply <admin url> --set-passwords)", file=sys.stderr)
         return 2
     try:
-        rep = migrate(src, dst, args.days, dry_run=args.dry_run, rollups=not args.no_rollups)
+        rep = migrate(src, dst, args.days, dry_run=args.dry_run, rollups=not args.no_rollups, spot=max(args.spot_checks, 0))
     finally:
         dst.close()
     if args.dry_run:

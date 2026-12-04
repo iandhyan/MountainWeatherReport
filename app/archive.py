@@ -692,8 +692,8 @@ def open_archive(settings) -> ArchiveBase:
     cache_dir = getattr(settings, "cache_dir", "")
     if cache_dir and settings.db_url:              # a remote database: keep what is read from it on local disk (see PayloadCache)
         arch.payload_cache = PayloadCache(Path(cache_dir) / "payloads.db", getattr(settings, "cache_dir_mb", 600))
-    if settings.role == "web":
+    if settings.db_url:                            # any process reading a remote database (the website and the data job): budget it
         from .egress import METER
         METER.configure(Path(cache_dir) / "egress.json" if cache_dir else None, getattr(settings, "egress_budget_mb", 0.0),
-                        getattr(settings, "egress_day_fraction", 0.05))
+                        getattr(settings, "egress_day_fraction", 0.05), getattr(settings, "egress_pass_cap_mb", 0.0))
     return arch

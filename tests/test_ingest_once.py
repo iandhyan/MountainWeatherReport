@@ -290,3 +290,18 @@ def test_an_unwritable_summary_path_does_not_fail_the_job(monkeypatch, tmp_path,
     monkeypatch.setattr(I, "HANDLERS", {s: ok("have") for s in I.STEPS})
     assert I.main(["--fast", "--summary", str(tmp_path / "no" / "dir" / "s.md")], settings=ALL, parts=FakeParts()) == 0
     assert "could not write the summary" in capsys.readouterr().err
+
+
+def test_the_summary_shows_this_runs_reads_against_its_cap_and_the_month(monkeypatch, tmp_path):
+    from app import egress as E
+    meter = E.EgressMeter()
+    meter.configure(None, budget_mb=1500, pass_cap_mb=60)
+    meter.add("db", 2_500_000)
+    meter.add("r2", 9_000_000, billed=False)
+    monkeypatch.setattr(E, "METER", meter)
+    monkeypatch.setattr(I, "HANDLERS", {s: ok("have") for s in I.STEPS})
+    out = tmp_path / "s.md"
+    assert I.main(["--fast", "--summary", str(out)], settings=ALL, parts=FakeParts()) == 0
+    text = out.read_text()
+    assert "Read from Supabase: 2.5 MB database, 0.0 MB storage (from R2, not billed: 9.0 MB)" in text
+    assert "this run 2.5 of 60 MB" in text and "this month 2 of 1500 MB" in text

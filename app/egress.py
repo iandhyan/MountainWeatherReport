@@ -3,6 +3,8 @@ the big reads once the month (or the day) has used it up, so a free plan's egres
 
     SNOW_EGRESS_BUDGET_MB   megabytes the web tier may read from Supabase per calendar month (default 2500; 0 = no limit)
     SNOW_EGRESS_DAY_FRACTION  the share of that budget one day may use (default 0.05, so a bad day cannot spend the month)
+    SNOW_EGRESS_PASS_CAP_MB   megabytes one process may read (0 = no cap): the data job sets it per run (60 by default, or what a
+                              manual run asks for), so a single pass can never spend more than that whatever goes wrong
 
 Only reads that move real data are checked (`check()`: run payloads, Storage files). Small metadata queries are counted but never
 refused, so the site keeps answering from what it already holds while reads are paused. The counter is saved to a small JSON file
@@ -33,7 +35,9 @@ class EgressMeter:
         self.path: Path | None = None
         self.budget_mb = 0.0
         self.day_fraction = 0.05
+        self.pass_cap_mb = 0.0
         self.boot = {"db": 0, "storage": 0}
+        self._boot_billed = 0
         self._month = ""
         self._month_bytes = 0
         self._day = ""
@@ -41,10 +45,11 @@ class EgressMeter:
         self._saved = 0.0
 
     # ---- setup ----
-    def configure(self, path=None, budget_mb: float = 0.0, day_fraction: float = 0.05) -> None:
+    def configure(self, path=None, budget_mb: float = 0.0, day_fraction: float = 0.05, pass_cap_mb: float = 0.0) -> None:
         with self._lock:
             self.path = Path(path) if path else None
             self.budget_mb, self.day_fraction = max(float(budget_mb), 0.0), day_fraction
+            self.pass_cap_mb = max(float(pass_cap_mb), 0.0)
             if self.path is not None:
                 try:
                     saved = json.loads(self.path.read_text(encoding="utf-8"))
@@ -72,6 +77,7 @@ class EgressMeter:
             self.boot[kind] = self.boot.get(kind, 0) + nbytes
             if not billed:
                 return
+            self._boot_billed += nbytes
             self._month_bytes += nbytes
             self._day_bytes += nbytes
             self._save_locked()
@@ -96,6 +102,8 @@ class EgressMeter:
     # ---- the budget ----
     def paused(self) -> str | None:
         """Why reads are paused, or None."""
+        if self.pass_cap_mb > 0 and self._boot_billed >= self.pass_cap_mb * MB:
+            return f"this run's read cap of {self.pass_cap_mb:.0f} MB used"
         if self.budget_mb <= 0:
             return None
         with self._lock:
@@ -115,6 +123,7 @@ class EgressMeter:
         with self._lock:
             self._roll()
             return {"since_boot_mb": {k: round(v / MB, 2) for k, v in self.boot.items()},
+                    "billed_since_boot_mb": round(self._boot_billed / MB, 2), "pass_cap_mb": self.pass_cap_mb,
                     "month_mb": round(self._month_bytes / MB, 2), "day_mb": round(self._day_bytes / MB, 2),
                     "budget_mb": self.budget_mb, "day_budget_mb": round(self.budget_mb * self.day_fraction, 1)}
 
