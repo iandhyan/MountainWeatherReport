@@ -150,6 +150,11 @@ class Ingestor:
             store_run(self.archive, model_id, rid.key, rid.init_utc, got)
         except Exception as e:
             self.derive_error = f"{type(e).__name__}: {e}"
+        try:                                       # the storm-scenario documents of the Models tab (app/scenarios.py); same promise
+            from .scenarios import store_run as store_scenarios
+            store_scenarios(self.archive, model_id, rid.key, rid.init_utc, got)
+        except Exception as e:
+            self.derive_error = f"scenarios: {type(e).__name__}: {e}"
 
     def _fetch_chunk(self, chunk: list[dict], model: dict) -> dict[str, dict]:
         label = f'{model["name"]} x{len(chunk)}'

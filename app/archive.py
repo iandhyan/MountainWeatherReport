@@ -521,6 +521,25 @@ class ArchiveBase:
         self._w("INSERT INTO kv (key, value, ts) VALUES (?,?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value, ts=excluded.ts",
                 (key, json.dumps(value), time.time()))
 
+    def kv_get_many(self, keys) -> dict:
+        """{key: value} for the keys that exist, in one query."""
+        keys = sorted(set(keys))
+        if not keys:
+            return {}
+        rows = self._q(f"SELECT key, value FROM kv WHERE key IN ({','.join('?' * len(keys))})", tuple(keys))
+        return {k: json.loads(v) for k, v in rows}
+
+    def kv_set_many(self, items: dict) -> int:
+        """Overwrite several keys in one transaction ({key: value})."""
+        if not items:
+            return 0
+        sql = "INSERT INTO kv (key, value, ts) VALUES (?,?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value, ts=excluded.ts"
+        now = time.time()
+        with self._tx() as run:
+            for k, v in items.items():
+                run(sql, (k, json.dumps(v, separators=(",", ":")), now))
+        return len(items)
+
     def kv_put_once(self, key: str, value) -> None:
         self._w("INSERT INTO kv (key, value, ts) VALUES (?,?,?) ON CONFLICT DO NOTHING", (key, json.dumps(value), time.time()))
 

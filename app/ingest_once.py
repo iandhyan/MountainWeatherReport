@@ -137,11 +137,15 @@ def step_derive(p: Parts, force: bool = False):
     so this only does something for runs stored before the table existed or by a pass that failed half way."""
     from . import derive
     from .ingest import MODELS
+    from . import scenarios
     out = derive.fill_missing(p.archive, MODELS)
     err = getattr(p._made.get("ingestor"), "derive_error", None)
     if err:
         return "error", f"while storing a new run: {err}"
-    return ("stored" if out["rows"] else "have"), (f"{out['rows']} rows for {out['runs']} runs" if out["rows"] else "up to date")
+    scen = scenarios.repair(p.archive)            # the Models tab's storm-scenario documents of the newest runs, when missing or out of date
+    if not out["rows"] and not scen["docs"]:
+        return "have", "up to date"
+    return "stored", f"{out['rows']} rows for {out['runs']} runs; {scen['docs']} scenario documents"
 
 
 def step_aggregate(p: Parts, force: bool = False):

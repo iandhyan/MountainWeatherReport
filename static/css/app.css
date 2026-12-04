@@ -15,6 +15,8 @@
   --ink: #16302B; --ink-2: #3A4F4B; --muted: #566866;
   --grid: #CDD3E3; --axis: #AAB4CB; --hair: rgba(22, 48, 43, .2);
   --amt: #00937F;          /* amount of snow */
+  /* one hue per model, in the order of META.models (IFS, GFS, AIFS, GEM, AIGEFS, WN2); used only by the Models tab's scenario lines */
+  --m1: #2a78d6; --m2: #eb6834; --m3: #1baf7a; --m4: #eda100; --m5: #e87ba4; --m6: #008300;
   --when: #D1530A;         /* timing */
   --cell0: #E1E5F1;
   --r0: #D6EEE8; --r1: #A9DDD2; --r2: #6EC5B5; --r3: #2FA896; --r4: #11806F; --r5: #0A5A50; --r6: #05342F;
@@ -201,6 +203,15 @@ td a { color: inherit; text-decoration: none; font-weight: 600; } td a:hover { t
 .key-wash { width: 14px; height: 10px; border-radius: var(--radius-sm); opacity: .25; }
 .key-hatch { width: 16px; height: 12px; border: 1px solid var(--muted); background: repeating-linear-gradient(45deg, var(--muted) 0 1px, transparent 1px 4px); }
 
+.scen-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 8px; }
+.scen-chips { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 8px; }
+.scen-chip { display: inline-flex; align-items: center; gap: 0; height: 28px; padding: 0 10px; border: 1px solid var(--hair); border-radius: var(--radius); background: var(--page); color: var(--ink-2); font-size: var(--fs-2); cursor: pointer; white-space: nowrap; }
+.scen-chip .key-line { width: 18px; margin-right: 8px; }
+.scen-chip .muted { margin-left: 8px; }
+.scen-chip:hover { background: var(--band); }
+.scen-m { transition: opacity .12s; }
+.scen-dim { opacity: .15; }
+.scen-chip[aria-pressed="true"] { background: var(--band); border-color: var(--ink-2); color: var(--ink); }
 #tip { position: fixed; z-index: 2000; pointer-events: none; max-width: 300px; background: var(--page); color: var(--ink); border: 1px solid var(--hair); border-radius: var(--radius); padding: 8px 10px; font-size: var(--fs-3); line-height: 1.4; box-shadow: 0 6px 18px rgba(0, 0, 0, .14); opacity: 0; transition: opacity .08s; }
 #tip.on { opacity: 1; }
 #tip .t { font-weight: 600; margin-bottom: 3px; }

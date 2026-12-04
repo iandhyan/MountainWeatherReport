@@ -88,9 +88,13 @@ start({
     else if (tab === 'hrrr') await drawHrrrTab(host);
     else if (tab === 'hourly') await drawHourlyTab(host);
     else if (tab === 'models') {
-      const md = await api('/api/models/' + RID, { start: S.start, end: S.end, threshold: S.T, tt: S.TT, orog: S.orog, level: S.level });
+      // the scenario lines (stored by the data job, one answer for every level and multiplier) and the ranked list below them
+      const [sc, md] = await Promise.all([api('/api/scenarios/' + RID), api('/api/models/' + RID, { start: S.start, end: S.end, threshold: S.T, tt: S.TT, orog: S.orog, level: S.level })]);
       if (stale(my)) return;
-      drawModels(host, md);
+      const lines = h('div'), rank = h('div');
+      clear(host).append(h('h3', { style: 'margin-bottom:6px' }, 'Snow by model, 6 hour steps'), lines, h('h3', { style: 'margin:18px 0 6px' }, 'Window total by model'), rank);
+      drawScenarios(lines, sc);
+      drawModels(rank, md);
     } else if (tab === 'observed') await drawObservedTab(host);
     else await drawChanges(host, r.name);
   },

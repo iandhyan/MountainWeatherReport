@@ -24,7 +24,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import aggregate, answers, derive, geo, hourly, metrics, rollup, stats, verify
+from . import aggregate, answers, derive, geo, hourly, metrics, rollup, scenarios, stats, verify
 from .archive import open_archive
 from .egress import METER as EGRESS, EgressPaused
 from .blobstore import open_store
@@ -86,6 +86,7 @@ def housekeeping() -> None:
     try:
         derive.fill_missing(archive, MODELS)                 # runs stored before the derived rows existed (new runs get theirs when fetched)
         aggregate.run(archive, hist)                         # the default answers and the audit for the newest runs (the data job does this on a hosted site)
+        scenarios.repair(archive)                            # the Models tab's storm scenarios of the newest runs, when missing
     except Exception:
         pass
     try:
@@ -520,6 +521,42 @@ def models_one(rid: str, start: int = Query(1, ge=1, le=N_DAYS), end: int = Quer
     return {"resort": rid, "models": out, "groups": groups,
             "all": {"total": allv["total"], "p_total_ge": allv["p_total_ge"], "members": allv["n_members"]},
             "start": allv["start"], "end": allv["end"]}
+
+
+@app.get("/api/scenarios/{rid}")
+@by_dataset
+def scenarios_one(rid: str):
+    """Each model's newest run as running totals of snow in 6 hour steps, its members grouped into storm scenarios (app/scenarios.py).
+    One answer for every elevation level; the page scales it by the orographic multiplier, so no setting changes the cache key. The
+    documents are the ones the data job stored; any that is missing or out of date is built from the stored payload of this resort."""
+    d = ds()
+    if rid not in BY_ID or rid not in d.locs:
+        raise HTTPException(404, "unknown resort")
+    runs = {m: i["key"] for m, i in d.runs.items()}
+    try:
+        got = scenarios.lookup(archive, runs, rid)
+    except Exception:                                        # no kv table yet, a paused read: build them instead
+        got = {}
+    built = {}
+    missing = [k for k, m in enumerate(MODELS) if m["id"] in runs and m["id"] not in got]
+    if missing:
+        rd = svc.hourly_detail(rid)
+        if rd is not None and rd.times is not None:
+            for k in missing:
+                rows = np.flatnonzero(rd.model_idx == k)
+                live = np.flatnonzero(np.isfinite(rd.precip_h[rows]).any(axis=0)) if len(rows) else []
+                if len(live):                                # the shared hour axis starts where the earliest model does
+                    doc = scenarios.from_arrays(rd.times[live[0]:], rd.precip_h[rows][:, live[0]:], rd.temp_h[rows][:, live[0]:], LOC_BY_ID[rid])
+                    if doc:
+                        built[MODELS[k]["id"]] = doc
+    out = []
+    for m in MODELS:
+        doc = got.get(m["id"]) or built.get(m["id"])
+        if not doc:
+            continue
+        out.append({"id": m["id"], "name": m["name"], "short": m["short"], "ai": m["id"] in AI_MODELS, "run": runs[m["id"]],
+                    "init_utc": d.runs[m["id"]].get("init_utc"), "source": "stored" if m["id"] in got else "computed", **doc})
+    return {"resort": rid, "step_h": scenarios.STEP_H, "models": out}
 
 
 @app.get("/api/field")

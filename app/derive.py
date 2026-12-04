@@ -56,6 +56,21 @@ class Derived:
         return int(next(iter(self.snow.values())).shape[0])
 
 
+def level_hourly(precip: np.ndarray, temp: np.ndarray, loc: dict) -> dict:
+    """{level: (eligible liquid, snow)}, both members x hours, for each elevation level `loc` has (orographic multiplier 1).
+    The one place the hourly snow of a point is worked out: `derive_point` sums it by day and half-day, `scenarios` by 6 hours."""
+    z_mid = loc["elev_m"]
+    zs = {"base": loc.get("base_m"), "mid": z_mid, "top": loc.get("top_m")}
+    out = {}
+    for lv, z in zs.items():
+        if z is None:
+            continue
+        t_lv = temp if lv == "mid" else stats.temp_at(temp, z_mid, z)
+        e_h = stats.hourly_eligible_liquid(precip, t_lv)
+        out[lv] = (e_h, e_h * stats.snow_ratio(t_lv))
+    return out
+
+
 def derive_point(payload: dict, loc: dict, full: bool = True) -> Derived:
     """All derived arrays of one payload for the location `loc` (its elevations). The same formulas as `service.assemble`.
     `full=False` works out only the snow arrays (`extra` is None), which is all the history views read and about a fifth of the work:
@@ -66,14 +81,8 @@ def derive_point(payload: dict, loc: dict, full: bool = True) -> Derived:
     didx_p, didx_t = stats.day_index(times, dates, 1), stats.day_index(times, dates, 0)
     sidx = stats.half_day_index(times, dates)
     z_mid = loc["elev_m"]
-    zs = {"base": loc.get("base_m"), "mid": z_mid, "top": loc.get("top_m")}
     snow, extra = {}, {}
-    for lv, z in zs.items():
-        if z is None:
-            continue
-        t_lv = temp if lv == "mid" else stats.temp_at(temp, z_mid, z)
-        e_h = stats.hourly_eligible_liquid(precip, t_lv)
-        snow_h = e_h * stats.snow_ratio(t_lv)
+    for lv, (e_h, snow_h) in level_hourly(precip, temp, loc).items():
         snow[lv] = stats.daily_sum(snow_h, didx_p, N_DAYS, 23)
         if full:
             extra["elig." + lv] = stats.daily_sum(e_h, didx_p, N_DAYS, 23)
