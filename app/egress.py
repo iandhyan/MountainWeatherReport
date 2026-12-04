@@ -62,12 +62,16 @@ class EgressMeter:
         if day != self._day:
             self._day, self._day_bytes = day, 0
 
-    def add(self, kind: str, nbytes: int) -> None:
+    def add(self, kind: str, nbytes: int, billed: bool = True) -> None:
+        """Count `nbytes` read as `kind`. `billed=False` (Cloudflare R2, which has no egress fee) shows in the since-boot numbers
+        but never spends the Supabase budget."""
         if nbytes <= 0:
             return
         with self._lock:
             self._roll()
             self.boot[kind] = self.boot.get(kind, 0) + nbytes
+            if not billed:
+                return
             self._month_bytes += nbytes
             self._day_bytes += nbytes
             self._save_locked()

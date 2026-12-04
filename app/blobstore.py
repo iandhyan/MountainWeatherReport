@@ -1,25 +1,31 @@
 """Where the bulky generated files live: radar PNG frames and GEFS pressure-pattern cycles.
 
     LocalStore     a directory on disk (the default; today's layout: radar_cache/, data/pattern/)
-    SupabaseStore  a Supabase Storage bucket, over its REST API (plain `requests`, no extra SDK)
+    R2Store        a Cloudflare R2 bucket (S3 API, signed with SigV4 here; plain `requests`, no SDK). R2 charges nothing for
+                   egress, so this is the hosted default: the files are big and Supabase's free plan allows 5 GB of egress a month
+    SupabaseStore  a Supabase Storage bucket, over its REST API (plain `requests`, no extra SDK). Still works; superseded by R2
 
 A store holds flat object names under one namespace ("radar" or "pattern"); in a bucket the namespace is a folder prefix.
 The hosted setup splits who may do what:
-  * the ingest job holds the service key: it can put / list / delete;
-  * the web tier holds no key: it only GETs from the bucket's public URL, so it can read a bucket it cannot list.
-    That is why readers find the newest object through a small pointer file (pattern/latest.json, radar/manifest.json)
-    instead of listing.
+  * the ingest job holds a write key (R2: an Object Read & Write token; Supabase: the service key): it can put / list / delete;
+  * the web tier holds a read-only key (R2: an Object Read token) or none (Supabase: the public URL). It downloads each file
+    once onto its volume (`CachedStore`) and serves it from there.
+    Readers find the newest object through a small pointer file (pattern/latest.json, radar/manifest.json) instead of listing.
 Stale objects are deleted by the writer. Object names embed their content identity (model, run, grid), so a name's bytes
 never change and can be cached forever.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 import re
 import tempfile
 import threading
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -117,6 +123,15 @@ class LocalStore(BlobStore):
             return None
 
 
+def _retrying_session(backoff: float = 1.0) -> requests.Session:
+    session = requests.Session()
+    retry = Retry(total=3, backoff_factor=backoff, status_forcelist=(429, 500, 502, 503, 504),
+                  allowed_methods=None, respect_retry_after_header=True)
+    session.mount("https://", HTTPAdapter(max_retries=retry, pool_maxsize=16))
+    session.mount("http://", HTTPAdapter(max_retries=retry, pool_maxsize=16))
+    return session
+
+
 class SupabaseStore(BlobStore):
     """Supabase Storage over REST. `key` (the service-role key) is needed to write, list or delete; reads of a public bucket
     need none. The key is only ever sent in request headers and never appears in an error message."""
@@ -127,13 +142,7 @@ class SupabaseStore(BlobStore):
             raise StoreError("SNOW_SUPABASE_URL is not set")
         self.base = url.rstrip("/") + "/storage/v1"
         self.bucket, self.prefix, self.key, self.timeout = bucket, prefix.strip("/"), key, timeout
-        if session is None:
-            session = requests.Session()
-            retry = Retry(total=3, backoff_factor=backoff, status_forcelist=(429, 500, 502, 503, 504),
-                          allowed_methods=None, respect_retry_after_header=True)
-            session.mount("https://", HTTPAdapter(max_retries=retry, pool_maxsize=16))
-            session.mount("http://", HTTPAdapter(max_retries=retry, pool_maxsize=16))
-        self._s = session
+        self._s = session or _retrying_session(backoff)
         self._lock = threading.Lock()
         self._etags: dict[str, tuple[str, bytes]] = {}       # object name -> (ETag, bytes) of the small files read so far
 
@@ -217,6 +226,136 @@ class SupabaseStore(BlobStore):
                 raise self._fail("delete", r)
 
 
+# ---------------------------------------------------------------------------- S3 / Cloudflare R2
+EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+_S3_NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
+
+
+def _uri(s: str, safe: str = "/") -> str:
+    """S3's URI encoding: every byte except A-Z a-z 0-9 - _ . ~ (and `safe`) as %XX."""
+    return quote(s, safe=safe + "-_.~")
+
+
+def canonical_query(params: dict[str, str]) -> str:
+    return "&".join(f"{_uri(k, '')}={_uri(v, '')}" for k, v in sorted(params.items()))
+
+
+def sigv4_headers(method: str, url: str, access_key: str, secret_key: str, region: str, payload_sha256: str,
+                  headers: dict[str, str] | None = None, now: datetime | None = None, service: str = "s3") -> dict[str, str]:
+    """AWS Signature Version 4 for one request -> the headers to send (the given ones, plus x-amz-date, x-amz-content-sha256 and
+    Authorization). Every given header is signed. `url` must already carry its query in canonical order (`canonical_query`)
+    and an encoded path, exactly as it is sent. https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-header-based-auth.html"""
+    now = now or datetime.now(timezone.utc)
+    amz_date, day = now.strftime("%Y%m%dT%H%M%SZ"), now.strftime("%Y%m%d")
+    parts = urlsplit(url)
+    out = {**(headers or {}), "x-amz-date": amz_date, "x-amz-content-sha256": payload_sha256}
+    signed = {"host": parts.netloc, **{k.lower(): " ".join(str(v).split()) for k, v in out.items()}}
+    names = sorted(signed)
+    canonical = "\n".join([method.upper(), parts.path or "/", parts.query,
+                           "".join(f"{n}:{signed[n]}\n" for n in names), ";".join(names), payload_sha256])
+    scope = f"{day}/{region}/{service}/aws4_request"
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    key = ("AWS4" + secret_key).encode()
+    for part in (day, region, service, "aws4_request"):
+        key = hmac.new(key, part.encode(), hashlib.sha256).digest()
+    sig = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
+    out["Authorization"] = f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={';'.join(names)}, Signature={sig}"
+    return out
+
+
+class R2Store(BlobStore):
+    """A Cloudflare R2 bucket (any S3-compatible store, path-style URLs) under one folder prefix. The keys are only ever sent as
+    a signature and never appear in an error message. The ingest job uses a read-write token, the web tier a read-only one.
+    Its downloads are counted by the read meter under "r2" but never against the Supabase egress budget: R2 has no egress fee."""
+
+    def __init__(self, endpoint: str, bucket: str, prefix: str, access_key: str, secret_key: str,
+                 session: requests.Session | None = None, timeout: float = 120, backoff: float = 1.0, region: str = "auto"):
+        if not (endpoint and bucket and access_key and secret_key):
+            raise StoreError("R2 storage needs SNOW_R2_ENDPOINT, SNOW_R2_ACCESS_KEY_ID and SNOW_R2_SECRET_ACCESS_KEY")
+        self.endpoint, self.bucket, self.prefix = endpoint.rstrip("/"), bucket, prefix.strip("/")
+        self._ak, self._sk, self.region, self.timeout = access_key, secret_key, region, timeout
+        self._s = session or _retrying_session(backoff)
+        self._etags: dict[str, tuple[str, bytes]] = {}       # object name -> (ETag, bytes) of the small files read so far
+
+    # -- helpers
+    def _key(self, name: str) -> str:
+        return f"{self.prefix}/{check_name(name)}" if self.prefix else check_name(name)
+
+    def _url(self, key: str = "", query: dict[str, str] | None = None) -> str:
+        url = f"{self.endpoint}/{_uri(self.bucket)}" + (f"/{_uri(key)}" if key else "")
+        return url + (f"?{canonical_query(query)}" if query else "")
+
+    def _call(self, method: str, url: str, body: bytes = b"", headers: dict[str, str] | None = None,
+              unsigned: dict[str, str] | None = None) -> requests.Response:
+        digest = hashlib.sha256(body).hexdigest() if body else EMPTY_SHA256
+        h = sigv4_headers(method, url, self._ak, self._sk, self.region, digest, headers)
+        return self._s.request(method, url, data=body or None, headers={**h, **(unsigned or {})}, timeout=self.timeout)
+
+    @staticmethod
+    def _fail(what: str, r: requests.Response) -> StoreError:
+        return StoreError(f"r2 {what} failed: HTTP {r.status_code} {r.text[:200]}")
+
+    # -- operations
+    def put(self, name, data, content_type="application/octet-stream", cache=None):
+        headers = {"Content-Type": content_type}
+        if cache:
+            headers["Cache-Control"] = cache
+        r = self._call("PUT", self._url(self._key(name)), bytes(data), headers)
+        if r.status_code >= 300:
+            raise self._fail(f"upload of {name}", r)
+
+    def get(self, name):
+        from .egress import METER
+        seen = self._etags.get(name)
+        unsigned = {"If-None-Match": seen[0]} if seen else None      # a file read before: ask only whether it changed
+        r = self._call("GET", self._url(self._key(name)), unsigned=unsigned)
+        if r.status_code == 304 and seen:
+            return seen[1]
+        if r.status_code == 404:
+            return None
+        if r.status_code >= 300:
+            raise self._fail(f"download of {name}", r)
+        METER.add("r2", len(r.content), billed=False)
+        etag = r.headers.get("ETag")
+        if etag and len(r.content) <= 1_000_000:             # remember small files (the pointers); the big immutable ones are cached on disk
+            self._etags[name] = (etag, r.content)
+        return r.content
+
+    def exists(self, name):
+        r = self._call("HEAD", self._url(self._key(name)))
+        if r.status_code == 200:
+            return True
+        if r.status_code == 404:
+            return False
+        raise self._fail(f"lookup of {name}", r)
+
+    def list(self):
+        pre = f"{self.prefix}/" if self.prefix else ""
+        out, token = [], None
+        while True:
+            q = {"list-type": "2", "prefix": pre}
+            if token:
+                q["continuation-token"] = token
+            r = self._call("GET", self._url(query=q))
+            if r.status_code >= 300:
+                raise self._fail("list", r)
+            root = ET.fromstring(r.content)
+            ns = _S3_NS if root.tag.startswith(_S3_NS) else ""
+            for c in root.findall(f"{ns}Contents"):
+                rest = (c.findtext(f"{ns}Key") or "")[len(pre):]
+                if rest and "/" not in rest:
+                    out.append(rest)
+            token = root.findtext(f"{ns}NextContinuationToken")
+            if (root.findtext(f"{ns}IsTruncated") or "").lower() != "true" or not token:
+                return sorted(out)
+
+    def delete(self, names):
+        for n in names:
+            r = self._call("DELETE", self._url(self._key(n)))
+            if r.status_code >= 300 and r.status_code != 404:
+                raise self._fail(f"delete of {n}", r)
+
+
 IMMUTABLE = re.compile(r"^(?:(?:hrrr|gfs)_\d{8}T\d{2}_f\d{3}_[0-9a-f]{6}\.png|gefs_\d+\.npz|clim500\.npz)$")
 
 
@@ -294,6 +433,14 @@ class CachedStore(BlobStore):
 
 def open_store(settings, namespace: str) -> BlobStore:
     """The store the settings ask for, for one namespace ("radar" or "pattern")."""
+    if settings.storage == "r2":
+        remote = R2Store(settings.r2_endpoint, settings.r2_bucket, namespace, settings.r2_access_key_id, settings.r2_secret_access_key)
+        if settings.role == "ingest":                      # the data job writes, lists and deletes; it serves nothing
+            return remote
+        # a process that serves pages: the bucket is private, so every file a browser asks for is downloaded once onto local disk
+        # (the Fly volume when SNOW_CACHE_DIR is set) and served from there
+        root = Path(getattr(settings, "cache_dir", "") or Path(tempfile.gettempdir()) / "snow-blobs")
+        return CachedStore(remote, root / namespace)
     if settings.storage == "supabase":
         remote = SupabaseStore(settings.supabase_url, settings.supabase_bucket, namespace, key=settings.supabase_key)
         cache_dir = getattr(settings, "cache_dir", "")

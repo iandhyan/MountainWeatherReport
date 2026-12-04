@@ -282,3 +282,14 @@ def test_the_radar_loads_only_nearby_frames_until_play_or_the_slider_is_used():
     assert "oninput = (e) => { warm();" in js and "$('#r-play').onclick = () => {\n    warm();" in js
     tail = js[js.index("radarShow(m.now_index);\n  ["):]
     assert "m.now_index - 1" in tail and "m.frames.forEach" not in tail.split("}\n\nstart(")[0]
+
+
+def test_unbilled_reads_are_shown_but_never_spend_the_budget():
+    """Cloudflare R2 has no egress fee: its downloads show in the since-boot numbers (and the ingest summary) but never pause reads."""
+    m = EgressMeter()
+    m.configure(None, budget_mb=1)
+    m.add("r2", 5_000_000, billed=False)
+    snap = m.snapshot()
+    assert snap["since_boot_mb"]["r2"] == 5.0 and snap["month_mb"] == snap["day_mb"] == 0 and m.paused() is None
+    m.add("storage", 1_000_000)
+    assert m.paused()

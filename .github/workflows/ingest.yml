@@ -1,20 +1,23 @@
 name: ingest
 
-# The data job for the hosted site: new forecast runs, HRRR, SNOTEL, radar frames, daily rollups, pruning. Every 2 hours: HRRR and the
+# The data job for the hosted site: new forecast runs, HRRR, SNOTEL, radar frames, daily rollups, pruning. Every 3 hours: HRRR and the
 # radar change only at the 00/06/12/18Z runs, and each pass costs database reads (the free plan allows 5 GB of egress a month).
+# (GitHub also drops scheduled runs when it is busy; in practice this ran 1-4 times a day at a 2-hour schedule.)
 # One pass, then exit (see `python -m app.ingest_once --help`). Running it twice in a row does almost nothing.
+# Radar frames go to a Cloudflare R2 bucket (no egress fee), not to Supabase Storage.
 #
 # It only runs where you switch it on, so a fork of this repo never starts fetching data or touching your database:
 #   Settings -> Secrets and variables -> Actions
 #     Variables:  SNOW_INGEST_ENABLED = true        SNOW_SUPABASE_URL = https://<project>.supabase.co
-#                 (optional) SNOW_CONTACT, SNOW_RETENTION_DAYS, SNOW_ROLLUP_DAYS, SNOW_PATTERN_KEEP
+#                 SNOW_R2_ENDPOINT = https://<account id>.r2.cloudflarestorage.com
+#                 (optional) SNOW_R2_BUCKET (snow-blobs), SNOW_CONTACT, SNOW_RETENTION_DAYS, SNOW_ROLLUP_DAYS, SNOW_PATTERN_KEEP
 #     Secrets:    SNOW_DB_URL        the snow_ingest role's pooler connection string (from `python -m app.db_schema --set-passwords`)
-#                 SNOW_SUPABASE_KEY  the service_role key (Project settings -> API)
+#                 SNOW_R2_ACCESS_KEY_ID / SNOW_R2_SECRET_ACCESS_KEY   an R2 API token with Object Read & Write on that bucket only
 # Secrets live encrypted in the repository settings, are masked in logs and are not given to pull requests from forks.
 # They reach the job only through `env:` below, never through a shell line.
 on:
   schedule:
-    - cron: "20 */2 * * *"
+    - cron: "20 */3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -34,9 +37,12 @@ jobs:
       SNOW_ROLE: ingest
       SNOW_DB_URL: ${{ secrets.SNOW_DB_URL }}
       SNOW_DB_SCHEMA: snow
-      SNOW_STORAGE: supabase
+      SNOW_STORAGE: r2
       SNOW_SUPABASE_URL: ${{ vars.SNOW_SUPABASE_URL }}
-      SNOW_SUPABASE_KEY: ${{ secrets.SNOW_SUPABASE_KEY }}
+      SNOW_R2_ENDPOINT: ${{ vars.SNOW_R2_ENDPOINT }}
+      SNOW_R2_BUCKET: ${{ vars.SNOW_R2_BUCKET || 'snow-blobs' }}
+      SNOW_R2_ACCESS_KEY_ID: ${{ secrets.SNOW_R2_ACCESS_KEY_ID }}
+      SNOW_R2_SECRET_ACCESS_KEY: ${{ secrets.SNOW_R2_SECRET_ACCESS_KEY }}
       SNOW_CONTACT: ${{ vars.SNOW_CONTACT }}
       SNOW_RETENTION_DAYS: ${{ vars.SNOW_RETENTION_DAYS || '14' }}
       SNOW_ROLLUP_DAYS: ${{ vars.SNOW_ROLLUP_DAYS || '92' }}

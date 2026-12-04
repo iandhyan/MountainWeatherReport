@@ -67,21 +67,36 @@ def test_data_jobs_cannot_overlap_and_cannot_run_forever(name):
 def test_pattern_job_gets_no_database_credentials():
     text = (WF / "pattern.yml").read_text(encoding="utf-8")
     assert "SNOW_DB_URL" not in text and "SNOW_DB_" not in text
-    assert "SNOW_SUPABASE_KEY" in text and "--only pattern" in text
+    assert "--only pattern" in text
+    env = load("pattern.yml")["jobs"]["pattern"]["env"]
+    assert env["SNOW_STORAGE"] == "r2" and env["SNOW_R2_SECRET_ACCESS_KEY"] == "${{ secrets.SNOW_R2_SECRET_ACCESS_KEY }}"
+
+
+@pytest.mark.parametrize("name", ["ingest.yml", "pattern.yml"])
+def test_data_jobs_write_files_to_r2_and_no_longer_get_the_supabase_service_key(name):
+    """The files moved to R2 (no egress fee), so nothing needs the all-powerful Supabase service-role key any more."""
+    text = (WF / name).read_text(encoding="utf-8")
+    assert "secrets.SNOW_SUPABASE_KEY" not in text
+    env = load(name)["jobs"][name.split(".")[0]]["env"]
+    assert env["SNOW_R2_ENDPOINT"] == "${{ vars.SNOW_R2_ENDPOINT }}"                   # an address, not a secret
+    assert env["SNOW_R2_ACCESS_KEY_ID"] == "${{ secrets.SNOW_R2_ACCESS_KEY_ID }}"
 
 
 def test_ingest_job_configuration():
     env = load("ingest.yml")["jobs"]["ingest"]["env"]
-    assert env["SNOW_ROLE"] == "ingest" and env["SNOW_STORAGE"] == "supabase" and env["SNOW_DB_SCHEMA"] == "snow"
-    assert env["SNOW_DB_URL"] == "${{ secrets.SNOW_DB_URL }}" and env["SNOW_SUPABASE_KEY"] == "${{ secrets.SNOW_SUPABASE_KEY }}"
+    assert env["SNOW_ROLE"] == "ingest" and env["SNOW_STORAGE"] == "r2" and env["SNOW_DB_SCHEMA"] == "snow"
+    assert env["SNOW_DB_URL"] == "${{ secrets.SNOW_DB_URL }}" and "SNOW_SUPABASE_KEY" not in env
     assert env["SNOW_SUPABASE_URL"] == "${{ vars.SNOW_SUPABASE_URL }}"              # the project URL is not a secret
     run = " ".join(s.get("run", "") for s in steps_of(load("ingest.yml")))
     assert "app.ingest_once --fast --lenient" in run and '"$GITHUB_STEP_SUMMARY"' in run
 
 
 def test_cron_cadence():
+    """Each pass costs database reads (Supabase's free plan: 5 GB of egress a month): every 3 hours for the data job, and the
+    pattern twice a day (the 00Z and 12Z GEFS cycles)."""
     cron = lambda n: load(n)["on"]["schedule"][0]["cron"]
-    assert cron("ingest.yml") == "20 */2 * * *" and cron("pattern.yml").split()[1] == "*/3"
+    assert cron("ingest.yml") == "20 */3 * * *" and cron("pattern.yml") == "40 6,18 * * *"
+    assert len(load("ingest.yml")["on"]["schedule"]) == len(load("pattern.yml")["on"]["schedule"]) == 1
     assert cron("keepalive.yml").split()[2:] == ["1", "*", "*"]                      # monthly
 
 

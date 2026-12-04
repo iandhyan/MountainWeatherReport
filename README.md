@@ -43,7 +43,9 @@ Settings are environment variables, or a `.env` file in the repository root (cop
 | `SNOW_ARCHIVE` | SQLite archive path (default `data/archive.db`) |
 | `SNOW_DB_URL`, `SNOW_DB_SCHEMA` | keep the archive in Postgres (e.g. Supabase, pooler string) instead of SQLite; the schema is `snow` on Supabase |
 | `SNOW_RETENTION_DAYS`, `SNOW_ROLLUP_DAYS` | prune stored runs / daily rollups older than this (default 0 = keep everything; the newest run of each model is never pruned) |
-| `SNOW_STORAGE` | `local` (default: `radar_cache/`, `data/pattern/`) or `supabase` (a Storage bucket) for radar frames and pattern cycles |
+| `SNOW_STORAGE` | `local` (default: `radar_cache/`, `data/pattern/`), `r2` (a Cloudflare R2 bucket: no egress fee, the hosted choice) or `supabase` (a Storage bucket) for radar frames and pattern cycles |
+| `SNOW_R2_ENDPOINT`, `SNOW_R2_BUCKET` | `https://<account id>.r2.cloudflarestorage.com` and the bucket (default `snow-blobs`, private) |
+| `SNOW_R2_ACCESS_KEY_ID`, `SNOW_R2_SECRET_ACCESS_KEY` | an R2 API token: Object Read & Write for the job that writes, Object Read only for a web host. Secret |
 | `SNOW_SUPABASE_URL`, `SNOW_SUPABASE_BUCKET` | the project URL and a **public-read** bucket (default `snow-public`) |
 | `SNOW_SUPABASE_KEY` | the service-role key. Only the job that writes needs it; never put it on a web host, in a browser or in git |
 | `SNOW_PATTERN_KEEP` | GEFS pattern cycles kept in storage (default 6; 2 suffices for a hosted site) |

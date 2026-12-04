@@ -1,7 +1,8 @@
 # Fly.io config for the hosted web tier. Deploy steps: docs/deploy-fly.md
 #
 # This file is generic and contains no secrets. Everything project-specific is set with `fly secrets set` (database URL,
-# Supabase URL, contact) so the repository can stay public.
+# Supabase URL, R2 endpoint and read-only token, contact) so the repository can stay public. Keep `app` as CHANGE-ME in git and
+# deploy with `fly deploy -a <your app name>`.
 
 app = "CHANGE-ME"                  # `fly launch --no-deploy --copy-config` offers to pick a free name and writes it here
 primary_region = "iad"             # choose the region closest to your Supabase project (`fly platform regions`)
@@ -13,14 +14,21 @@ primary_region = "iad"             # choose the region closest to your Supabase 
 [env]
   SNOW_ROLE = "web"                # serve only; the GitHub Actions job ingests. Also switches on the rate limit and trimmed status
   SNOW_DB_SCHEMA = "snow"
-  SNOW_STORAGE = "supabase"
+  SNOW_STORAGE = "r2"              # radar frames and pattern cycles: a Cloudflare R2 bucket (no egress fee), read-only token
+  SNOW_CACHE_DIR = "/data"         # the volume below: payloads and files read once are kept here across stops and restarts
   PORT = "8080"
+
+# `fly volumes create snow_cache --size 1 --region iad`. A volume belongs to one machine, so run one (`fly scale count 1`).
+[mounts]
+  source = "snow_cache"
+  destination = "/data"
+  initial_size = "1gb"
 
 [http_service]
   internal_port = 8080
   force_https = true
   # Cost: a stopped machine is not billed for CPU/RAM. The site wakes on the first visit (about 10-20 s while the
-  # forecast dataset loads). For an always-warm site set min_machines_running = 1 (about $3-4 a month for this size).
+  # forecast dataset loads). For an always-warm site set min_machines_running = 1 (about $4 a month for this size).
   auto_stop_machines = "stop"
   auto_start_machines = true
   min_machines_running = 0

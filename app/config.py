@@ -10,7 +10,11 @@ Defaults reproduce the original single-process, local behaviour, so a plain `uvi
     SNOW_ARCHIVE   path of the SQLite archive (default data/archive.db)
     SNOW_DB_URL    postgresql://... to use Postgres (e.g. Supabase) instead of SQLite; SNOW_DB_SCHEMA picks a schema
     SNOW_RETENTION_DAYS / SNOW_ROLLUP_DAYS   prune old runs / old daily rollups after this many days (0 = keep forever)
-    SNOW_STORAGE   local (default) | supabase: where radar frames and GEFS pattern cycles live
+    SNOW_STORAGE   local (default) | r2 | supabase: where radar frames and GEFS pattern cycles live. r2 (Cloudflare R2) is the hosted
+                   choice: it has no egress fee, and these files were most of the Supabase egress
+    SNOW_R2_ENDPOINT / SNOW_R2_BUCKET   https://<account id>.r2.cloudflarestorage.com and the bucket (default snow-blobs)
+    SNOW_R2_ACCESS_KEY_ID / SNOW_R2_SECRET_ACCESS_KEY   (SECRET) an R2 API token: Object Read & Write for the ingest job,
+                   Object Read only for the web tier
     SNOW_SUPABASE_URL / SNOW_SUPABASE_BUCKET / SNOW_SUPABASE_KEY   the project URL, a public-read bucket (default snow-public),
                    and the service-role key (only the ingest job needs it; never put it in the web tier or the repo)
     SNOW_PATTERN_KEEP   GEFS pattern cycles to keep in storage (default 6)
@@ -38,7 +42,7 @@ Defaults reproduce the original single-process, local behaviour, so a plain `uvi
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -98,7 +102,11 @@ class Settings:
     db_schema: str = ""          # optional Postgres schema (search_path); empty = the database default
     retention_days: float = 0    # prune forecast runs older than this (0 = keep everything)
     rollup_days: float = 0       # prune daily rollups older than this (0 = keep everything)
-    storage: str = "local"       # where radar frames and pattern cycles live: local | supabase
+    storage: str = "local"       # where radar frames and pattern cycles live: local | r2 | supabase
+    r2_endpoint: str = ""        # https://<account id>.r2.cloudflarestorage.com
+    r2_bucket: str = "snow-blobs"
+    r2_access_key_id: str = field(default="", repr=False)       # (SECRET) an R2 API token's key id: read-write for the ingest job, read-only for the web tier
+    r2_secret_access_key: str = field(default="", repr=False)   # (SECRET)
     supabase_url: str = ""       # https://<project>.supabase.co
     supabase_key: str = ""       # service-role key: only the ingest job sets it (SECRET); the web tier reads the public bucket
     supabase_bucket: str = "snow-public"
@@ -126,8 +134,13 @@ class Settings:
         if role not in ("all", "web", "ingest"):
             raise ValueError(f"SNOW_ROLE must be all, web or ingest (got {role!r})")
         storage = env.get("SNOW_STORAGE", "local").strip().lower() or "local"
-        if storage not in ("local", "supabase"):
-            raise ValueError(f"SNOW_STORAGE must be local or supabase (got {storage!r})")
+        if storage not in ("local", "r2", "supabase"):
+            raise ValueError(f"SNOW_STORAGE must be local, r2 or supabase (got {storage!r})")
+        r2 = {k: env.get(f"SNOW_R2_{k.upper()}", "").strip() for k in ("endpoint", "bucket", "access_key_id", "secret_access_key")}
+        if storage == "r2":
+            missing = [f"SNOW_R2_{k.upper()}" for k in ("endpoint", "access_key_id", "secret_access_key") if not r2[k]]
+            if missing:
+                raise ValueError(f"SNOW_STORAGE=r2 needs {', '.join(missing)}")
         supabase_url = env.get("SNOW_SUPABASE_URL", "").strip().rstrip("/")
         if storage == "supabase" and not supabase_url:
             raise ValueError("SNOW_STORAGE=supabase needs SNOW_SUPABASE_URL")
@@ -154,6 +167,10 @@ class Settings:
             retention_days=_days(env, "SNOW_RETENTION_DAYS"),
             rollup_days=_days(env, "SNOW_ROLLUP_DAYS"),
             storage=storage,
+            r2_endpoint=r2["endpoint"].rstrip("/"),
+            r2_bucket=r2["bucket"] or "snow-blobs",
+            r2_access_key_id=r2["access_key_id"],
+            r2_secret_access_key=r2["secret_access_key"],
             supabase_url=supabase_url,
             supabase_key=env.get("SNOW_SUPABASE_KEY", "").strip(),
             supabase_bucket=env.get("SNOW_SUPABASE_BUCKET", "").strip() or "snow-public",

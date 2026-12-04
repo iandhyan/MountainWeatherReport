@@ -1,18 +1,19 @@
 # Deploying the website on Fly.io
 
-The hosted site is two independent pieces: a **data job** that fills a Supabase project (GitHub Actions, see [`../supabase/README.md`](../supabase/README.md)) and a **read-only website** that serves it. This page deploys the website: one small Fly.io machine built from the `web` target of the [`Dockerfile`](../Dockerfile).
+The hosted site is two independent pieces: a **data job** that fills a Supabase project and a Cloudflare R2 bucket (GitHub Actions, see [`../supabase/README.md`](../supabase/README.md)) and a **read-only website** that serves it. This page deploys the website: one small Fly.io machine built from the `web` target of the [`Dockerfile`](../Dockerfile).
 
-Do the Supabase steps first (project, schema, roles, GitHub secrets, a first successful `ingest` run). The website then needs only two things from them: the **`web_ro` connection string** and the **project URL**. It must not get the service-role key.
+Do the Supabase steps first (project, schema, roles, GitHub secrets, a first successful `ingest` run). The website then needs the **`web_ro` connection string**, the **project URL**, and the R2 **endpoint** plus a **read-only R2 token** (R2 -> Manage API tokens -> Object Read only, scoped to the bucket). It must not get the service-role key or the R2 write token.
 
 ## 1. One-time setup
 
-Install [flyctl](https://fly.io/docs/flyctl/install/) and sign in (`fly auth login`; Fly asks for a card even for small machines). From the repository root:
+Install [flyctl](https://fly.io/docs/flyctl/install/) and sign in (`fly auth login`). Add a card under Billing: without one the account is a trial that stops machines when it ends. With a card on file the personal Free plan includes $5 of usage a month, which this site stays inside. From the repository root:
 
 ```bash
 fly launch --no-deploy --copy-config --name <your-app-name>
+fly volumes create snow_cache --size 1 --region iad      # the disk cache in fly.toml's [mounts]; same region as primary_region
 ```
 
-`--copy-config` keeps [`fly.toml`](../fly.toml) as it is (the app name is filled in; answer **no** to adding a Postgres or Redis, and no to deploying now). The region in `fly.toml` should be near your Supabase project; change `primary_region` if not (`fly platform regions`).
+`--copy-config` keeps [`fly.toml`](../fly.toml) as it is (answer **no** to adding a Postgres or Redis, and no to deploying now). It writes your app name into `fly.toml`; the committed file keeps `CHANGE-ME` (a test checks it), so either do not commit that line or put it back and always pass `-a <your-app-name>` to `fly` commands. The region in `fly.toml` should be near your Supabase project; change `primary_region` if not (`fly platform regions`).
 
 ## 2. Secrets
 
@@ -22,15 +23,18 @@ Everything project-specific is a Fly secret, so the repository stays generic and
 fly secrets set \
   SNOW_DB_URL='<the web_ro connection string>' \
   SNOW_SUPABASE_URL='https://<project-ref>.supabase.co' \
+  SNOW_R2_ENDPOINT='https://<account-id>.r2.cloudflarestorage.com' \
+  SNOW_R2_ACCESS_KEY_ID='<read-only token key id>' \
+  SNOW_R2_SECRET_ACCESS_KEY='<read-only token secret>' \
   SNOW_CONTACT='you@example.com'
 ```
 
-`fly.toml` already sets `SNOW_ROLE=web`, `SNOW_STORAGE=supabase` and `SNOW_DB_SCHEMA=snow`. Do **not** set `SNOW_SUPABASE_KEY` here: the web tier reads the public bucket and has no business writing to it. (`SNOW_ROLE=web` also turns on the trimmed `/api/status`, the rate limit and the closed refresh endpoints.)
+`fly.toml` already sets `SNOW_ROLE=web`, `SNOW_STORAGE=r2`, `SNOW_CACHE_DIR=/data` and `SNOW_DB_SCHEMA=snow`. Give the web tier the **read-only** R2 token, never the write token, and do **not** set `SNOW_SUPABASE_KEY` here. Each radar frame or pattern cycle is downloaded from R2 once onto the volume and served from there. (`SNOW_ROLE=web` also turns on the trimmed `/api/status`, the rate limit and the closed refresh endpoints.)
 
 ## 3. Deploy and check
 
 ```bash
-fly deploy
+fly deploy                  # or `fly deploy -a <your-app-name>` when fly.toml still says CHANGE-ME
 fly status
 curl https://<your-app-name>.fly.dev/healthz          # {"ok":true}
 curl https://<your-app-name>.fly.dev/api/status       # "ready": true once the dataset has loaded
@@ -48,7 +52,18 @@ Fly prints the DNS records to create at your registrar; HTTPS is automatic once 
 
 ## Cost
 
-The machine is a `shared-cpu-1x` with 512 MB. With `auto_stop_machines = "stop"` and `min_machines_running = 0` (as shipped) Fly stops it when nobody is visiting and starts it on the next request, and a stopped machine is not billed for CPU or RAM. The price is a cold start of roughly 10 to 20 seconds on the first visit after a quiet spell, while the forecast dataset loads from Postgres. For a site you want always warm, set `min_machines_running = 1`; that is roughly $3 to $4 a month at the time of writing (check [Fly's pricing](https://fly.io/docs/about/pricing/)). Supabase and GitHub Actions are free at this size, so the machine is essentially the whole bill.
+The machine is a `shared-cpu-1x` with 512 MB. With `auto_stop_machines = "stop"` and `min_machines_running = 0` (as shipped) Fly stops it when nobody is visiting and starts it on the next request, and a stopped machine is not billed for CPU or RAM. The price is a cold start of roughly 10 to 20 seconds on the first visit after a quiet spell, while the forecast dataset loads from Postgres. For a site you want always warm, set `min_machines_running = 1`; that is roughly $4 a month at the time of writing (check [Fly's pricing](https://fly.io/docs/about/pricing/)). Either way it fits in the $5 of monthly usage the Free plan includes once a card is on file.
+
+What the rest costs, estimated from measured sizes (December 2026):
+
+| Piece | Plan | Expected |
+|---|---|---|
+| Fly machine (stops when idle) and 1 GB volume | Free plan, card on file ($5 of usage a month included) | about $0.50-1 of usage, so $0 billed |
+| Cloudflare R2 (radar frames, pattern cycles: about 0.3 GB) | free tier (10 GB, 1M writes, 10M reads a month; no egress fee) | $0 |
+| Supabase database | free (500 MB, 5 GB egress a month) | $0; about 0.4-1 GB of egress a month, 1.5 GB in a bad one |
+| GitHub Actions | public repository | $0 |
+
+Supabase egress is the number to watch: the job summary of every `ingest` run prints "Read from Supabase" (expect 1-3 MB of database and no storage per pass), and `GET /api/metrics` shows the web tier's share. Supabase Pro ($25 a month, 250 GB egress) is the fallback if it is ever outgrown.
 
 ## Memory: measured, and what to do if it grows
 

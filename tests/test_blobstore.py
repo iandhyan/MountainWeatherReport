@@ -1,10 +1,14 @@
-"""Both stores honour one contract; the Supabase client is exercised over real HTTP against a local fake of its API."""
+"""Every store honours one contract; the Supabase and R2 clients are exercised over real HTTP against local fakes of their APIs."""
 import time
+from datetime import datetime, timezone
 
 import pytest
 
-from app.blobstore import LocalStore, StoreError, SupabaseStore, check_name, open_store
+from app.blobstore import (EMPTY_SHA256, CachedStore, LocalStore, R2Store, StoreError, SupabaseStore, check_name, open_store,
+                           sigv4_headers)
 from app.config import Settings
+from app.egress import EgressMeter
+from tests.fake_r2 import RO, RW, FakeR2
 from tests.fake_supabase import KEY, FakeSupabase
 
 
@@ -15,10 +19,23 @@ def fake():
     f.close()
 
 
-@pytest.fixture(params=["local", "supabase"])
-def store(request, tmp_path, fake):
+@pytest.fixture
+def r2():
+    f = FakeR2()
+    yield f
+    f.close()
+
+
+def r2_store(f, key=RW, prefix="radar"):
+    return R2Store(f.url, f.bucket, prefix, *key, backoff=0.01)
+
+
+@pytest.fixture(params=["local", "supabase", "r2"])
+def store(request, tmp_path, fake, r2):
     if request.param == "local":
         return LocalStore(tmp_path / "blobs")
+    if request.param == "r2":
+        return r2_store(r2)
     return SupabaseStore(fake.url, fake.bucket, "radar", key=KEY)
 
 
@@ -170,9 +187,115 @@ def test_open_store_follows_the_settings(tmp_path):
     assert st.public_url("f.png") == "https://abc.supabase.co/storage/v1/object/public/snow-public/radar/f.png"
 
 
+# ---------- R2 (S3 API) ----------
+AWS_AK, AWS_SK = "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+AWS_DAY = datetime(2013, 5, 24, tzinfo=timezone.utc)
+
+
+def test_sigv4_matches_the_published_aws_examples():
+    """The worked examples in AWS's SigV4 documentation (S3, header-based auth): a GET of an object with a Range header, and a
+    bucket listing with a query string. A signer that differs in any detail of the canonical request fails these."""
+    h = sigv4_headers("GET", "https://examplebucket.s3.amazonaws.com/test.txt", AWS_AK, AWS_SK, "us-east-1", EMPTY_SHA256,
+                      {"Range": "bytes=0-9"}, AWS_DAY)
+    assert h["Authorization"] == ("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, "
+                                  "SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, "
+                                  "Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41")
+    assert h["x-amz-date"] == "20130524T000000Z" and h["x-amz-content-sha256"] == EMPTY_SHA256
+    h = sigv4_headers("GET", "https://examplebucket.s3.amazonaws.com/?max-keys=2&prefix=J", AWS_AK, AWS_SK, "us-east-1",
+                      EMPTY_SHA256, None, AWS_DAY)
+    assert h["Authorization"].endswith("Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7")
+
+
+def test_r2_upload_keeps_content_type_and_cache_and_lists_across_pages(r2):
+    s = r2_store(r2)
+    s.put("f.png", b"PNG", "image/png", cache="max-age=31536000")
+    assert r2.objects["radar/f.png"] == {**r2.objects["radar/f.png"], "data": b"PNG", "type": "image/png", "cache": "max-age=31536000"}
+    names = [f"f{i}.png" for i in range(5)]
+    for n in names:
+        s.put(n, b"x", "image/png")
+    r2_store(r2, prefix="pattern").put("latest.json", b"{}", "application/json")
+    assert s.list() == sorted(names + ["f.png"])                          # 6 keys at 2 a page: three pages, other folder left out
+    assert sum(1 for m, p, _ in r2.log if m == "GET" and "list-type=2" in p) >= 3
+    assert r2_store(r2, prefix="pattern").list() == ["latest.json"]
+
+
+def test_r2_read_only_token_reads_but_cannot_write_and_keys_never_leak(r2):
+    r2_store(r2).put("a.png", b"A", "image/png")
+    ro = r2_store(r2, RO)
+    assert ro.get("a.png") == b"A" and ro.exists("a.png") and ro.list() == ["a.png"]
+    with pytest.raises(StoreError, match="403") as e:
+        ro.put("b.png", b"B")
+    with pytest.raises(StoreError):
+        ro.delete(["a.png"])
+    bad = R2Store(r2.url, r2.bucket, "radar", RW[0], "wrong-secret", backoff=0.01)
+    with pytest.raises(StoreError) as e2:
+        bad.get("a.png")
+    for err in (e, e2):
+        assert RW[1] not in str(err.value) and RO[1] not in str(err.value) and "wrong-secret" not in str(err.value)
+    assert all(RW[1] not in str(h) and RO[1] not in str(h) for _, _, h in r2.log)     # only signatures cross the wire
+
+
+def test_r2_pointer_files_are_revalidated_with_their_etag(r2):
+    s = r2_store(r2)
+    s.put("manifest.json", b'{"v":1}', "application/json")
+    assert s.get("manifest.json") == b'{"v":1}'
+    assert s.get("manifest.json") == b'{"v":1}'
+    gets = [h for m, p, h in r2.log if m == "GET" and p.endswith("/manifest.json")]
+    assert "if-none-match" not in gets[0] and gets[1]["if-none-match"] == r2.objects["radar/manifest.json"]["etag"]
+    s.put("manifest.json", b'{"v":2}', "application/json")
+    assert s.get("manifest.json") == b'{"v":2}'                          # changed in place: the new bytes, not the remembered ones
+
+
+def test_r2_reads_are_counted_but_never_spend_the_supabase_budget(r2, monkeypatch):
+    from app import egress
+    meter = EgressMeter()
+    meter.configure(None, budget_mb=1)
+    monkeypatch.setattr(egress, "METER", meter)
+    s = r2_store(r2)
+    s.put("big.npz", b"x" * 2_000_000)
+    assert len(s.get("big.npz")) == 2_000_000
+    snap = meter.snapshot()
+    assert snap["since_boot_mb"]["r2"] == 2.0 and snap["month_mb"] == 0 and meter.paused() is None
+    meter.add("db", 2_000_000)
+    assert meter.paused()                                                 # what Supabase bills still counts
+
+
+def test_r2_needs_its_settings():
+    with pytest.raises(StoreError, match="SNOW_R2_ENDPOINT"):
+        R2Store("", "b", "radar", "k", "s")
+
+
+def test_open_store_for_r2_caches_on_disk_where_pages_are_served(tmp_path):
+    env = {"SNOW_STORAGE": "r2", "SNOW_R2_ENDPOINT": "https://acct.r2.cloudflarestorage.com/", "SNOW_R2_ACCESS_KEY_ID": "k",
+           "SNOW_R2_SECRET_ACCESS_KEY": "s"}
+    ingest = open_store(Settings.from_env({**env, "SNOW_ROLE": "ingest"}), "pattern")
+    assert isinstance(ingest, R2Store) and ingest.bucket == "snow-blobs" and ingest.prefix == "pattern"
+    assert ingest.endpoint == "https://acct.r2.cloudflarestorage.com"
+    web = open_store(Settings.from_env({**env, "SNOW_ROLE": "web", "SNOW_CACHE_DIR": str(tmp_path)}), "radar")
+    assert isinstance(web, CachedStore) and isinstance(web.remote, R2Store) and web.root == tmp_path / "radar"
+    assert web.public_url("f.png") is None                               # the bucket is private: browsers come to the app
+    assert isinstance(open_store(Settings.from_env({**env, "SNOW_ROLE": "all"}), "radar"), CachedStore)
+
+
+def test_the_web_tier_serves_r2_files_from_its_volume_after_one_download(r2, tmp_path):
+    r2_store(r2).put("hrrr_20261119T12_f000_52365c.png", b"PNG", "image/png")
+    web = CachedStore(r2_store(r2, RO), tmp_path)
+    for _ in range(3):
+        p = web.file_path("hrrr_20261119T12_f000_52365c.png")
+        assert p.read_bytes() == b"PNG"
+    assert sum(1 for m, p, _ in r2.log if m == "GET" and p.endswith(".png")) == 1
+
+
 def test_storage_settings_validation():
     with pytest.raises(ValueError):
         Settings.from_env({"SNOW_STORAGE": "s3"})
+    with pytest.raises(ValueError, match="SNOW_R2_ENDPOINT, SNOW_R2_ACCESS_KEY_ID, SNOW_R2_SECRET_ACCESS_KEY"):
+        Settings.from_env({"SNOW_STORAGE": "r2"})
+    with pytest.raises(ValueError, match="SNOW_R2_SECRET_ACCESS_KEY"):
+        Settings.from_env({"SNOW_STORAGE": "r2", "SNOW_R2_ENDPOINT": "https://e", "SNOW_R2_ACCESS_KEY_ID": "k"})
+    s = Settings.from_env({"SNOW_STORAGE": "r2", "SNOW_R2_ENDPOINT": "https://e", "SNOW_R2_ACCESS_KEY_ID": "k",
+                           "SNOW_R2_SECRET_ACCESS_KEY": "secret-value", "SNOW_R2_BUCKET": "mine"})
+    assert s.r2_bucket == "mine" and "secret-value" not in repr(s)
     with pytest.raises(ValueError, match="SNOW_SUPABASE_URL"):
         Settings.from_env({"SNOW_STORAGE": "supabase"})
     s = Settings.from_env({"SNOW_PATTERN_KEEP": "2", "SNOW_SUPABASE_BUCKET": "demo"})

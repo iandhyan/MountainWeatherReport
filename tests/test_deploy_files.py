@@ -32,7 +32,8 @@ def test_fly_config_matches_the_plan():
     d = fly()
     assert d["build"] == {"dockerfile": "Dockerfile", "build-target": "web"}
     env = d["env"]
-    assert env["SNOW_ROLE"] == "web" and env["SNOW_STORAGE"] == "supabase" and env["SNOW_DB_SCHEMA"] == "snow"
+    assert env["SNOW_ROLE"] == "web" and env["SNOW_STORAGE"] == "r2" and env["SNOW_DB_SCHEMA"] == "snow"
+    assert env["SNOW_CACHE_DIR"] == d["mounts"]["destination"] == "/data"           # files and payloads are read once per volume
     svc = d["http_service"]
     assert svc["internal_port"] == int(env["PORT"]) and svc["force_https"] is True
     assert svc["auto_stop_machines"] in ("stop", True) and svc["auto_start_machines"] is True and svc["min_machines_running"] == 0
@@ -43,7 +44,8 @@ def test_fly_config_matches_the_plan():
 
 def test_fly_config_holds_no_secrets_or_project_specifics():
     text = read("fly.toml")
-    assert not re.search(r"postgres(ql)?://|SNOW_SUPABASE_KEY|SNOW_DB_URL|supabase\.co|eyJ[A-Za-z0-9_-]{20,}", text)
+    assert not re.search(r"postgres(ql)?://|SNOW_SUPABASE_KEY|SNOW_DB_URL|SNOW_R2_|r2\.cloudflarestorage\.com|supabase\.co|"
+                         r"eyJ[A-Za-z0-9_-]{20,}", text)
     assert fly()["app"] == "CHANGE-ME"                                       # `fly launch` fills in the owner's own app name
 
 

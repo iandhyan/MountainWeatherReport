@@ -18,7 +18,7 @@ so running this twice in a row does almost nothing the second time):
     pattern        a GEFS pressure-pattern cycle                            -> storage
     housekeeping   daily rollups, then prune old runs (SNOW_RETENTION_DAYS) -> archive
 
-Uses SNOW_DB_URL / SNOW_STORAGE / SNOW_SUPABASE_* like the app. One step failing never skips the rest. Exit code: 0 all fine,
+Uses SNOW_DB_URL / SNOW_STORAGE / SNOW_R2_* / SNOW_SUPABASE_* like the app. One step failing never skips the rest. Exit code: 0 all fine,
 1 a step failed, 2 not allowed to run here. A forecast service rate limit is not a failure ("limited"), and its cooldown is saved in
 the archive so the next run (a fresh process) does not hammer the service again.
 """
@@ -240,7 +240,8 @@ def markdown_summary(results: list[dict], code: int, secs: float) -> str:
                      f"{r['detail'].replace('|', '/')[:200]} |" for r in results)
     return (f"### Ingest: {'failed' if code else 'ok'} in {secs:.0f}s" + NL + NL +
             "| step | status | time | detail |" + NL + "|---|---|---|---|" + NL + rows + NL +
-            f"{NL}Read from Supabase: {snap.get('db', 0):.1f} MB database, {snap.get('storage', 0):.1f} MB storage{NL}")
+            f"{NL}Read from Supabase: {snap.get('db', 0):.1f} MB database, {snap.get('storage', 0):.1f} MB storage"
+            f" (from R2, not billed: {snap.get('r2', 0):.1f} MB){NL}")
 
 
 def parse_steps(args) -> tuple[str, ...]:
@@ -278,7 +279,8 @@ def main(argv=None, settings=None, parts: Parts | None = None) -> int:
     code = exit_code(results, args.lenient)
     from .egress import METER
     snap = METER.snapshot()["since_boot_mb"]
-    print(f"read from Supabase this pass: {snap.get('db', 0):.1f} MB database, {snap.get('storage', 0):.1f} MB storage")
+    print(f"read from Supabase this pass: {snap.get('db', 0):.1f} MB database, {snap.get('storage', 0):.1f} MB storage"
+          f" (from R2, not billed: {snap.get('r2', 0):.1f} MB)")
     print(f"done in {time.time() - t0:.1f}s -> exit {code}")
     if args.summary:
         try:

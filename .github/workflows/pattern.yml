@@ -1,12 +1,14 @@
 name: pattern
 
-# The GEFS pressure-pattern cycle (about 26 MB, one per 6 hours). It writes only to the storage bucket and never touches the
-# database, so this job is given the storage key and no database credentials at all.
+# The GEFS pressure-pattern cycle (about 26 MB). GEFS runs every 6 hours; this stores two a day, the 00Z and 12Z cycles (each is
+# complete about 5-6 hours after its start time, hence 06:40 and 18:40 UTC). It writes only to the Cloudflare R2 bucket (no egress
+# fee) and never touches the database, so this job is given the R2 write token and no database credentials at all.
 # Same switch as ingest.yml: it runs only where the repository variable SNOW_INGEST_ENABLED is 'true'.
 # The very first run also builds the 500 mb climatology from a 256 MB NOAA file (once; it is kept in the bucket).
+# Needs the variable SNOW_R2_ENDPOINT and the secrets SNOW_R2_ACCESS_KEY_ID / SNOW_R2_SECRET_ACCESS_KEY (see ingest.yml).
 on:
   schedule:
-    - cron: "20 */3 * * *"
+    - cron: "40 6,18 * * *"
   workflow_dispatch:
 
 permissions:
@@ -23,9 +25,11 @@ jobs:
     timeout-minutes: 25
     env:
       SNOW_ROLE: ingest
-      SNOW_STORAGE: supabase
-      SNOW_SUPABASE_URL: ${{ vars.SNOW_SUPABASE_URL }}
-      SNOW_SUPABASE_KEY: ${{ secrets.SNOW_SUPABASE_KEY }}
+      SNOW_STORAGE: r2
+      SNOW_R2_ENDPOINT: ${{ vars.SNOW_R2_ENDPOINT }}
+      SNOW_R2_BUCKET: ${{ vars.SNOW_R2_BUCKET || 'snow-blobs' }}
+      SNOW_R2_ACCESS_KEY_ID: ${{ secrets.SNOW_R2_ACCESS_KEY_ID }}
+      SNOW_R2_SECRET_ACCESS_KEY: ${{ secrets.SNOW_R2_SECRET_ACCESS_KEY }}
       SNOW_PATTERN_KEEP: ${{ vars.SNOW_PATTERN_KEEP || '2' }}
     steps:
       - uses: actions/checkout@v4

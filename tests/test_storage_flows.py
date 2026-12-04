@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 
 from app import pattern as P
 from app import radar as R
-from app.blobstore import LocalStore, SupabaseStore
+from app.blobstore import CachedStore, LocalStore, R2Store, SupabaseStore
+from tests.fake_r2 import RO, RW, FakeR2
 from tests.fake_supabase import KEY, FakeSupabase
 
 
@@ -21,12 +22,24 @@ def fake():
     f.close()
 
 
-@pytest.fixture(params=["local", "supabase"])
-def mk(request, tmp_path, fake):
-    """mk(namespace, key=True) -> a fresh handle on the same underlying storage (writer or key-less reader)."""
+@pytest.fixture
+def r2():
+    f = FakeR2()
+    yield f
+    f.close()
+
+
+@pytest.fixture(params=["local", "supabase", "r2"])
+def mk(request, tmp_path, fake, r2):
+    """mk(namespace, key=True) -> a fresh handle on the same underlying storage (writer, or the web tier's reader: key-less for
+    Supabase, a read-only token behind the volume cache for R2, as open_store builds them)."""
     def make(ns, key=True):
         if request.param == "local":
             return LocalStore(tmp_path / ns)
+        if request.param == "r2":
+            if key:
+                return R2Store(r2.url, r2.bucket, ns, *RW, backoff=0.01)
+            return CachedStore(R2Store(r2.url, r2.bucket, ns, *RO, backoff=0.01), tmp_path / "volume" / ns)
         return SupabaseStore(fake.url, fake.bucket, ns, key=KEY if key else "")
     make.kind = request.param
     make.fake = fake
@@ -76,7 +89,7 @@ def test_radar_build_writes_frames_and_manifest_to_the_store(mk, radar_net):
     for fr in m["frames"]:
         name = fr["url"].rsplit("/", 1)[1]
         assert name in names
-        assert fr["url"] == (f"/api/radar/frames/{name}" if mk.kind == "local" else store.public_url(name))
+        assert fr["url"] == (f"/api/radar/frames/{name}" if store.public_url(name) is None else store.public_url(name))   # R2 is private
     png = store.get(names[0])
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     assert json.loads(store.get("manifest.json"))["runs"]["HRRR"] == R._iso(T0)
@@ -147,12 +160,14 @@ def test_radar_frame_route_serves_local_files_and_redirects_to_a_bucket(mk, rada
     store = mk("radar")
     svc = R.RadarService(store=store, workers=4)
     m = svc.build(T0 + timedelta(hours=1))
+    if mk.kind == "r2":                                            # a private bucket: the web tier serves frames from its volume
+        svc = R.RadarService(store=mk("radar", key=False), follow=True)
     app = FastAPI()
     app.include_router(R.make_router(svc))
     c = TestClient(app, follow_redirects=False)
     name = m["frames"][0]["url"].rsplit("/", 1)[1]
     r = c.get(f"/api/radar/frames/{name}")
-    if mk.kind == "local":
+    if mk.kind in ("local", "r2"):
         assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"
     else:
         assert r.status_code == 307 and r.headers["location"] == store.public_url(name)
@@ -230,7 +245,7 @@ def test_pattern_web_reader_loads_the_cycle_and_follows_new_ones(mk, pattern_net
     assert web.data() is d1                                          # cached: same object back
     pattern_net["v"] = 1000.0
     P.build_cycle(CYCLE.replace(hour=12), workers=2, store=writer)
-    if mk.kind == "supabase":
+    if mk.kind in ("supabase", "r2"):
         assert web.data() is d1                                      # inside the refresh interval: no round trip, still the old cycle
         web._checked = 0
     d2 = web.data()
