@@ -83,7 +83,9 @@ def record_run(archive, model: str, run_key: str, init_utc: int, stations: dict[
     present = [pid for pid in stations if pid in have]
     if len(present) <= recorded:
         return 0, len(present)
-    lazy = archive.get_run_lazy(model, run_key)
+    # Only the station points, and through the run memo and the disk cache: the data job has just written this run, so on Postgres
+    # this costs no read at all. Without point ids it would pull every point of the run (resorts, map grid) from the database.
+    lazy = archive.get_run_lazy(model, run_key, present)
     rows: list[dict] = []
     for pid in present:
         rows += snapshot_rows(model, init_utc, lazy[pid], stations[pid])

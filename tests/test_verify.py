@@ -87,6 +87,27 @@ def test_record_new_runs_is_repeatable_and_waits_for_missing_stations(tmp_path):
     assert V.record_new_runs(a, ["m"], {"st-nowhere": "0:XX:SNTL"}, now) == 0                       # a run with none of the stations is skipped, not an error
 
 
+def test_recording_reads_only_the_station_points_never_the_whole_run(tmp_path):
+    """Reading a whole run (point_ids=None) skips the caches and, on Postgres, pulls every point of it over the network: about 1 GB
+    a month of Supabase egress for nothing. Recording must ask for the station points only."""
+    a = Archive(tmp_path / "a.db")
+    start = date(2026, 11, 16)
+    init = init_for(start, 24)
+    a.put_points("m", "r1", init, {**{pid: payload(start, {date(2026, 11, 20): 1.0}) for pid in TRIPS},
+                                   "vail": payload(start, {date(2026, 11, 20): 9.0})})
+    asked = []
+    real = a.get_run_lazy
+
+    def spy(model, run_key, point_ids=None):
+        assert point_ids is not None, "read the whole run"
+        asked.append(sorted(point_ids))
+        return real(model, run_key, point_ids)
+
+    a.get_run_lazy = spy
+    written, present = V.record_run(a, "m", "r1", init, TRIPS)
+    assert present == 2 and written == 8 and asked == [sorted(TRIPS)]
+
+
 def test_old_runs_are_not_considered(tmp_path):
     a = Archive(tmp_path / "a.db")
     start = date(2026, 11, 16)
