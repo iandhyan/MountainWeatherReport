@@ -34,6 +34,7 @@ def test_fly_config_matches_the_plan():
     env = d["env"]
     assert env["SNOW_ROLE"] == "web" and env["SNOW_STORAGE"] == "r2" and env["SNOW_DB_SCHEMA"] == "snow"
     assert env["SNOW_CACHE_DIR"] == d["mounts"]["destination"] == "/data"           # files and payloads are read once per volume
+    assert env["SNOW_TERRAIN_MAPS"] == "0"            # owner's decision: the hosted site never publishes the resorts' trail-map images
     svc = d["http_service"]
     assert svc["internal_port"] == int(env["PORT"]) and svc["force_https"] is True
     assert svc["auto_stop_machines"] in ("stop", True) and svc["auto_start_machines"] is True and svc["min_machines_running"] == 0

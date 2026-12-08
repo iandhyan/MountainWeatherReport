@@ -16,6 +16,7 @@ primary_region = "iad"             # choose the region closest to your Supabase 
   SNOW_DB_SCHEMA = "snow"
   SNOW_STORAGE = "r2"              # radar frames and pattern cycles: a Cloudflare R2 bucket (no egress fee), read-only token
   SNOW_CACHE_DIR = "/data"         # the volume below: payloads and files read once are kept here across stops and restarts
+  SNOW_TERRAIN_MAPS = "0"          # the hosted site does not publish the resorts' trail-map images (their artwork): relief map only
   PORT = "8080"
 
 # `fly volumes create snow_cache --size 1 --region iad`. A volume belongs to one machine, so run one (`fly scale count 1`).
