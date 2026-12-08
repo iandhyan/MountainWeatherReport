@@ -53,13 +53,73 @@ async function drawObservedTab(host) {
   drawObserved(charts, obs);
 }
 
+// ---------- Terrain (only resorts on the Terrain page): the map in a frame, open runs and lifts by day, and what changed ----------
+let TERRAIN_IDS = null;                                    // ids from /api/terrain (static on the server, asked once per page)
+async function terrainIds() {
+  if (!TERRAIN_IDS) { try { TERRAIN_IDS = new Set((await api('/api/terrain')).resorts.map((r) => r.id)); } catch { TERRAIN_IDS = new Set(); } }
+  return TERRAIN_IDS;
+}
+
+// one count per day, one series, bars from zero (trails and lifts differ ~8x, so each gets its own chart, never two y-scales)
+function drawOpenByDay(host, days, kind, label) {
+  const N = days.length, W = Math.max(260, host.clientWidth), IH2 = 140, mr = 8, iw = W - ML - mr, bw = iw / N;
+  const ymax = niceMax(Math.max(1, ...days.map((d) => d[kind][0])) * 1.1), total = days[N - 1][kind][1];   // scaled to what was open: early season is a few runs of ~170
+  const y = (v) => MT + IH2 - (v / ymax) * IH2;
+  const svg = s('svg', { viewBox: `0 0 ${W} ${MT + IH2 + 22}`, role: 'img', 'aria-label': `${label} by day` });
+  yGrid(svg, ML, iw, y, ticksFor(ymax, 3), (v) => String(Math.round(v)));
+  const bwid = Math.max(2, Math.min(22, bw - 2));
+  const step = Math.max(1, Math.ceil(N / Math.max(1, Math.floor(iw / 48))));          // date labels at most every 48 px
+  days.forEach((d, i) => {
+    const x = ML + (i + 0.5) * bw;
+    if (d[kind][0]) svg.append(s('path', { d: barPath(x - bwid / 2, y(d[kind][0]), bwid, y(0)), fill: 'var(--ink-2)' }));
+    if (i % step === 0 || i === N - 1) svg.append(s('text', { x, y: MT + IH2 + 15, 'text-anchor': 'middle', class: 'ink2', style: 'font-size:11px' }, mdShort(d.day)));
+  });
+  const hit = s('rect', { x: ML, y: MT, width: iw, height: IH2, fill: 'transparent' });
+  hit.addEventListener('pointermove', (e) => {
+    const bb = svg.getBoundingClientRect(), i = Math.max(0, Math.min(N - 1, Math.floor((((e.clientX - bb.left) / bb.width) * W - ML) / bw))), d = days[i];
+    showTip(e.clientX, e.clientY, wdMd(d.day), [[label, `${d[kind][0]} of ${d[kind][1]}`], ['Status checks', String(d.polls)]]);
+  });
+  hit.addEventListener('pointerleave', hideTip);
+  svg.append(hit);
+  clear(host).append(h('h3', { style: 'margin-bottom:6px' }, label, h('span', { class: 'small muted' }, ` of ${total}`)), svg);
+}
+
+async function drawTerrainTab(host, name) {
+  const hist = await api(`/api/terrain/${RID}/history`, { days: 60 });
+  const frame = h('iframe', { class: 'tframe', src: `/terrain?resort=${RID}&embed=1`, title: `Trail map of ${name}`, loading: 'lazy' });
+  const head = h('div', { class: 'panel-head', style: 'margin-bottom:8px' }, h('h3', {}, 'Open runs and lifts'),
+    h('a', { class: 'btn', href: `/terrain?resort=${RID}` }, 'Open full map'));
+  clear(host).append(head, frame);
+  if (!hist.days.length) {
+    host.append(h('p', { class: 'small muted', style: 'margin-top:12px' }, 'Day-by-day history starts with the first stored status check.'));
+    return;
+  }
+  const a = h('div'), b = h('div');
+  host.append(h('h3', { style: 'margin:18px 0 4px' }, 'Open by day'),
+    h('p', { class: 'small muted', style: 'margin-bottom:8px' }, 'A run or lift counts as open on a day if any status check that day found it open.'),
+    h('div', { class: 'cols2' }, a, b));
+  drawOpenByDay(a, hist.days, 'trail', 'Open runs');
+  drawOpenByDay(b, hist.days, 'lift', 'Open lifts');
+  const names = (list) => (list.length ? list.map((x) => x.name + (x.kind === 'lift' ? ' (lift)' : '')).join(', ') : 'None');
+  host.append(h('h3', { style: 'margin:18px 0 6px' }, hist.previous ? `${wdMd(hist.latest)} compared with ${wdMd(hist.previous)}` : 'Since the day before'),
+    hist.previous
+      ? kvRows([['Opened', names(hist.opened)], ['Closed', names(hist.closed)]])
+      : h('p', { class: 'small muted' }, 'Shown once two days have been stored.'),
+    h('details', { class: 'small', style: 'margin-top:12px' }, h('summary', {}, 'Table'),
+      h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Day'), h('th', {}, 'Runs open'), h('th', {}, 'Lifts open'), h('th', {}, 'Status checks'))),
+        h('tbody', {}, ...hist.days.slice().reverse().map((d) => h('tr', {}, h('td', {}, wdMd(d.day)), h('td', {}, `${d.trail[0]} of ${d.trail[1]}`), h('td', {}, `${d.lift[0]} of ${d.lift[1]}`), h('td', {}, String(d.polls)))))))));
+}
+
 start({
   nav: 'resorts', windowTools: true, skeleton: 'tiles',
   async render(my) {
     const data = await api('/api/resort/' + RID, P());
     if (stale(my)) return;
     const o = data.summary, r = data.resort, ch = data.change;
-    const tab = TABS.some(([k]) => k === getParam('tab')) ? getParam('tab') : 'daily';
+    const tids = await terrainIds();
+    if (stale(my)) return;
+    const tabList = tids.has(RID) ? [...TABS, ['terrain', 'Terrain']] : TABS;
+    const tab = tabList.some(([k]) => k === getParam('tab')) ? getParam('tab') : 'daily';
     // the arrows step through the chosen resorts (all of them when this one was opened from outside the choice)
     const pool = inScope(RID) ? scopedResorts() : META.resorts, ids = pool.map((x) => x.id), i = ids.indexOf(RID);
     const prev = pool[(i + ids.length - 1) % ids.length], next = pool[(i + 1) % ids.length];
@@ -74,7 +134,7 @@ start({
       tile('Median total', inch(o.total.p50), `10–90%: ${f1(o.total.p10)} to ${inch(o.total.p90)}`, d50 == null ? null : h('span', {}, deltaEl(d50), ' vs 24 h')),
       tile(`P(total ≥ ${S.TT}${IN})`, pct(o.p_total_ge), 'Window total'),
       tile(`P(any day ≥ ${S.T}${IN})`, pct(o.p_any_ge), 'At least one day in window')));
-    const tabs = h('div', { class: 'tabs', role: 'tablist' }, ...TABS.map(([k, label]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), onclick: () => { setParam('tab', k); render(); } }, label)));
+    const tabs = h('div', { class: 'tabs', role: 'tablist' }, ...tabList.map(([k, label]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), onclick: () => { setParam('tab', k); render(); } }, label)));
     const host = h('div', { class: 'chart panel' });
     body.append(tabs, host);
     if (tab === 'daily') drawDaily(host, o, r.name);
@@ -96,6 +156,7 @@ start({
       drawScenarios(lines, sc);
       drawModels(rank, md);
     } else if (tab === 'observed') await drawObservedTab(host);
+    else if (tab === 'terrain') await drawTerrainTab(host, r.name);
     else await drawChanges(host, r.name);
   },
 });

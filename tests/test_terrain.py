@@ -1,0 +1,406 @@
+"""Terrain status: name matching, storage, the joined view, and the geometry files. Network-free."""
+import json
+
+import pytest
+
+from app import terrain
+from app.archive import Archive
+
+
+def feat(i, name, kind="trail", diff="intermediate"):
+    return {"type": "Feature", "properties": {"id": i, "name": name, "kind": kind, "difficulty": diff},
+            "geometry": {"type": "LineString", "coordinates": [[0, 0], [1, 1]]}}
+
+
+def item(name, status="open", kind="trail", **kw):
+    return {"kind": kind, "name": name, "status": status, "difficulty": None, "groomed": None, **kw}
+
+
+GEO = {"type": "FeatureCollection", "features": [
+    feat(1, "Sleepers"), feat(2, "Mary Jane Trail"), feat(3, "Cats & Dogs"), feat(4, "Zephyr Express", "lift", None),
+    feat(5, "Gold Dust"), feat(6, "Gold Dust"), feat(7, "Unnamed-ish")]}
+
+
+def test_norm_agrees_across_spellings():
+    assert terrain.norm("Sleeper's Run") == terrain.norm("sleepers")
+    assert terrain.norm("Cats & Dogs") == terrain.norm("Cats and Dogs")
+    assert terrain.norm("Café  Trail") == "cafe"
+    assert terrain.norm("Run II") == "2"           # filler dropped, roman numeral folded
+    assert terrain.norm("") == ""
+
+
+def test_exact_alias_fuzzy_and_unmatched():
+    items = [item("Sleeper's Run"), item("Mary Jane", "closed"), item("Cats and Dogs", "hold"),
+             item("Zephyr Express", "open", kind="lift"), item("Gold Dust", "open"),
+             item("Gldust Gulch"), item("Brand New Chute")]
+    v = terrain.build_view("x", items, GEO, aliases={terrain.norm("Gldust Gulch"): terrain.norm("Gold Dust")})
+    by = {f["id"]: f for f in v["features"]}
+    assert by[1]["status"] == "open" and by[1]["matched"] == "exact"
+    assert by[2]["status"] == "closed"
+    assert by[3]["status"] == "hold"
+    assert by[4]["status"] == "open"                 # the lift
+    assert by[5]["status"] == by[6]["status"] == "open"   # a trail drawn in two pieces: both take the status
+    assert by[7]["status"] == "unknown" and by[7]["matched"] == "none"
+    assert v["unmatched"] == ["Brand New Chute"]
+    assert v["counts"]["trail"] == {"open": 4, "total": 6}
+    assert v["counts"]["lift"] == {"open": 1, "total": 1}
+
+
+def test_fuzzy_match_is_flagged_and_kinds_do_not_cross():
+    v = terrain.build_view("x", [item("Sleeperss", "open")], GEO)
+    assert {f["id"]: f["matched"] for f in v["features"]}[1] == "fuzzy"
+    # a trail named like a lift must not light the lift
+    v = terrain.build_view("x", [item("Zephyr Express", "open", kind="trail")], GEO)
+    assert {f["id"]: f["status"] for f in v["features"]}[4] == "unknown"
+
+
+def test_an_alias_target_may_be_spelled_a_little_differently():
+    # one alias serves two spellings of the target (A-Basin: OSM "Chisolm Trail", printed "CHISHOLM")
+    al = {terrain.norm("Big Chute"): terrain.norm("Mary Jayne Trail")}
+    v = terrain.build_view("x", [item("Big Chute", "open")], GEO, aliases=al)
+    assert {f["id"]: (f["status"], f["matched"]) for f in v["features"]}[2] == ("open", "alias")
+    assert v["unmatched"] == []
+
+
+def test_very_difficult_is_double_black():
+    assert terrain.diff_of("Very Difficult") == "dbl"      # A-Basin's feed wording
+    assert terrain.diff_of("Most Difficult") == "black"
+
+
+def test_duplicate_rows_for_one_name_show_the_most_open():
+    v = terrain.build_view("x", [item("Sleepers", "closed"), item("Sleepers", "open")], GEO)
+    assert {f["id"]: f["status"] for f in v["features"]}[1] == "open"
+
+
+def test_clean_items_drops_junk_and_defaults_unknown_status_to_closed():
+    out = terrain.clean_items([{"kind": "trail", "name": " A ", "status": "OPEN"}, {"kind": "trail", "name": ""},
+                               {"kind": "chair", "name": "B"}, {"kind": "lift", "name": "C", "status": "weird"}])
+    assert [(o["name"], o["status"]) for o in out] == [("A", "open"), ("C", "closed")]
+
+
+def test_store_writes_only_on_change_and_update_never_replaces_good_data_with_nothing(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    items = [item("Sleepers")]
+    assert terrain.store(a, "winter-park", items, now=1.0) == "stored"
+    assert terrain.store(a, "winter-park", items, now=2.0) == "have"
+    assert terrain.load(a, "winter-park")["fetched"] == 1.0
+    terrain.PROVIDERS["t-empty"] = lambda client: []
+    try:
+        assert terrain.update(a, None, "t-empty") == "empty"
+        assert terrain.load(a, "t-empty") is None
+    finally:
+        del terrain.PROVIDERS["t-empty"]
+    assert terrain.update(a, None, "no-such-provider") == "skipped"
+
+
+@pytest.mark.parametrize("rid", terrain.RESORT_IDS)
+def test_geometry_files_are_usable(rid):
+    gj = terrain.load_geo(rid)
+    assert gj and gj["features"]
+    trails = [f for f in gj["features"] if f["properties"]["kind"] == "trail"]
+    lifts = [f for f in gj["features"] if f["properties"]["kind"] == "lift"]
+    assert len(trails) > 25 and len(lifts) > 4
+    assert sum(1 for f in trails if f["properties"].get("name")) / len(trails) > 0.85   # unnamed ones are short connectors
+    assert len({f["properties"]["id"] for f in gj["features"]}) == len(gj["features"])   # ids unique: the join keys on them
+    # no cross-country loops: no feed reports them, so they were only grey clutter (Eldora had 43)
+    assert all(f["properties"].get("piste", "downhill") == "downhill" for f in trails)
+
+
+def test_geometry_script_keeps_downhill_runs_only():
+    import sys
+    sys.path.insert(0, str(terrain.ALIAS_DIR.parents[1] / "scripts"))
+    import build_terrain_geo as b
+    assert "nordic" not in b.query((0, 0, 1, 1))
+    way = lambda i, **t: {"type": "way", "id": i, "tags": t, "geometry": [{"lat": 0, "lon": 0}, {"lat": 1, "lon": 1}]}
+    gj = b.to_geojson({"elements": [way(1, **{"piste:type": "nordic", "name": "Loop"}),
+                                    way(2, **{"piste:type": "downhill", "name": "Run"}),
+                                    way(3, aerialway="chair_lift", name="Lift")]})
+    assert [f["properties"]["id"] for f in gj["features"]] == [2, 3]
+
+
+def test_view_with_and_without_stored_status(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    v = terrain.view(a, "winter-park")
+    assert v["available"] is False and v["fetched"] is None and v["resort"]["id"] == "winter-park"
+    assert all(f["status"] == "unknown" for f in v["features"])
+    name = next(f["properties"]["name"] for f in terrain.load_geo("winter-park")["features"]
+                if f["properties"]["kind"] == "trail" and f["properties"].get("name"))
+    terrain.store(a, "winter-park", [item(name, "open")], now=5.0)
+    v = terrain.view(a, "winter-park")
+    assert v["available"] is True and v["fetched"] == 5.0
+    assert any(f["status"] == "open" for f in v["features"])
+    assert terrain.view(a, "aspen") is None            # a resort without a terrain map
+    json.dumps(v)                                       # serialisable as served
+
+
+def test_view_survives_a_database_error(tmp_path):
+    class Down:
+        def kv_get(self, key):
+            raise RuntimeError("database unreachable")
+    v = terrain.view(Down(), "copper")
+    assert v["available"] is False and v["features"]      # geometry-only map, not a 500
+
+
+# ---------- adapters, against trimmed copies of what the two feeds really return ----------
+class FakeFeeds:
+    """get_json(url, params, kind, label) like app.fetch.Client; records calls so a test can see what was asked."""
+    def __init__(self, routes):
+        self.routes, self.calls = routes, []
+
+    def get_json(self, url, params, kind, label):
+        self.calls.append((url, params, label))
+        return self.routes[url]
+
+
+MP = {"Resorts": [{"MountainAreas": [
+    {"Name": "Mary Jane", "Trails": [
+        {"Name": "Arrowhead Loop Lower", "StatusEnglish": "closed", "Difficulty": "Intermediate", "Grooming": "No", "TrailIcon": "BlueSquare"},
+        {"Name": "Sleepers", "StatusEnglish": "open", "Difficulty": "Advanced Intermediate", "Grooming": "Yes", "TrailIcon": "BlueBlackSquare"},
+        {"Name": "Rail Yard", "StatusEnglish": "lower_open", "Difficulty": "Easy", "Grooming": "No", "TrailIcon": "Park"}],
+     "Lifts": [{"Name": "Challenger", "StatusEnglish": "open_ski_ride_school_only"}, {"Name": "Zephyr Express", "StatusEnglish": "open"}]},
+    # Steamboat's feed also lists these: not runs, so they must not show as unmatched
+    {"Name": "Boundary Access Gates", "Trails": [{"Name": "Gate 1", "StatusEnglish": "open", "TrailIcon": "Gate"}]},
+    {"Name": "Snowshoe Trails", "Trails": [{"Name": "Duster", "StatusEnglish": "open", "TrailIcon": "Snowshoe"}]},
+    {"Name": "Storm Peak", "Trails": [{"Name": "Chisholm Trail", "StatusEnglish": "open", "TrailIcon": "Snowshoe"},
+                                      {"Name": "Heavenly Daze", "StatusEnglish": "closed", "Difficulty": "Intermediate", "TrailIcon": "BlueSquare"}]}]}]}
+
+
+def test_mtnpowder_adapter_reads_token_from_widget_config_and_never_stores_it():
+    f = FakeFeeds({terrain.MTNFEED_CONFIG.format(path="winter-park"): {"bearerToken": "SECRET-TOKEN", "resortIds": [5]},
+                   terrain.MTNPOWDER_FEED: MP})
+    items = terrain.clean_items(terrain.mtnpowder("winter-park")(f))
+    assert f.calls[1][1] == {"bearer_token": "SECRET-TOKEN", "resortId[]": [5]}
+    by = {i["name"]: i for i in items}
+    assert by["Sleepers"]["status"] == "open" and by["Sleepers"]["difficulty"] == "blue" and by["Sleepers"]["groomed"] is True
+    assert by["Rail Yard"]["difficulty"] == "park" and by["Rail Yard"]["status"] == "open"      # lower_open counts as open
+    assert by["Challenger"]["status"] == "hold"                                                   # school only: not open to the public
+    assert by["Zephyr Express"]["kind"] == "lift" and by["Arrowhead Loop Lower"]["status"] == "closed"
+    assert "Heavenly Daze" in by and not {"Gate 1", "Duster", "Chisholm Trail"} & set(by)          # gates and snowshoe routes dropped
+    assert "SECRET-TOKEN" not in json.dumps(items) and all("SECRET" not in c[2] for c in f.calls)  # not in the stored data or the log label
+
+
+CU_TRAILS = [
+    {"name": "Bouncer (L)", "season": "winter", "include": True, "type": "alpine_trail", "status": "open", "difficulty": "easiest", "groom_status": "groomed"},
+    {"name": "Bouncer (U)", "season": "winter", "include": True, "type": "alpine_trail", "status": "closed", "difficulty": "easiest", "groom_status": "not_groomed"},
+    {"name": "Superpipe", "season": "winter", "include": True, "type": "terrain_park_trail", "status": "closed", "difficulty": "N/A", "groom_status": "not_groomed"},
+    {"name": "1 Buck", "season": "summer", "include": True, "type": "mountain_bike_trail", "status": "closed", "difficulty": "more_difficult"},
+    {"name": "Uphill Route", "season": "winter", "include": True, "type": "uphill_trail", "status": "open", "difficulty": "easiest"},
+    {"name": "Hidden", "season": "winter", "include": False, "type": "alpine_trail", "status": "open", "difficulty": "easiest"},
+    {"name": "Hoodoo", "season": "winter", "include": True, "type": "alpine_trail", "status": "open", "difficulty": "extreme_terrain", "groom_status": "not_groomed"}]
+CU_LIFTS = [{"name": "Super Bee", "season": "winter", "status": "open"}, {"name": "Summer Lift", "season": "summer", "status": "open"}]
+
+
+def test_copper_adapter_keeps_winter_alpine_terrain_only():
+    api = terrain.load_config("copper")["feed"]["api"]
+    f = FakeFeeds({api + "/dor/drupal/trails": CU_TRAILS, api + "/dor/drupal/lifts": CU_LIFTS})
+    items = terrain.clean_items(terrain.PROVIDERS["copper"](f))
+    assert [i["name"] for i in items] == ["Bouncer (L)", "Bouncer (U)", "Superpipe", "Hoodoo", "Super Bee"]
+    by = {i["name"]: i for i in items}
+    assert by["Hoodoo"]["difficulty"] == "dbl" and by["Superpipe"]["difficulty"] == "park" and by["Bouncer (L)"]["groomed"] is True
+    # "(L)" / "(U)" sections are one line on the map, and the more open section decides
+    geo = {"features": [feat(1, "Bouncer"), feat(2, "Hoodoo"), feat(3, "Super Bee", "lift", None)]}
+    v = terrain.build_view("copper", items, geo)
+    assert {x["id"]: x["status"] for x in v["features"]} == {1: "open", 2: "open", 3: "open"}
+
+
+def test_status_vocabulary_never_shows_unknown_wording_as_open():
+    assert terrain.status_of("Open") == "open" and terrain.status_of("expected") == "scheduled"
+    assert terrain.status_of("on hold") == "hold" and terrain.status_of("weird") == "closed" and terrain.status_of(None) == "closed"
+
+
+def test_update_all_one_failing_resort_does_not_stop_the_others(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    good = lambda client: [item("Sleepers")]
+    def bad(client):
+        raise KeyError("Resorts")                      # the feed changed shape
+    saved = dict(terrain.PROVIDERS)
+    terrain.PROVIDERS.clear(); terrain.PROVIDERS.update({"winter-park": good, "copper": bad})
+    try:
+        status, detail = terrain.update_all(a, None)
+    finally:
+        terrain.PROVIDERS.clear(); terrain.PROVIDERS.update(saved)
+    assert status == "error" and "winter-park stored" in detail and "copper: KeyError" in detail
+    assert terrain.load(a, "winter-park") and terrain.load(a, "copper") is None
+
+
+# ---------- day-over-day history ----------
+DEC6_10AM, DEC6_11PM, DEC7_10AM = 1765040400.0, 1765087200.0, 1765126800.0     # Denver times (UTC-7)
+
+
+def test_a_day_keeps_each_names_best_status_and_a_new_denver_day_starts_a_new_document(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    assert terrain.day_of(DEC6_11PM) == "2025-12-06" and terrain.day_of(DEC7_10AM) == "2025-12-07"   # 06:00 UTC is still the 6th
+    terrain.record_day(a, "winter-park", [item("Zephyr Express", "open", "lift"), item("Sleepers", "closed")], now=DEC6_10AM)
+    terrain.record_day(a, "winter-park", [item("Zephyr Express", "closed", "lift"), item("Sleepers", "open")], now=DEC6_11PM)
+    d6 = a.kv_get(terrain.day_key("winter-park", "2025-12-06"))
+    assert d6["lift"] == {"Zephyr Express": "open"} and d6["trail"] == {"Sleepers": "open"} and d6["polls"] == 2
+    terrain.record_day(a, "winter-park", [item("Zephyr Express", "closed", "lift"), item("Sleepers", "open")], now=DEC7_10AM)
+    d7 = a.kv_get(terrain.day_key("winter-park", "2025-12-07"))
+    assert d7["lift"] == {"Zephyr Express": "closed"} and d7["polls"] == 1
+    days = a.kv_get(terrain.days_key("winter-park"))["days"]
+    assert days["2025-12-06"] == {"trail": [1, 1], "lift": [1, 1], "polls": 2}
+    assert days["2025-12-07"] == {"trail": [1, 1], "lift": [0, 1], "polls": 1}
+
+
+def test_an_unchanged_poll_still_records_the_day(tmp_path, monkeypatch):
+    a = Archive(tmp_path / "a.db")
+    terrain.PROVIDERS["t-same"] = lambda client: [item("Sleepers")]
+    try:
+        monkeypatch.setattr(terrain.time, "time", lambda: DEC6_10AM)
+        assert terrain.update(a, None, "t-same") == "stored"
+        monkeypatch.setattr(terrain.time, "time", lambda: DEC7_10AM)
+        assert terrain.update(a, None, "t-same") == "have"          # same items: the status document is not rewritten
+    finally:
+        del terrain.PROVIDERS["t-same"]
+    assert sorted(a.kv_get(terrain.days_key("t-same"))["days"]) == ["2025-12-06", "2025-12-07"]
+
+
+def test_history_lists_days_and_what_opened_or_closed(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    assert terrain.history(a, "aspen") is None
+    empty = terrain.history(a, "copper")
+    assert empty["days"] == [] and empty["latest"] is None
+    terrain.record_day(a, "copper", [item("Super Bee", "open", "lift"), item("Hoodoo", "closed"), item("Bouncer", "open")], now=DEC6_10AM)
+    terrain.record_day(a, "copper", [item("Super Bee", "closed", "lift"), item("Hoodoo", "open"), item("Bouncer", "open")], now=DEC7_10AM)
+    h = terrain.history(a, "copper", days=30)
+    assert [d["day"] for d in h["days"]] == ["2025-12-06", "2025-12-07"]
+    assert h["latest"] == "2025-12-07" and h["previous"] == "2025-12-06"
+    assert h["opened"] == [{"kind": "trail", "name": "Hoodoo"}]
+    assert h["closed"] == [{"kind": "lift", "name": "Super Bee"}]
+    assert [d["day"] for d in terrain.history(a, "copper", days=1)["days"]] == ["2025-12-07"]
+    json.dumps(h)
+
+
+def test_visitor_reads_reuse_one_answer_for_the_read_ttl(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    a.read_ttl = 60.0                                   # what open_archive sets on the web tier
+    terrain.store(a, "copper", [item("Hoodoo")], now=1.0)
+    calls = []
+    real = a.kv_get
+    a.kv_get = lambda key: calls.append(key) or real(key)
+    terrain.view(a, "copper"); terrain.view(a, "copper"); terrain.label_view(a, "copper")
+    assert calls == [terrain.kv_key("copper")]          # one database read for three visitor requests
+
+
+# ---------- the pages' scripts share one global scope: a name declared twice is a SyntaxError that blanks the page ----------
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BS = chr(92)                                                   # a backslash, spelled out so no editor or shell can eat it
+STRING_LITERAL = "|".join(f"{q}(?:[^{q}{BS}{BS}]|{BS}{BS}.)*{q}" for q in ("'", '"', "`"))
+
+
+def top_level_names(src: str) -> list[str]:
+    """Names declared at column 0 (const/let/var/function/class; the names of a one-line `let a = 1, b = 2;` too)."""
+    names = []
+    for line in src.splitlines():
+        m = re.match(r"(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)|class\s+([A-Za-z_$][\w$]*)", line)
+        if m:
+            names.append(m.group(1) or m.group(2))
+            continue
+        m = re.match(r"(?:const|let|var)\s+(.*)", line)
+        if not m:
+            continue
+        rest = re.sub(STRING_LITERAL, "''", m.group(1))   # string contents hold commas
+        depth, part, parts = 0, "", []
+        for ch in rest:
+            depth += ch in "([{"
+            depth -= ch in ")]}"
+            if ch == "," and depth == 0:
+                parts.append(part)
+                part = ""
+            else:
+                part += ch
+        parts.append(part)
+        for p in parts:
+            n = re.match(r"\s*([A-Za-z_$][\w$]*)\s*(?:=|;|$)", p)
+            if n:
+                names.append(n.group(1))
+    return names
+
+
+def test_top_level_name_extractor():
+    src = "const ago = (s) => s;\nlet A = null, b = new Set(['x', 'y']), c;\nasync function go() {}\n  const inner = 1;\n"
+    assert top_level_names(src) == ["ago", "A", "b", "c", "go"]
+
+
+def test_no_page_declares_a_top_level_name_twice():
+    for page in sorted((ROOT / "static" / "pages").glob("*.html")):
+        seen: dict[str, str] = {}
+        for src in re.findall(r'<script[^>]+src="/static/(js/[^"]+)"', page.read_text(encoding="utf-8")):
+            for name in top_level_names((ROOT / "static" / src).read_text(encoding="utf-8")):
+                assert name not in seen, f"{page.name}: `{name}` is declared in both {seen[name]} and {src}"
+                seen[name] = src
+
+
+def topo_source() -> str:
+    src = (ROOT / "static" / "js" / "terrain.js").read_text(encoding="utf-8")
+    start, end = src.index("async function tloadTopo"), src.index("async function tload(")
+    return src, src[start:end]
+
+
+def test_topo_map_can_rotate_without_leaflet_controls_turning_with_it():
+    """The topo view rotates the map box by CSS, so Leaflet's pointer maths, drag and controls must not be the stock ones."""
+    src, topo = topo_source()
+    assert "zoomControl: false" in topo and "attributionControl: false" in topo   # they would rotate out of the viewport
+    assert "dragging: false" in topo                                              # stock drag pans along the unrotated axes
+    assert "trotHook()" in topo and "tmap.mouseEventToContainerPoint =" in src    # pointer read through the rotation
+    assert "World_Hillshade" in topo and "Tiles © Esri" in src                   # relief only, credited in the panel
+    assert "e.button === 2" in src and "'contextmenu'" in src                     # right-click and drag rotates
+    assert "tsetBear(entry().bearing" in topo                                     # opens turned like the published trail map
+
+
+def test_topo_map_prints_trail_and_lift_names():
+    src, topo = topo_source()
+    assert "tlabelsBuild()" in topo and "tlabelsLayout" in topo
+    assert "permanent: true" in src
+    css = (ROOT / "static" / "css" / "app.css").read_text(encoding="utf-8")
+    assert "rotate(var(--bearing" in css                                          # labels are turned back upright
+
+
+def test_terrain_script_requests_no_new_outside_hosts():
+    hosts = set(re.findall(r"https?://([^/'\"`]+)", (ROOT / "static" / "js" / "terrain.js").read_text(encoding="utf-8")))
+    assert hosts <= {"server.arcgisonline.com", "www.w3.org"}, hosts
+
+
+def test_resort_page_has_a_terrain_tab_for_resorts_with_a_map():
+    src = (ROOT / "static" / "js" / "resort.js").read_text(encoding="utf-8")
+    assert "api('/api/terrain')" in src and "tids.has(RID)" in src            # only resorts on the Terrain page get the tab
+    assert "['terrain', 'Terrain']" in src and "tab === 'terrain'" in src
+    assert "/terrain?resort=${RID}&embed=1" in src                              # the map itself, in a frame (no clashing globals)
+    assert "/api/terrain/${RID}/history" in src
+    assert not re.findall(r"https?://", src)                                    # no outside hosts
+    t = (ROOT / "static" / "js" / "terrain.js").read_text(encoding="utf-8")
+    assert "get('embed') === '1'" in t and "classList.add('embed')" in t
+    assert "if (!TEMBED) try { localStorage.setItem('snow.terrain'" in t        # an embedded map never changes the remembered resort
+    assert "body.embed .appbar { display: none; }" in (ROOT / "static" / "css" / "app.css").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- per-resort settings files (app/terrain_data/resorts/<id>.json)
+@pytest.mark.parametrize("rid", terrain.RESORT_IDS)
+def test_resort_settings_are_complete(rid):
+    from app.resorts import BY_ID
+    c = terrain.load_config(rid)
+    assert rid in BY_ID, f"{rid} is not a resort in app/resorts.py"
+    s_, w, n, e = c["bbox"]
+    assert s_ < BY_ID[rid]["lat"] < n and w < BY_ID[rid]["lon"] < e, "the map area must contain the resort"
+    assert 0 < n - s_ < 0.3 and 0 < e - w < 0.3
+    terrain.make_adapter(c["feed"])                                        # the feed kind exists (built in or app/terrain_feeds/)
+    assert (terrain.GEO_DIR / f"{rid}.geojson").exists()
+    assert (terrain.ALIAS_DIR / f"{rid}_aliases.json").exists()
+    if "map" in c:
+        m = c["map"]
+        assert m["url"].startswith("https://") and m["page"].startswith("https://") and "(c)" in m["credit"]
+        assert 1500 <= m["width"] <= 4000 and 0.3 < m["map_x1"] <= 1.0
+        assert terrain.load_labels(rid), f"{rid} has a map set up but no labels file"
+
+
+def test_a_bad_settings_file_only_breaks_its_own_resort(monkeypatch):
+    with pytest.raises(ValueError):
+        terrain.make_adapter({"kind": "../evil"})
+    with pytest.raises(ModuleNotFoundError):
+        terrain.make_adapter({"kind": "no_such_feed"})
+    broken = terrain._broken(ModuleNotFoundError("x"))
+    with pytest.raises(RuntimeError):
+        broken(None)

@@ -521,6 +521,16 @@ class ArchiveBase:
         self._w("INSERT INTO kv (key, value, ts) VALUES (?,?,?) ON CONFLICT (key) DO UPDATE SET value=excluded.value, ts=excluded.ts",
                 (key, json.dumps(value), time.time()))
 
+    def kv_get_read(self, key: str):
+        """kv_get for pages a visitor asks for: on the web tier an answer is reused for `read_ttl` seconds (one read a minute at most,
+        however many visitors), because another process (the data job) writes these keys. Same as kv_get in the all-in-one app."""
+        return self._memo(("kv", key), lambda: self.kv_get(key))
+
+    def kv_get_many_read(self, keys) -> dict:
+        """kv_get_many, through the same memo as kv_get_read."""
+        keys = tuple(sorted(set(keys)))
+        return self._memo(("kv_many",) + keys, lambda: self.kv_get_many(keys))
+
     def kv_get_many(self, keys) -> dict:
         """{key: value} for the keys that exist, in one query."""
         keys = sorted(set(keys))

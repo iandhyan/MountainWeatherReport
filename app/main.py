@@ -21,10 +21,10 @@ from typing import Literal
 import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import aggregate, answers, derive, geo, hourly, metrics, rollup, scenarios, stats, verify
+from . import aggregate, answers, derive, geo, hourly, metrics, rollup, scenarios, stats, terrain, verify
 from .archive import open_archive
 from .egress import METER as EGRESS, EgressPaused
 from .blobstore import open_store
@@ -274,6 +274,11 @@ def page_pattern():
 @app.get("/performance", include_in_schema=False)
 def page_performance():
     return _pg("performance.html")
+
+
+@app.get("/terrain", include_in_schema=False)
+def page_terrain():
+    return _pg("terrain.html")
 
 
 @app.get("/method", include_in_schema=False)
@@ -828,6 +833,56 @@ def performance(window: Literal["14d", "30d", "season"] = "30d", region: str = Q
     if out is None:
         raise HTTPException(404, "unknown region")
     return out
+
+
+# ---------- terrain status (open/closed trails and lifts; stored by the data job, joined to OSM geometry in app/terrain.py) ----------
+@app.get("/api/terrain")
+def terrain_list():
+    """Resorts that have a terrain map, and which of them also have the resort's own published map. Static; reads nothing."""
+    return {"resorts": [{"id": i, "name": BY_ID[i]["name"], "lat": BY_ID[i]["lat"], "lon": BY_ID[i]["lon"],
+                         "published_map": bool(settings.terrain_maps and terrain.load_labels(i)),
+                         "bearing": terrain.map_bearing(i)}
+                        for i in terrain.RESORT_IDS if i in BY_ID]}
+
+
+@app.get("/api/terrain/{rid}")
+@by_time
+def terrain_view(rid: str):
+    """One resort's trails and lifts with open/closed status. Reads one stored document and a static file; fetches nothing."""
+    out = terrain.view(archive, rid)
+    if out is None:
+        raise HTTPException(404, "no terrain map for this resort")
+    return out
+
+
+@app.get("/api/terrain/{rid}/history")
+@by_time
+def terrain_history(rid: str, days: int = Query(60, ge=1, le=400)):
+    """Open trails and lifts by day, and what opened or closed since the day before. Reads a small summary document and two day
+    documents (about 10 KB, reused for a minute on the web tier); fetches nothing."""
+    out = terrain.history(archive, rid, days)
+    if out is None:
+        raise HTTPException(404, "no terrain map for this resort")
+    return out
+
+
+@app.get("/api/terrain/{rid}/labels")
+@by_time
+def terrain_labels(rid: str):
+    """The names printed on the resort's published trail map (image pixels) with each one's open/closed status."""
+    out = terrain.label_view(archive, rid) if settings.terrain_maps else None
+    if out is None:
+        raise HTTPException(404, "no published map for this resort")
+    return out
+
+
+@app.get("/api/terrain/{rid}/map")
+def terrain_map(rid: str):
+    """The published trail map image, from the local folder or the private bucket (never a redirect to the bucket)."""
+    data = terrain.map_image(settings, rid) if settings.terrain_maps else None
+    if data is None:
+        raise HTTPException(404, "no published map image for this resort")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 # ---------- pressure pattern (GEFS ensemble mean, day 0 to 15) ----------

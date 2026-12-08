@@ -1,0 +1,479 @@
+"""Terrain status: which trails and lifts are open, joined to map geometry.
+
+Resorts publish open/closed as a list of names; their PDF maps carry no state. We join the two:
+
+  status items (name + open/closed, from the resort's own feed)   -> kv `terrain/<resort-id>`
+  geometry (named lines from OpenStreetMap, built once by scripts/build_terrain_geo.py)
+                                                                  -> static/data/terrain/<resort-id>.geojson
+
+`build_view` matches them by normalised name (exact, then an alias file, then a close fuzzy match) and returns, per map
+feature, its status and how it was matched, plus the status names that matched nothing. Nothing here fetches: the website
+only reads what the data job stored (rule 6). Adding a resort (the full procedure: .claude/skills/terrain-resort/SKILL.md) =
+one settings file `app/terrain_data/resorts/<id>.json` (map area, feed, published PDF), its GeoJSON, an alias file
+`app/terrain_data/<id>_aliases.json` and, optionally, the published map's labels. A feed of a kind not in FEEDS goes in its own
+module `app/terrain_feeds/<kind>.py` with `adapter(feed_settings) -> Adapter`. Every resort's files are its own, so resorts can
+be added side by side without touching shared code.
+
+Status item shape (what every adapter must return):
+    {"kind": "trail"|"lift", "name": str, "status": "open"|"closed"|"hold"|"scheduled",
+     "difficulty": str|None, "groomed": bool|None}
+"""
+from __future__ import annotations
+
+import difflib
+import importlib
+import json
+import re
+import time
+import unicodedata
+from functools import lru_cache
+from pathlib import Path
+from typing import Callable, Iterable
+
+HERE = Path(__file__).resolve().parent
+GEO_DIR = HERE.parent / "static" / "data" / "terrain"
+ALIAS_DIR = HERE / "terrain_data"
+
+KV_PREFIX = "terrain/"
+STATUSES = ("open", "closed", "hold", "scheduled")
+FUZZY_CUTOFF = 0.88
+
+CONFIG_DIR = ALIAS_DIR / "resorts"
+
+
+# Resorts on the Terrain page: one settings file each (see the module docstring).
+RESORT_IDS = tuple(sorted(p.stem for p in CONFIG_DIR.glob("*.json")))
+
+
+@lru_cache(maxsize=64)
+def load_config(rid: str) -> dict:
+    """{"bbox": [s, w, n, e], "feed": {"kind": ..., ...}, "map": {url, width, map_x1, credit, page} (optional)}"""
+    return json.loads((CONFIG_DIR / f"{rid}.json").read_text(encoding="utf-8"))
+
+_WORDS_DROPPED = {"trail", "run", "the", "ski", "way", "lift"}
+_ROMAN = {"i": "1", "ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6"}
+
+
+def norm(name: str) -> str:
+    """A name reduced to what two sources agree on: lowercase, no accents, no punctuation, 'and' for '&', and a few
+    filler words ('Trail', 'The') dropped, so "Sleeper's Run" and "Sleepers" meet."""
+    s = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()
+    s = s.lower().replace("&", " and ")
+    s = re.sub(r"\([a-z ]{1,6}\)", " ", s)   # section marks such as "Bouncer (L)" / "Vein Glory (U)": one line on the map
+    s = re.sub(r"[’'`]s\b", "s", s)          # possessive: sleeper's -> sleepers
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    words = [_ROMAN.get(w, w) for w in s.split() if w not in _WORDS_DROPPED]
+    return " ".join(words)
+
+
+@lru_cache(maxsize=8)
+def load_aliases(rid: str) -> dict[str, str]:
+    """feed name -> map name, both normalised. Missing file = no aliases."""
+    p = ALIAS_DIR / f"{rid}_aliases.json"
+    if not p.exists():
+        return {}
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    return {norm(k): norm(v) for k, v in raw.items() if not k.startswith("_")}
+
+
+@lru_cache(maxsize=8)
+def load_geo(rid: str) -> dict | None:
+    p = GEO_DIR / f"{rid}.geojson"
+    if not p.exists():
+        return None
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] | None = None) -> dict:
+    """Join status `items` to the `geo` features.
+
+    Returns {"features": [{"id", "status", "matched"}...], "unmatched": [item names], "counts": {...}}.
+    A map feature with no status keeps status "unknown" (drawn faint); several map ways can share one name (a trail drawn
+    in pieces) and all take that name's status."""
+    aliases = aliases or {}
+    by_key: dict[tuple[str, str], list[dict]] = {}
+    for it in items:
+        by_key.setdefault((it["kind"], norm(it["name"])), []).append(it)
+
+    # map names per kind, for alias targets and the fuzzy pass
+    feats = geo.get("features", [])
+    names: dict[str, set[str]] = {"trail": set(), "lift": set()}
+    for f in feats:
+        n = norm(f["properties"].get("name", ""))
+        if n:
+            names[f["properties"]["kind"]].add(n)
+
+    # resolve each status item to a map name: exact, alias, fuzzy
+    resolved: dict[str, tuple[dict, str]] = {}     # "<kind>|<mapname>" -> (item, how)
+    unmatched: list[str] = []
+    for (kind, key), group in by_key.items():
+        item = _worst(group)
+        target, how = None, None
+        if key in names[kind]:
+            target, how = key, "exact"
+        elif aliases.get(key) in names[kind]:
+            target, how = aliases[key], "alias"
+        else:
+            # an alias target may itself be spelled a little differently (OSM "Chisolm" vs printed "Chisholm")
+            via = aliases.get(key)
+            close = via and difflib.get_close_matches(via, names[kind], n=1, cutoff=FUZZY_CUTOFF)
+            if close:
+                target, how = close[0], "alias"
+            else:
+                close = difflib.get_close_matches(key, names[kind], n=1, cutoff=FUZZY_CUTOFF)
+                if close:
+                    target, how = close[0], "fuzzy"
+        if target is None:
+            unmatched.append(item["name"])
+            continue
+        slot = f"{kind}|{target}"
+        # if two status rows land on one map name keep the more open one: the map line is one piece of terrain
+        if slot not in resolved or _rank(item["status"]) < _rank(resolved[slot][0]["status"]):
+            resolved[slot] = (item, how)
+
+    out, counts = [], {"trail": {"open": 0, "total": 0}, "lift": {"open": 0, "total": 0}}
+    for f in feats:
+        p = f["properties"]
+        slot = f"{p['kind']}|{norm(p.get('name', ''))}"
+        hit = resolved.get(slot)
+        out.append({"id": p["id"],
+                    "status": hit[0]["status"] if hit else "unknown",
+                    "matched": hit[1] if hit else "none",
+                    "difficulty": (hit[0].get("difficulty") if hit else None),
+                    "groomed": (hit[0].get("groomed") if hit else None)})
+    for it in items:                                 # counts come from the feed itself, not from what drew on the map
+        c = counts[it["kind"]]
+        c["total"] += 1
+        c["open"] += it["status"] == "open"
+    return {"features": out, "unmatched": sorted(set(unmatched)), "counts": counts}
+
+
+_ORDER = {"open": 0, "hold": 1, "scheduled": 2, "closed": 3}
+
+
+def _rank(status: str) -> int:
+    return _ORDER.get(status, 4)
+
+
+def _worst(group: list[dict]) -> dict:
+    """Same name listed twice by a feed (a trail split in sections): show the most open one."""
+    return min(group, key=lambda g: _rank(g["status"]))
+
+
+# ---------- storage (kv; small, overwritten, no schema change) ----------
+def kv_key(rid: str) -> str:
+    return KV_PREFIX + rid
+
+
+def store(archive, rid: str, items: list[dict], now: float | None = None) -> str:
+    """Write the status document if the items changed. Returns 'stored' or 'have'."""
+    old = archive.kv_get(kv_key(rid))
+    if old and old.get("items") == items:
+        return "have"
+    archive.kv_set(kv_key(rid), {"v": 1, "fetched": now if now is not None else time.time(), "items": items})
+    return "stored"
+
+
+def _read(archive, key: str):
+    """A visitor's read: through the web tier's short memo when the archive has one (see ArchiveBase.kv_get_read)."""
+    return (getattr(archive, "kv_get_read", None) or archive.kv_get)(key)
+
+
+def load(archive, rid: str) -> dict | None:
+    return _read(archive, kv_key(rid))
+
+
+# ---------- day-over-day history (kv too: small, kept on purpose, no schema change) ----------
+# terrain/<id>/day/<YYYY-MM-DD>  every name with its BEST status of that (Denver) day: a night poll that finds the lifts stopped
+#                                must not erase a day they ran. About 5 KB per resort and day.
+# terrain/<id>/days              {day: {"trail": [open, total], "lift": [open, total], "polls": n}}: the chart's one small read
+TZ = "America/Denver"
+
+
+def day_of(ts: float) -> str:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.fromtimestamp(ts, ZoneInfo(TZ)).strftime("%Y-%m-%d")
+
+
+def day_key(rid: str, day: str) -> str:
+    return f"{KV_PREFIX}{rid}/day/{day}"
+
+
+def days_key(rid: str) -> str:
+    return f"{KV_PREFIX}{rid}/days"
+
+
+def _counts(names: dict[str, str]) -> list[int]:
+    return [sum(1 for s in names.values() if s == "open"), len(names)]
+
+
+def record_day(archive, rid: str, items: list[dict], now: float | None = None) -> str:
+    """Fold one poll into the day's document and the per-day summary (one read, one write). Returns the day."""
+    now = time.time() if now is None else now
+    day = day_of(now)
+    k1, k2 = day_key(rid, day), days_key(rid)
+    got = archive.kv_get_many([k1, k2])
+    doc = got.get(k1) or {"v": 1, "day": day, "polls": 0, "first": now, "last": now, "trail": {}, "lift": {}}
+    for it in items:
+        seen = doc[it["kind"]]
+        old = seen.get(it["name"])
+        if old is None or _rank(it["status"]) < _rank(old):
+            seen[it["name"]] = it["status"]
+    doc["polls"] += 1
+    doc["last"] = now
+    summary = got.get(k2) or {"v": 1, "days": {}}
+    summary["days"][day] = {"trail": _counts(doc["trail"]), "lift": _counts(doc["lift"]), "polls": doc["polls"]}
+    archive.kv_set_many({k1: doc, k2: summary})
+    return day
+
+
+def history(archive, rid: str, days: int = 60) -> dict | None:
+    """What /api/terrain/<id>/history serves: open counts by day, and what opened or closed on the newest day compared with the
+    day before it. Reads the summary, then two day documents (about 10 KB in all, memoised on the web tier). None = unknown resort."""
+    if rid not in RESORT_IDS:
+        return None
+    summary = _read(archive, days_key(rid)) or {"days": {}}
+    keys = sorted(summary["days"])
+    series = [{"day": d, **summary["days"][d]} for d in keys[-max(days, 1):]]
+    out = {"id": rid, "days": series, "latest": None, "previous": None, "opened": [], "closed": []}
+    if not keys:
+        return out
+    newest, prev = keys[-1], (keys[-2] if len(keys) > 1 else None)
+    want = [day_key(rid, newest)] + ([day_key(rid, prev)] if prev else [])
+    docs = (getattr(archive, "kv_get_many_read", None) or archive.kv_get_many)(want)
+    a = docs.get(day_key(rid, newest))
+    b = docs.get(day_key(rid, prev)) if prev else None
+    out["latest"] = newest
+    if a and b:
+        out["previous"] = prev
+        for kind in ("lift", "trail"):
+            for name in sorted(a[kind]):
+                now_open, was_open = a[kind][name] == "open", b[kind].get(name) == "open"
+                if now_open and not was_open:
+                    out["opened"].append({"kind": kind, "name": name})
+                elif was_open and not now_open:
+                    out["closed"].append({"kind": kind, "name": name})
+    return out
+
+
+def view(archive, rid: str) -> dict | None:
+    """What /api/terrain/<id> serves: the join of the stored status and the geometry. None = unknown resort."""
+    from .resorts import BY_ID                      # local: keeps this module importable without the resort registry
+    geo = load_geo(rid) if rid in RESORT_IDS else None
+    if geo is None or rid not in BY_ID:
+        return None
+    try:
+        doc = load(archive, rid)
+    except Exception:                                # a database blip must not take the map down: draw it without status
+        doc = None
+    r = BY_ID[rid]
+    head = {"resort": {"id": rid, "name": r["name"], "lat": r["lat"], "lon": r["lon"]}}
+    if not doc:                                      # no status stored yet: the map still draws, every line "unknown"
+        j = build_view(rid, [], geo)
+        return {**head, "available": False, "fetched": None, **j}
+    j = build_view(rid, doc["items"], geo, load_aliases(rid))
+    return {**head, "available": True, "fetched": doc["fetched"], **j}
+
+
+# ---------- the resort's own published trail map: names printed on the image, found by scripts/build_trail_map.py ----------
+@lru_cache(maxsize=8)
+def load_labels(rid: str) -> dict | None:
+    """{"map": {file, w, h, credit, page, ...}, "labels": [{id, text, kind, cx, cy, w, h, angle}]} in IMAGE pixels, or None."""
+    p = ALIAS_DIR / f"{rid}_labels.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+def map_bearing(rid: str) -> int:
+    """The compass direction at the top of the resort's published trail map (from `build_trail_map.py bearing`), so the topo
+    view can open turned the same way as the map people know. 0 (north up) when there is none."""
+    doc = load_labels(rid)
+    return int(doc["map"].get("bearing", 0)) % 360 if doc else 0
+
+
+def label_view(archive, rid: str) -> dict | None:
+    """The published map's names joined to the stored status, by name only (the same `build_view` as the topo map; the labels play
+    the part of the geometry's features). Returns None for a resort without a labelled map."""
+    doc = load_labels(rid) if rid in RESORT_IDS else None
+    if doc is None:
+        return None
+    geo = {"features": [{"properties": {"id": l["id"], "name": l["text"], "kind": l["kind"]}} for l in doc["labels"]]}
+    try:
+        stored = load(archive, rid)
+    except Exception:                                # a database blip must not take the map down: draw it without status
+        stored = None
+    j = build_view(rid, stored["items"] if stored else [], geo, load_aliases(rid))
+    return {"map": doc["map"], "labels": doc["labels"], "available": bool(stored), "fetched": stored["fetched"] if stored else None, **j}
+
+
+def map_image(settings, rid: str) -> bytes | None:
+    """The map image's bytes. A copy in the local folder (maps_cache/, where scripts/build_trail_map.py renders it) wins; otherwise
+    the configured store (the private bucket in the hosted setup, through the volume cache on the web tier)."""
+    from .blobstore import LOCAL_DIRS, LocalStore, open_store
+    doc = load_labels(rid) if rid in RESORT_IDS else None
+    if doc is None:
+        return None
+    name = doc["map"]["file"]
+    data = LocalStore(LOCAL_DIRS["maps"]).get(name)
+    if data is None and settings.storage != "local":
+        data = open_store(settings, "maps").get(name)
+    return data
+
+
+# ---------- providers: one adapter per feed, each returns normalised items ----------
+# Both feeds below are the ones the resorts' own web pages call from every visitor's browser (found by reading the pages' public
+# scripts). They are undocumented, so every adapter is defensive: a changed shape raises, `update` keeps the last good document.
+Adapter = Callable[[object], list[dict]]         # (client) -> items
+
+_STATUS = {
+    "open": "open", "lower_open": "open", "upper_open": "open", "partially_open": "open",
+    "hold": "hold", "on_hold": "hold", "delayed": "hold",
+    "open_ski_school_only": "hold", "open_ski_ride_school_only": "hold", "open_school_only": "hold",   # open, but not to the public
+    "scheduled": "scheduled", "expected": "scheduled", "expected_to_open": "scheduled",
+    "closed": "closed",
+}
+
+
+def status_of(raw) -> str:
+    """Resort wording -> one of STATUSES. Unknown wording counts as closed (never shows terrain open by mistake)."""
+    return _STATUS.get(re.sub(r"[^a-z]+", "_", str(raw or "").strip().lower()).strip("_"), "closed")
+
+
+_DIFF = {"easy": "green", "easiest": "green", "beginner": "green", "novice": "green",
+         "intermediate": "blue", "advanced intermediate": "blue", "more difficult": "blue", "more_difficult": "blue",
+         "advanced": "black", "expert": "black", "difficult": "black", "most difficult": "black", "most_difficult": "black",
+         "extreme": "dbl", "extreme terrain": "dbl", "extreme_terrain": "dbl", "double black": "dbl", "very difficult": "dbl"}
+
+
+def diff_of(raw) -> str | None:
+    return _DIFF.get(str(raw or "").strip().lower().replace("-", " "))
+
+
+MTNFEED_CONFIG = "https://v4.mtnfeed.com/resorts/{path}.json"
+MTNPOWDER_FEED = "https://mtnpowder.com/feed/v3.json"
+
+
+def mtnpowder(path: str) -> Adapter:
+    """Alterra resorts (Winter Park): the Mtn Powder feed behind the resort's lift-and-trail widget. The widget's public config
+    (`v4.mtnfeed.com/resorts/<path>.json`) names the feed's resort ids and its read token; the token is fetched on every poll and
+    never stored or logged."""
+    def fetch(client) -> list[dict]:
+        cfg = client.get_json(MTNFEED_CONFIG.format(path=path), None, "meta", f"terrain config {path}")
+        feed = client.get_json(MTNPOWDER_FEED, {"bearer_token": cfg["bearerToken"], "resortId[]": list(cfg["resortIds"])},
+                               "meta", f"terrain feed {path}")
+        items = []
+        for resort in feed["Resorts"]:
+            for area in resort.get("MountainAreas", []):
+                if _NOT_RUNS.search(str(area.get("Name", ""))):
+                    continue                     # Steamboat lists "Boundary Access Gates", "Snowshoe Trails", "Activities"
+                for t in area.get("Trails", []):
+                    if str(t.get("TrailIcon", "")).lower() == "snowshoe":
+                        continue
+                    park = str(t.get("TrailIcon", "")).lower() == "park"
+                    items.append({"kind": "trail", "name": t["Name"], "status": status_of(t.get("StatusEnglish") or t.get("Status")),
+                                  "difficulty": "park" if park else diff_of(t.get("Difficulty")),
+                                  "groomed": str(t.get("Grooming", "")).lower() == "yes"})
+                for lift in area.get("Lifts", []):
+                    items.append({"kind": "lift", "name": lift["Name"], "status": status_of(lift.get("StatusEnglish") or lift.get("Status")),
+                                  "difficulty": None, "groomed": None})
+        return items
+    return fetch
+
+
+_NOT_RUNS = re.compile(r"\b(gates?|snowshoe\w*|uphill|nordic|activit\w*)\b", re.I)    # mtnpowder areas that are not lift-served runs
+_POWDR_TRAIL_TYPES = {"alpine_trail", "terrain_park_trail"}       # not uphill routes, cross-country, hiking or bike trails
+
+
+def powdr(api: str) -> Adapter:
+    """POWDR resorts (Copper): the Drupal API the resort's own trail report page reads (`<api>/dor/drupal/{trails,lifts}`)."""
+    def fetch(client) -> list[dict]:
+        items = []
+        for t in client.get_json(api + "/dor/drupal/trails", None, "meta", f"terrain trails {api}"):
+            if t.get("season") not in ("winter", "all") or not t.get("include", True) or t.get("type") not in _POWDR_TRAIL_TYPES:
+                continue
+            items.append({"kind": "trail", "name": t["name"], "status": status_of(t.get("status")),
+                          "difficulty": "park" if t.get("type") == "terrain_park_trail" else diff_of(t.get("difficulty")),
+                          "groomed": t.get("groom_status") == "groomed"})
+        for lift in client.get_json(api + "/dor/drupal/lifts", None, "meta", f"terrain lifts {api}"):
+            if lift.get("season") in ("winter", "all"):
+                items.append({"kind": "lift", "name": lift["name"], "status": status_of(lift.get("status")),
+                              "difficulty": None, "groomed": None})
+        return items
+    return fetch
+
+
+# feed kind -> adapter factory, given the resort's "feed" settings. Other kinds live in app/terrain_feeds/<kind>.py.
+FEEDS: dict[str, Callable[[dict], Adapter]] = {
+    "mtnpowder": lambda f: mtnpowder(f["path"]),
+    "powdr": lambda f: powdr(f["api"]),
+}
+
+
+def make_adapter(feed: dict) -> Adapter:
+    kind = str(feed.get("kind", ""))
+    if kind in FEEDS:
+        return FEEDS[kind](feed)
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", kind):
+        raise ValueError(f"bad feed kind {kind!r}")
+    return importlib.import_module(f"app.terrain_feeds.{kind}").adapter(feed)
+
+
+def _broken(err: Exception) -> Adapter:
+    def fetch(client):
+        raise RuntimeError(f"feed not usable: {err}")
+    return fetch
+
+
+def _providers() -> dict[str, Adapter]:
+    out = {}
+    for rid in RESORT_IDS:
+        try:
+            out[rid] = make_adapter(load_config(rid)["feed"])
+        except Exception as e:                       # one bad settings file must not stop the app or the other resorts
+            out[rid] = _broken(e)
+    return out
+
+
+PROVIDERS: dict[str, Adapter] = _providers()
+
+
+def clean_items(items: Iterable[dict]) -> list[dict]:
+    """Validate/normalise whatever an adapter produced, dropping rows without a name or a known kind."""
+    out = []
+    for it in items:
+        name = str(it.get("name", "")).strip()
+        kind = it.get("kind")
+        status = str(it.get("status", "")).lower()
+        if not name or kind not in ("trail", "lift"):
+            continue
+        out.append({"kind": kind, "name": name, "status": status if status in STATUSES else "closed",
+                    "difficulty": it.get("difficulty"), "groomed": it.get("groomed")})
+    return out
+
+
+def update(archive, client, rid: str) -> str:
+    """One poll for one resort: fetch -> normalise -> store. Keeps the last document if the fetch fails."""
+    adapter = PROVIDERS.get(rid)
+    if adapter is None:
+        return "skipped"
+    items = clean_items(adapter(client))
+    if not items:
+        return "empty"             # a feed that returns nothing is treated as a failure: never replace good data with it
+    now = time.time()
+    out = store(archive, rid, items, now)
+    record_day(archive, rid, items, now)    # every good poll, changed or not: each day with a poll gets its document
+    return out
+
+
+def update_all(archive, client) -> tuple[str, str]:
+    """The ingest step: poll every resort, one failure never stops the others. Returns (status, detail) like the other steps."""
+    got, errors = {}, []
+    for rid in RESORT_IDS:
+        try:
+            got[rid] = update(archive, client, rid)
+        except Exception as e:                       # undocumented feeds change: report it, keep the last good document
+            errors.append(f"{rid}: {type(e).__name__}: {str(e)[:100]}")
+    detail = "; ".join([f"{k} {v}" for k, v in got.items()] + errors)
+    if errors or "empty" in got.values():
+        return "error", detail
+    return ("stored" if "stored" in got.values() else "have"), detail

@@ -340,7 +340,7 @@ function skeleton(kind) {
 }
 
 // ---------- shell ----------
-const NAV = [['outlook', '/', 'Outlook'], ['resorts', '/resorts', 'Resorts'], ['changes', '/changes', 'Changes'], ['pattern', '/pattern', 'Pattern'], ['radar', '/radar', 'Radar'], ['performance', '/performance', 'Performance'], ['method', '/method', 'Method']];
+const NAV = [['outlook', '/', 'Outlook'], ['resorts', '/resorts', 'Resorts'], ['changes', '/changes', 'Changes'], ['pattern', '/pattern', 'Pattern'], ['radar', '/radar', 'Radar'], ['terrain', '/terrain', 'Terrain'], ['performance', '/performance', 'Performance'], ['method', '/method', 'Method']];
 let PAGE = null, renderTimer = null, token = 0;
 
 function buildChrome() {

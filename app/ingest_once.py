@@ -32,8 +32,8 @@ from .config import settings as default_settings
 
 NL = "\n"
 
-STEPS = ("forecast", "hrrr", "snotel", "derive", "aggregate", "verify", "radar", "pattern", "housekeeping")
-FAST = ("forecast", "hrrr", "snotel", "derive", "aggregate", "verify", "radar", "housekeeping")
+STEPS = ("forecast", "hrrr", "snotel", "derive", "aggregate", "verify", "terrain", "radar", "pattern", "housekeeping")
+FAST = ("forecast", "hrrr", "snotel", "derive", "aggregate", "verify", "terrain", "radar", "housekeeping")
 CRITICAL = ("forecast", "derive", "aggregate", "housekeeping")              # --lenient: other steps may fail without failing the job
 COOLDOWN_KEY = "rate_limit_until"
 
@@ -59,6 +59,12 @@ class Parts:
     def client(self):
         from .fetch import Client
         return self._get("client", lambda: Client(self.archive))
+
+    @property
+    def terrain_client(self):
+        """Its own client: a resort's 429 must not put the Open-Meteo forecast fetches into cooldown (they share `blocked_until`)."""
+        from .fetch import Client
+        return self._get("terrain_client", lambda: Client(self.archive))
 
     @property
     def stations(self) -> list[dict]:
@@ -165,6 +171,12 @@ def step_verify(p: Parts, force: bool = False):
     return ("stored" if out["written"] else "have"), f"{out['written']} snapshot rows" + (", summary rebuilt" if out["summary"] else "")
 
 
+def step_terrain(p: Parts, force: bool = False):
+    """Which trails and lifts are open at the resorts that have a Terrain map (app/terrain.py)."""
+    from . import terrain
+    return terrain.update_all(p.archive, p.terrain_client)
+
+
 def step_radar(p: Parts, force: bool = False):
     r = p.radar.run_once(force)
     return {"built": "stored", "have": "have"}.get(r, "error"), p.radar.error if r == "error" else (
@@ -186,7 +198,7 @@ def step_housekeeping(p: Parts, force: bool = False):
 
 
 HANDLERS = {"forecast": step_forecast, "hrrr": step_hrrr, "snotel": step_snotel, "derive": step_derive, "aggregate": step_aggregate,
-            "verify": step_verify, "radar": step_radar,
+            "verify": step_verify, "terrain": step_terrain, "radar": step_radar,
             "pattern": step_pattern, "housekeeping": step_housekeeping}
 
 

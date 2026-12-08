@@ -1,0 +1,20 @@
+{
+ "_note": "Winter Park (Alterra). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md",
+ "bbox": [
+  39.82,
+  -105.84,
+  39.92,
+  -105.73
+ ],
+ "feed": {
+  "kind": "mtnpowder",
+  "path": "winter-park"
+ },
+ "map": {
+  "url": "https://www.winterparkresort.com/-/media/winter-park/winter/winterparkresort_wintertrailmap.pdf",
+  "width": 3000,
+  "map_x1": 0.8,
+  "credit": "Trail map (c) Winter Park Resort",
+  "page": "https://www.winterparkresort.com/the-mountain/mountain-information/maps"
+ }
+}

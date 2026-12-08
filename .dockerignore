@@ -10,6 +10,7 @@ __pycache__
 # data: the archive, radar frames, pattern cycles (these live in volumes / Supabase, never in an image)
 data
 radar_cache
+maps_cache
 *.db
 *.db-wal
 *.db-shm

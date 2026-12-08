@@ -1,0 +1,20 @@
+{
+ "_note": "Copper Mountain (POWDR). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md",
+ "bbox": [
+  39.44,
+  -106.22,
+  39.51,
+  -106.11
+ ],
+ "feed": {
+  "kind": "powdr",
+  "api": "https://api.coppercolorado.com/api/v1"
+ },
+ "map": {
+  "url": "https://cms.coppercolorado.com/sites/default/files/2026-11/FY27_Maps_Web_MainTrailMap.pdf",
+  "width": 3600,
+  "map_x1": 1.0,
+  "credit": "Trail map (c) Copper Mountain Resort",
+  "page": "https://www.coppercolorado.com/the-mountain/trail-area-maps/winter-trail-map/"
+ }
+}

@@ -38,11 +38,11 @@ def test_every_step_runs_in_order_and_a_failure_does_not_skip_the_rest():
             return status, name
         return h
     handlers = {"forecast": rec("forecast", "stored"), "hrrr": boom, "snotel": rec("snotel"), "derive": rec("derive"),
-                "aggregate": rec("aggregate"), "verify": rec("verify"), "radar": rec("radar", "have"),
+                "aggregate": rec("aggregate"), "verify": rec("verify"), "terrain": rec("terrain"), "radar": rec("radar", "have"),
                 "pattern": rec("pattern"), "housekeeping": rec("housekeeping")}
     res = I.run(I.STEPS, FakeParts(), handlers)
     assert [r["step"] for r in res] == list(I.STEPS)
-    assert ran == ["forecast", "snotel", "derive", "aggregate", "verify", "radar", "pattern", "housekeeping"]
+    assert ran == ["forecast", "snotel", "derive", "aggregate", "verify", "terrain", "radar", "pattern", "housekeeping"]
     bad = res[1]
     assert bad["status"] == "error" and "RuntimeError: disk on fire" in bad["detail"] and bad["secs"] >= 0
 

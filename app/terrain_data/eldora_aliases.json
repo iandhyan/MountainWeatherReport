@@ -1,0 +1,12 @@
+{
+  "_note": "resort-feed name -> OpenStreetMap name. Only clear cases: a renamed trail, or a trail OSM draws as one line. The last two serve the published map only (printed 'CORONA TRV' and 'EASY WAY'; OSM matches those runs exactly first).",
+  "4 O'Clock": "Four O'Clock Trail",
+  "Upper Around the Horn": "Around the Horn",
+  "Lower Around the Horn": "Around the Horn",
+  "Hot Dog Alley": "Hotdog Alley",
+  "Upper Diamondback": "Upper Diamond Back",
+  "Lower Diamondback": "Lower Diamond Back",
+  "Sunkid": "Sun Kid",
+  "Corona Traverse": "Corona Trv",
+  "Easyway": "Easy Way"
+}

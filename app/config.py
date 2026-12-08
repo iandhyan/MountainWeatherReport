@@ -6,6 +6,7 @@ Defaults reproduce the original single-process, local behaviour, so a plain `uvi
                    scheduled job (python -m app.ingest_once).  Later steps of the deployment plan use this.
     SNOW_OFFLINE=1 never call the network (serve the archive only)
     SNOW_POLL=0    do not poll for new runs
+    SNOW_TERRAIN_MAPS=0   hide the Terrain page's "Published map" view (the resorts' own trail-map images, see app/terrain.py)
     SNOW_RADAR=0 / SNOW_SNOTEL=0 / SNOW_HRRR=0 / SNOW_PATTERN=0   turn one background job off
     SNOW_ARCHIVE   path of the SQLite archive (default data/archive.db)
     SNOW_DB_URL    postgresql://... to use Postgres (e.g. Supabase) instead of SQLite; SNOW_DB_SCHEMA picks a schema
@@ -15,7 +16,7 @@ Defaults reproduce the original single-process, local behaviour, so a plain `uvi
     SNOW_R2_ENDPOINT / SNOW_R2_BUCKET   https://<account id>.r2.cloudflarestorage.com and the bucket (default snow-blobs)
     SNOW_R2_ACCESS_KEY_ID / SNOW_R2_SECRET_ACCESS_KEY   (SECRET) an R2 API token: Object Read & Write for the ingest job,
                    Object Read only for the web tier
-    SNOW_SUPABASE_URL / SNOW_SUPABASE_BUCKET / SNOW_SUPABASE_KEY   the project URL, a public-read bucket (default snow-public),
+    SNOW_SUPABASE_URL / SNOW_SUPABASE_BUCKET / SNOW_SUPABASE_KEY   the project URL, a private bucket (default snow-public),
                    and the service-role key (only the ingest job needs it; never put it in the web tier or the repo)
     SNOW_PATTERN_KEEP   GEFS pattern cycles to keep in storage (default 6)
     SNOW_PUBLIC=1  the site is open to strangers (always true for SNOW_ROLE=web): /api/status hides internals, requests are
@@ -110,7 +111,7 @@ class Settings:
     r2_access_key_id: str = field(default="", repr=False)       # (SECRET) an R2 API token's key id: read-write for the ingest job, read-only for the web tier
     r2_secret_access_key: str = field(default="", repr=False)   # (SECRET)
     supabase_url: str = ""       # https://<project>.supabase.co
-    supabase_key: str = ""       # service-role key: only the ingest job sets it (SECRET); the web tier reads the public bucket
+    supabase_key: str = ""       # service-role key (SECRET): only the ingest job sets it; never a public web host (use r2 there)
     supabase_bucket: str = "snow-public"
     pattern_keep: int = 6        # GEFS pattern cycles kept in storage
     public: bool = False         # exposed to strangers: trims /api/status, rate-limits, no open refresh
@@ -129,6 +130,7 @@ class Settings:
     egress_budget_mb: float = 0  # megabytes the web tier may read from Supabase per month (0 = no limit); see app/egress.py
     egress_day_fraction: float = 0.05   # the share of that budget one day may use
     egress_pass_cap_mb: float = 0.0      # megabytes one process may read from Supabase (0 = no cap); the data job sets it per run
+    terrain_maps: bool = True    # the Terrain page's "Published map" view (the resorts' own trail-map images); SNOW_TERRAIN_MAPS=0 turns it off
 
     @classmethod
     def from_env(cls, env=None) -> "Settings":
@@ -196,6 +198,7 @@ class Settings:
             egress_day_fraction=min(max(_days(env, "SNOW_EGRESS_DAY_FRACTION"), 0.0), 1.0)
             if env.get("SNOW_EGRESS_DAY_FRACTION", "").strip() else 0.05,
             egress_pass_cap_mb=max(_days(env, "SNOW_EGRESS_PASS_CAP_MB"), 0.0),
+            terrain_maps=env.get("SNOW_TERRAIN_MAPS", "1").strip() != "0",
         )
 
 

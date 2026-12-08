@@ -114,7 +114,7 @@ TILE_HOSTS = ("server.arcgisonline.com", "basemap.nationalmap.gov")
 
 
 def test_no_page_asks_google_for_fonts_and_every_page_loads_the_local_ones():
-    assert len(PAGES) == 8
+    assert len(PAGES) == 9
     for p in PAGES:
         t = p.read_text(encoding="utf-8")
         assert "fonts.googleapis.com" not in t and "fonts.gstatic.com" not in t, p.name

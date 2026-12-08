@@ -1,0 +1,20 @@
+{
+ "_note": "Eldora Mountain (POWDR). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md",
+ "bbox": [
+  39.897,
+  -105.623,
+  39.977,
+  -105.543
+ ],
+ "feed": {
+  "kind": "powdr",
+  "api": "https://api.eldora.com/api/v1"
+ },
+ "map": {
+  "url": "https://cms.eldora.com/sites/default/files/2025-11/Eldora_25.26_Alpine%20Map_Web.pdf",
+  "width": 3600,
+  "map_x1": 1.0,
+  "credit": "Trail map (c) Eldora Mountain",
+  "page": "https://www.eldora.com/the-mountain/maps/alpine-trail-map/"
+ }
+}

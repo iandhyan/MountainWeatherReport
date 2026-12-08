@@ -1,0 +1,20 @@
+{
+ "_note": "Arapahoe Basin (Alterra). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md",
+ "bbox": [
+  39.6,
+  -105.92,
+  39.66,
+  -105.84
+ ],
+ "feed": {
+  "kind": "mtnpowder",
+  "path": "arapahoe-basin"
+ },
+ "map": {
+  "url": "https://www.arapahoebasin.com/uploaded/trailmaps/a%20basin%20map%202025.pdf",
+  "width": 3600,
+  "map_x1": 1.0,
+  "credit": "Trail map (c) Arapahoe Basin Ski Area",
+  "page": "https://www.arapahoebasin.com/trail-maps/"
+ }
+}

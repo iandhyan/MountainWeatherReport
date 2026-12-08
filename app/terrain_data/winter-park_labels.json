@@ -1,0 +1,2244 @@
+{
+ "map": {
+  "file": "winter-park.jpg",
+  "w": 3000,
+  "h": 2113,
+  "source_url": "https://www.winterparkresort.com/-/media/winter-park/winter/winterparkresort_wintertrailmap.pdf",
+  "page": "https://www.winterparkresort.com/the-mountain/mountain-information/maps",
+  "credit": "Trail map (c) Winter Park Resort",
+  "retrieved": "2026-12-06",
+  "bearing": 197
+ },
+ "labels": [
+  {
+   "text": "Parry's Peek",
+   "kind": "trail",
+   "cx": 672,
+   "cy": 568,
+   "w": 120,
+   "h": 16,
+   "angle": -20,
+   "id": 1
+  },
+  {
+   "text": "Forget-Me-Not",
+   "kind": "trail",
+   "cx": 918,
+   "cy": 540,
+   "w": 100,
+   "h": 16,
+   "angle": -65,
+   "id": 2
+  },
+  {
+   "text": "Juniper",
+   "kind": "trail",
+   "cx": 945,
+   "cy": 590,
+   "w": 50,
+   "h": 16,
+   "angle": -65,
+   "id": 3
+  },
+  {
+   "text": "Larkspur",
+   "kind": "trail",
+   "cx": 1030,
+   "cy": 580,
+   "w": 65,
+   "h": 16,
+   "angle": -65,
+   "id": 4
+  },
+  {
+   "text": "Village Way",
+   "kind": "trail",
+   "cx": 1182,
+   "cy": 596,
+   "w": 75,
+   "h": 14,
+   "angle": 18,
+   "id": 5
+  },
+  {
+   "text": "Vasquez Cirque Access",
+   "kind": "trail",
+   "cx": 1253,
+   "cy": 457,
+   "w": 170,
+   "h": 14,
+   "angle": 3,
+   "id": 6
+  },
+  {
+   "text": "Belle Fourche",
+   "kind": "trail",
+   "cx": 1300,
+   "cy": 598,
+   "w": 100,
+   "h": 14,
+   "angle": 25,
+   "id": 7
+  },
+  {
+   "text": "South Headwall",
+   "kind": "trail",
+   "cx": 1366,
+   "cy": 515,
+   "w": 18,
+   "h": 18,
+   "angle": 0,
+   "id": 8
+  },
+  {
+   "text": "South Basin",
+   "kind": "trail",
+   "cx": 1378,
+   "cy": 568,
+   "w": 70,
+   "h": 14,
+   "angle": 0,
+   "id": 9
+  },
+  {
+   "text": "Cornice Canyon",
+   "kind": "trail",
+   "cx": 1393,
+   "cy": 495,
+   "w": 18,
+   "h": 18,
+   "angle": 0,
+   "id": 10
+  },
+  {
+   "text": "Playing Fields",
+   "kind": "trail",
+   "cx": 1419,
+   "cy": 493,
+   "w": 18,
+   "h": 18,
+   "angle": 0,
+   "id": 11
+  },
+  {
+   "text": "West Headwall",
+   "kind": "trail",
+   "cx": 1441,
+   "cy": 489,
+   "w": 18,
+   "h": 18,
+   "angle": 0,
+   "id": 12
+  },
+  {
+   "text": "The Cowboys",
+   "kind": "trail",
+   "cx": 1484,
+   "cy": 508,
+   "w": 18,
+   "h": 18,
+   "angle": 0,
+   "id": 13
+  },
+  {
+   "text": "100's",
+   "kind": "trail",
+   "cx": 1503,
+   "cy": 585,
+   "w": 30,
+   "h": 14,
+   "angle": 0,
+   "id": 14
+  },
+  {
+   "text": "Slim Pickins",
+   "kind": "trail",
+   "cx": 1509,
+   "cy": 526,
+   "w": 18,
+   "h": 18,
+   "angle": 0,
+   "id": 15
+  },
+  {
+   "text": "Hard Core Resistor",
+   "kind": "trail",
+   "cx": 1533,
+   "cy": 527,
+   "w": 18,
+   "h": 18,
+   "angle": 0,
+   "id": 16
+  },
+  {
+   "text": "Shenko's Chute",
+   "kind": "trail",
+   "cx": 1559,
+   "cy": 537,
+   "w": 18,
+   "h": 18,
+   "angle": 0,
+   "id": 17
+  },
+  {
+   "text": "Heart of Darkness",
+   "kind": "trail",
+   "cx": 1559,
+   "cy": 566,
+   "w": 18,
+   "h": 18,
+   "angle": 0,
+   "id": 18
+  },
+  {
+   "text": "A Chute",
+   "kind": "trail",
+   "cx": 1567,
+   "cy": 588,
+   "w": 14,
+   "h": 14,
+   "angle": 0,
+   "id": 19
+  },
+  {
+   "text": "B Chute",
+   "kind": "trail",
+   "cx": 1587,
+   "cy": 553,
+   "w": 14,
+   "h": 14,
+   "angle": 0,
+   "id": 20
+  },
+  {
+   "text": "C Chute",
+   "kind": "trail",
+   "cx": 1615,
+   "cy": 550,
+   "w": 14,
+   "h": 14,
+   "angle": 0,
+   "id": 21
+  },
+  {
+   "text": "D Chute",
+   "kind": "trail",
+   "cx": 1662,
+   "cy": 551,
+   "w": 14,
+   "h": 14,
+   "angle": 0,
+   "id": 22
+  },
+  {
+   "text": "E Chute",
+   "kind": "trail",
+   "cx": 1682,
+   "cy": 571,
+   "w": 14,
+   "h": 14,
+   "angle": 0,
+   "id": 23
+  },
+  {
+   "text": "Alphabet Chutes",
+   "kind": "trail",
+   "cx": 1695,
+   "cy": 540,
+   "w": 95,
+   "h": 14,
+   "angle": 15,
+   "id": 24
+  },
+  {
+   "text": "F Chute",
+   "kind": "trail",
+   "cx": 1705,
+   "cy": 575,
+   "w": 14,
+   "h": 14,
+   "angle": 0,
+   "id": 25
+  },
+  {
+   "text": "Parry's Peek",
+   "kind": "trail",
+   "cx": 283,
+   "cy": 795,
+   "w": 70,
+   "h": 14,
+   "angle": -80,
+   "id": 26
+  },
+  {
+   "text": "Forever Eva",
+   "kind": "trail",
+   "cx": 443,
+   "cy": 695,
+   "w": 85,
+   "h": 16,
+   "angle": -80,
+   "id": 27
+  },
+  {
+   "text": "Panoramic Express",
+   "kind": "lift",
+   "cx": 505,
+   "cy": 765,
+   "w": 120,
+   "h": 22,
+   "angle": -35,
+   "id": 28
+  },
+  {
+   "text": "Johnstone Junction",
+   "kind": "trail",
+   "cx": 560,
+   "cy": 655,
+   "w": 95,
+   "h": 28,
+   "angle": 90,
+   "id": 29
+  },
+  {
+   "text": "Willett's Way",
+   "kind": "trail",
+   "cx": 650,
+   "cy": 665,
+   "w": 95,
+   "h": 16,
+   "angle": 82,
+   "id": 30
+  },
+  {
+   "text": "Kinnikinnic",
+   "kind": "trail",
+   "cx": 698,
+   "cy": 650,
+   "w": 100,
+   "h": 16,
+   "angle": 90,
+   "id": 31
+  },
+  {
+   "text": "Edelweiss",
+   "kind": "trail",
+   "cx": 735,
+   "cy": 775,
+   "w": 80,
+   "h": 16,
+   "angle": 0,
+   "id": 32
+  },
+  {
+   "text": "Calypso",
+   "kind": "trail",
+   "cx": 743,
+   "cy": 725,
+   "w": 60,
+   "h": 16,
+   "angle": 90,
+   "id": 33
+  },
+  {
+   "text": "Paintbrush",
+   "kind": "trail",
+   "cx": 788,
+   "cy": 625,
+   "w": 80,
+   "h": 16,
+   "angle": -82,
+   "id": 34
+  },
+  {
+   "text": "Sky Pilot",
+   "kind": "trail",
+   "cx": 1018,
+   "cy": 650,
+   "w": 70,
+   "h": 16,
+   "angle": -70,
+   "id": 35
+  },
+  {
+   "text": "Lupin",
+   "kind": "trail",
+   "cx": 1020,
+   "cy": 742,
+   "w": 40,
+   "h": 16,
+   "angle": -20,
+   "id": 36
+  },
+  {
+   "text": "Primrose",
+   "kind": "trail",
+   "cx": 1040,
+   "cy": 778,
+   "w": 60,
+   "h": 16,
+   "angle": 0,
+   "id": 37
+  },
+  {
+   "text": "Fireberry Glade",
+   "kind": "trail",
+   "cx": 1055,
+   "cy": 710,
+   "w": 100,
+   "h": 16,
+   "angle": -25,
+   "id": 38
+  },
+  {
+   "text": "Thunderbird",
+   "kind": "trail",
+   "cx": 1395,
+   "cy": 787,
+   "w": 70,
+   "h": 14,
+   "angle": 25,
+   "id": 39
+  },
+  {
+   "text": "Eagle Wind",
+   "kind": "lift",
+   "cx": 1400,
+   "cy": 755,
+   "w": 80,
+   "h": 20,
+   "angle": 25,
+   "id": 40
+  },
+  {
+   "text": "Little Raven",
+   "kind": "trail",
+   "cx": 1437,
+   "cy": 767,
+   "w": 65,
+   "h": 14,
+   "angle": 28,
+   "id": 41
+  },
+  {
+   "text": "Medicine Man",
+   "kind": "trail",
+   "cx": 1443,
+   "cy": 747,
+   "w": 75,
+   "h": 14,
+   "angle": 28,
+   "id": 42
+  },
+  {
+   "text": "Black Coal",
+   "kind": "trail",
+   "cx": 1452,
+   "cy": 728,
+   "w": 60,
+   "h": 14,
+   "angle": 28,
+   "id": 43
+  },
+  {
+   "text": "Left Hand",
+   "kind": "trail",
+   "cx": 1467,
+   "cy": 708,
+   "w": 55,
+   "h": 14,
+   "angle": 28,
+   "id": 44
+  },
+  {
+   "text": "Eldorado",
+   "kind": "trail",
+   "cx": 1580,
+   "cy": 673,
+   "w": 55,
+   "h": 14,
+   "angle": 0,
+   "id": 45
+  },
+  {
+   "text": "Rollover",
+   "kind": "trail",
+   "cx": 1585,
+   "cy": 608,
+   "w": 55,
+   "h": 14,
+   "angle": 0,
+   "id": 46
+  },
+  {
+   "text": "Upper Egress",
+   "kind": "trail",
+   "cx": 1595,
+   "cy": 765,
+   "w": 85,
+   "h": 14,
+   "angle": 35,
+   "id": 47
+  },
+  {
+   "text": "Nirvana",
+   "kind": "trail",
+   "cx": 1650,
+   "cy": 713,
+   "w": 50,
+   "h": 14,
+   "angle": 0,
+   "id": 48
+  },
+  {
+   "text": "Waterfall",
+   "kind": "trail",
+   "cx": 1715,
+   "cy": 745,
+   "w": 60,
+   "h": 14,
+   "angle": -30,
+   "id": 49
+  },
+  {
+   "text": "G-Face",
+   "kind": "trail",
+   "cx": 1760,
+   "cy": 603,
+   "w": 55,
+   "h": 14,
+   "angle": -60,
+   "id": 50
+  },
+  {
+   "text": "Go-Joe",
+   "kind": "trail",
+   "cx": 1778,
+   "cy": 625,
+   "w": 45,
+   "h": 14,
+   "angle": -50,
+   "id": 51
+  },
+  {
+   "text": "Shadow Chute",
+   "kind": "trail",
+   "cx": 1815,
+   "cy": 660,
+   "w": 75,
+   "h": 14,
+   "angle": -70,
+   "id": 52
+  },
+  {
+   "text": "Jr South",
+   "kind": "trail",
+   "cx": 1858,
+   "cy": 668,
+   "w": 45,
+   "h": 14,
+   "angle": -35,
+   "id": 53
+  },
+  {
+   "text": "Jelly Roll",
+   "kind": "trail",
+   "cx": 1932,
+   "cy": 660,
+   "w": 55,
+   "h": 14,
+   "angle": 35,
+   "id": 54
+  },
+  {
+   "text": "Jr North",
+   "kind": "trail",
+   "cx": 1980,
+   "cy": 730,
+   "w": 55,
+   "h": 14,
+   "angle": -25,
+   "id": 55
+  },
+  {
+   "text": "Edelweiss",
+   "kind": "trail",
+   "cx": 370,
+   "cy": 902,
+   "w": 65,
+   "h": 14,
+   "angle": -55,
+   "id": 56
+  },
+  {
+   "text": "Bluebell",
+   "kind": "trail",
+   "cx": 423,
+   "cy": 883,
+   "w": 55,
+   "h": 14,
+   "angle": -50,
+   "id": 57
+  },
+  {
+   "text": "Roundhouse",
+   "kind": "trail",
+   "cx": 435,
+   "cy": 995,
+   "w": 65,
+   "h": 14,
+   "angle": -25,
+   "id": 58
+  },
+  {
+   "text": "Columbine",
+   "kind": "trail",
+   "cx": 437,
+   "cy": 918,
+   "w": 60,
+   "h": 14,
+   "angle": 0,
+   "id": 59
+  },
+  {
+   "text": "Trestle",
+   "kind": "trail",
+   "cx": 533,
+   "cy": 988,
+   "w": 40,
+   "h": 14,
+   "angle": -75,
+   "id": 60
+  },
+  {
+   "text": "Columbine",
+   "kind": "trail",
+   "cx": 597,
+   "cy": 860,
+   "w": 70,
+   "h": 14,
+   "angle": -25,
+   "id": 61
+  },
+  {
+   "text": "Baldy's",
+   "kind": "trail",
+   "cx": 612,
+   "cy": 990,
+   "w": 40,
+   "h": 12,
+   "angle": 0,
+   "id": 62
+  },
+  {
+   "text": "Awe Chute",
+   "kind": "trail",
+   "cx": 620,
+   "cy": 970,
+   "w": 50,
+   "h": 12,
+   "angle": 0,
+   "id": 63
+  },
+  {
+   "text": "Hole-in-the-Wall",
+   "kind": "trail",
+   "cx": 631,
+   "cy": 955,
+   "w": 90,
+   "h": 12,
+   "angle": 0,
+   "id": 64
+  },
+  {
+   "text": "Better Not",
+   "kind": "trail",
+   "cx": 632,
+   "cy": 943,
+   "w": 45,
+   "h": 12,
+   "angle": 0,
+   "id": 65
+  },
+  {
+   "text": "Roundhouse",
+   "kind": "trail",
+   "cx": 633,
+   "cy": 906,
+   "w": 70,
+   "h": 14,
+   "angle": -12,
+   "id": 66
+  },
+  {
+   "text": "Sunnyside Express",
+   "kind": "lift",
+   "cx": 640,
+   "cy": 883,
+   "w": 150,
+   "h": 20,
+   "angle": -15,
+   "id": 67
+  },
+  {
+   "text": "Key Hole",
+   "kind": "trail",
+   "cx": 697,
+   "cy": 923,
+   "w": 35,
+   "h": 12,
+   "angle": -5,
+   "id": 68
+  },
+  {
+   "text": "Wildwood Glade",
+   "kind": "trail",
+   "cx": 745,
+   "cy": 800,
+   "w": 60,
+   "h": 28,
+   "angle": 0,
+   "id": 69
+  },
+  {
+   "text": "Bellmar Bowl",
+   "kind": "trail",
+   "cx": 766,
+   "cy": 838,
+   "w": 45,
+   "h": 28,
+   "angle": 0,
+   "id": 70
+  },
+  {
+   "text": "Sleeper",
+   "kind": "trail",
+   "cx": 798,
+   "cy": 947,
+   "w": 40,
+   "h": 14,
+   "angle": 80,
+   "id": 71
+  },
+  {
+   "text": "Rollins Ridge",
+   "kind": "trail",
+   "cx": 835,
+   "cy": 863,
+   "w": 65,
+   "h": 14,
+   "angle": -20,
+   "id": 72
+  },
+  {
+   "text": "Sidetrack",
+   "kind": "trail",
+   "cx": 850,
+   "cy": 918,
+   "w": 55,
+   "h": 14,
+   "angle": -75,
+   "id": 73
+  },
+  {
+   "text": "Sluice Box",
+   "kind": "trail",
+   "cx": 918,
+   "cy": 960,
+   "w": 55,
+   "h": 14,
+   "angle": -70,
+   "id": 74
+  },
+  {
+   "text": "Whistlestop",
+   "kind": "trail",
+   "cx": 945,
+   "cy": 900,
+   "w": 90,
+   "h": 14,
+   "angle": 55,
+   "id": 75
+  },
+  {
+   "text": "Olympia Spur",
+   "kind": "trail",
+   "cx": 1040,
+   "cy": 968,
+   "w": 70,
+   "h": 14,
+   "angle": 35,
+   "id": 76
+  },
+  {
+   "text": "Switchyard",
+   "kind": "trail",
+   "cx": 1065,
+   "cy": 823,
+   "w": 60,
+   "h": 14,
+   "angle": 15,
+   "id": 77
+  },
+  {
+   "text": "Hobo Alley",
+   "kind": "trail",
+   "cx": 1065,
+   "cy": 875,
+   "w": 55,
+   "h": 14,
+   "angle": 15,
+   "id": 78
+  },
+  {
+   "text": "Lonesome Whistle Upper",
+   "kind": "trail",
+   "cx": 1080,
+   "cy": 913,
+   "w": 100,
+   "h": 14,
+   "angle": 20,
+   "id": 79
+  },
+  {
+   "text": "Village Way",
+   "kind": "trail",
+   "cx": 1170,
+   "cy": 870,
+   "w": 80,
+   "h": 14,
+   "angle": 45,
+   "id": 80
+  },
+  {
+   "text": "High Lonesome Express",
+   "kind": "lift",
+   "cx": 1225,
+   "cy": 975,
+   "w": 190,
+   "h": 22,
+   "angle": 25,
+   "id": 81
+  },
+  {
+   "text": "High Lonesome Trail",
+   "kind": "trail",
+   "cx": 1235,
+   "cy": 995,
+   "w": 130,
+   "h": 14,
+   "angle": 30,
+   "id": 82
+  },
+  {
+   "text": "Thunderbird Traverse",
+   "kind": "trail",
+   "cx": 1335,
+   "cy": 830,
+   "w": 130,
+   "h": 14,
+   "angle": 3,
+   "id": 83
+  },
+  {
+   "text": "Sharp Nose",
+   "kind": "trail",
+   "cx": 1700,
+   "cy": 883,
+   "w": 55,
+   "h": 14,
+   "angle": 35,
+   "id": 84
+  },
+  {
+   "text": "Eagle Wind",
+   "kind": "trail",
+   "cx": 1708,
+   "cy": 913,
+   "w": 55,
+   "h": 14,
+   "angle": 35,
+   "id": 85
+  },
+  {
+   "text": "Jelly Roll Glades",
+   "kind": "trail",
+   "cx": 1785,
+   "cy": 822,
+   "w": 90,
+   "h": 14,
+   "angle": 0,
+   "id": 86
+  },
+  {
+   "text": "Corona Way",
+   "kind": "trail",
+   "cx": 313,
+   "cy": 1080,
+   "w": 80,
+   "h": 14,
+   "angle": 80,
+   "id": 87
+  },
+  {
+   "text": "Cannonball",
+   "kind": "trail",
+   "cx": 462,
+   "cy": 1148,
+   "w": 60,
+   "h": 14,
+   "angle": -20,
+   "id": 88
+  },
+  {
+   "text": "Long Haul",
+   "kind": "trail",
+   "cx": 472,
+   "cy": 1180,
+   "w": 55,
+   "h": 14,
+   "angle": -20,
+   "id": 89
+  },
+  {
+   "text": "Runaway",
+   "kind": "trail",
+   "cx": 525,
+   "cy": 1055,
+   "w": 55,
+   "h": 14,
+   "angle": -20,
+   "id": 90
+  },
+  {
+   "text": "Jeff's",
+   "kind": "trail",
+   "cx": 610,
+   "cy": 1010,
+   "w": 35,
+   "h": 12,
+   "angle": 0,
+   "id": 91
+  },
+  {
+   "text": "Railbender",
+   "kind": "trail",
+   "cx": 620,
+   "cy": 1190,
+   "w": 60,
+   "h": 14,
+   "angle": 90,
+   "id": 92
+  },
+  {
+   "text": "Phantom Bridge",
+   "kind": "trail",
+   "cx": 685,
+   "cy": 1060,
+   "w": 75,
+   "h": 14,
+   "angle": 80,
+   "id": 93
+  },
+  {
+   "text": "Freeriders",
+   "kind": "trail",
+   "cx": 735,
+   "cy": 1055,
+   "w": 65,
+   "h": 14,
+   "angle": -75,
+   "id": 94
+  },
+  {
+   "text": "Sleeper",
+   "kind": "trail",
+   "cx": 737,
+   "cy": 1160,
+   "w": 40,
+   "h": 14,
+   "angle": -80,
+   "id": 95
+  },
+  {
+   "text": "Little Ten",
+   "kind": "trail",
+   "cx": 762,
+   "cy": 1020,
+   "w": 45,
+   "h": 14,
+   "angle": 82,
+   "id": 96
+  },
+  {
+   "text": "Super Gauge Express",
+   "kind": "lift",
+   "cx": 843,
+   "cy": 1175,
+   "w": 150,
+   "h": 20,
+   "angle": -82,
+   "id": 97
+  },
+  {
+   "text": "Pine Cliffs",
+   "kind": "trail",
+   "cx": 918,
+   "cy": 1008,
+   "w": 55,
+   "h": 14,
+   "angle": -45,
+   "id": 98
+  },
+  {
+   "text": "Upper Arrowhead Loop",
+   "kind": "trail",
+   "cx": 922,
+   "cy": 1095,
+   "w": 100,
+   "h": 14,
+   "angle": -80,
+   "id": 99
+  },
+  {
+   "text": "Iron Horse",
+   "kind": "lift",
+   "cx": 922,
+   "cy": 1140,
+   "w": 80,
+   "h": 20,
+   "angle": -80,
+   "id": 100
+  },
+  {
+   "text": "Iron Horse Trail",
+   "kind": "trail",
+   "cx": 937,
+   "cy": 1165,
+   "w": 55,
+   "h": 14,
+   "angle": -80,
+   "id": 101
+  },
+  {
+   "text": "Golden Spike",
+   "kind": "trail",
+   "cx": 957,
+   "cy": 1128,
+   "w": 60,
+   "h": 14,
+   "angle": 70,
+   "id": 102
+  },
+  {
+   "text": "Sterling Way",
+   "kind": "trail",
+   "cx": 1000,
+   "cy": 1085,
+   "w": 60,
+   "h": 14,
+   "angle": 65,
+   "id": 103
+  },
+  {
+   "text": "Narrow Gauge",
+   "kind": "trail",
+   "cx": 1030,
+   "cy": 1000,
+   "w": 65,
+   "h": 14,
+   "angle": -25,
+   "id": 104
+  },
+  {
+   "text": "Mary Jane",
+   "kind": "trail",
+   "cx": 1050,
+   "cy": 1125,
+   "w": 50,
+   "h": 14,
+   "angle": -55,
+   "id": 105
+  },
+  {
+   "text": "Gandy Dancer",
+   "kind": "trail",
+   "cx": 1050,
+   "cy": 1170,
+   "w": 60,
+   "h": 14,
+   "angle": -60,
+   "id": 106
+  },
+  {
+   "text": "Mary Jane",
+   "kind": "trail",
+   "cx": 1092,
+   "cy": 1060,
+   "w": 50,
+   "h": 14,
+   "angle": -80,
+   "id": 107
+  },
+  {
+   "text": "Whistlestop",
+   "kind": "trail",
+   "cx": 1205,
+   "cy": 1095,
+   "w": 70,
+   "h": 14,
+   "angle": 55,
+   "id": 108
+  },
+  {
+   "text": "Hook Up",
+   "kind": "trail",
+   "cx": 1305,
+   "cy": 1117,
+   "w": 40,
+   "h": 14,
+   "angle": -15,
+   "id": 109
+  },
+  {
+   "text": "Jabberwocky",
+   "kind": "trail",
+   "cx": 1402,
+   "cy": 1160,
+   "w": 70,
+   "h": 14,
+   "angle": -15,
+   "id": 110
+  },
+  {
+   "text": "Gunbarrel",
+   "kind": "trail",
+   "cx": 1600,
+   "cy": 1053,
+   "w": 70,
+   "h": 14,
+   "angle": 15,
+   "id": 111
+  },
+  {
+   "text": "Lonesome Whistle Lower",
+   "kind": "trail",
+   "cx": 1605,
+   "cy": 1157,
+   "w": 90,
+   "h": 14,
+   "angle": 40,
+   "id": 112
+  },
+  {
+   "text": "Gambler",
+   "kind": "trail",
+   "cx": 1717,
+   "cy": 1140,
+   "w": 50,
+   "h": 14,
+   "angle": 90,
+   "id": 113
+  },
+  {
+   "text": "Aces & Eights",
+   "kind": "trail",
+   "cx": 1783,
+   "cy": 1167,
+   "w": 95,
+   "h": 14,
+   "angle": 85,
+   "id": 114
+  },
+  {
+   "text": "Wild Spur Trail",
+   "kind": "trail",
+   "cx": 1832,
+   "cy": 1170,
+   "w": 60,
+   "h": 14,
+   "angle": 70,
+   "id": 115
+  },
+  {
+   "text": "Lower Egress",
+   "kind": "trail",
+   "cx": 1870,
+   "cy": 1020,
+   "w": 60,
+   "h": 14,
+   "angle": 30,
+   "id": 116
+  },
+  {
+   "text": "Sundance",
+   "kind": "trail",
+   "cx": 1920,
+   "cy": 1190,
+   "w": 55,
+   "h": 14,
+   "angle": 25,
+   "id": 117
+  },
+  {
+   "text": "Stagecoach",
+   "kind": "trail",
+   "cx": 1967,
+   "cy": 1138,
+   "w": 55,
+   "h": 14,
+   "angle": 40,
+   "id": 118
+  },
+  {
+   "text": "Corona Way",
+   "kind": "trail",
+   "cx": 408,
+   "cy": 1367,
+   "w": 75,
+   "h": 14,
+   "angle": 25,
+   "id": 119
+  },
+  {
+   "text": "Coupler",
+   "kind": "trail",
+   "cx": 440,
+   "cy": 1295,
+   "w": 45,
+   "h": 14,
+   "angle": -55,
+   "id": 120
+  },
+  {
+   "text": "Brakeman",
+   "kind": "trail",
+   "cx": 445,
+   "cy": 1253,
+   "w": 50,
+   "h": 14,
+   "angle": -20,
+   "id": 121
+  },
+  {
+   "text": "Short Haul",
+   "kind": "trail",
+   "cx": 470,
+   "cy": 1210,
+   "w": 55,
+   "h": 14,
+   "angle": -20,
+   "id": 122
+  },
+  {
+   "text": "Boiler",
+   "kind": "trail",
+   "cx": 487,
+   "cy": 1310,
+   "w": 35,
+   "h": 14,
+   "angle": -70,
+   "id": 123
+  },
+  {
+   "text": "Needles Eye",
+   "kind": "trail",
+   "cx": 535,
+   "cy": 1320,
+   "w": 55,
+   "h": 14,
+   "angle": -75,
+   "id": 124
+  },
+  {
+   "text": "Derailer",
+   "kind": "trail",
+   "cx": 572,
+   "cy": 1300,
+   "w": 50,
+   "h": 14,
+   "angle": -85,
+   "id": 125
+  },
+  {
+   "text": "Sleepy Hollow",
+   "kind": "trail",
+   "cx": 690,
+   "cy": 1380,
+   "w": 65,
+   "h": 14,
+   "angle": -85,
+   "id": 126
+  },
+  {
+   "text": "Challenger",
+   "kind": "lift",
+   "cx": 693,
+   "cy": 1225,
+   "w": 90,
+   "h": 20,
+   "angle": -85,
+   "id": 127
+  },
+  {
+   "text": "Riflesight Notch",
+   "kind": "trail",
+   "cx": 755,
+   "cy": 1360,
+   "w": 75,
+   "h": 14,
+   "angle": -65,
+   "id": 128
+  },
+  {
+   "text": "Pony Express",
+   "kind": "lift",
+   "cx": 813,
+   "cy": 1375,
+   "w": 100,
+   "h": 20,
+   "angle": -75,
+   "id": 129
+  },
+  {
+   "text": "Pony Express Trail",
+   "kind": "trail",
+   "cx": 855,
+   "cy": 1375,
+   "w": 85,
+   "h": 14,
+   "angle": -80,
+   "id": 130
+  },
+  {
+   "text": "Super Gauge Trail",
+   "kind": "trail",
+   "cx": 862,
+   "cy": 1215,
+   "w": 75,
+   "h": 14,
+   "angle": -80,
+   "id": 131
+  },
+  {
+   "text": "Rainbow Cut",
+   "kind": "trail",
+   "cx": 872,
+   "cy": 1335,
+   "w": 55,
+   "h": 14,
+   "angle": -75,
+   "id": 132
+  },
+  {
+   "text": "Lower Arrowhead Loop",
+   "kind": "trail",
+   "cx": 925,
+   "cy": 1300,
+   "w": 100,
+   "h": 14,
+   "angle": -80,
+   "id": 133
+  },
+  {
+   "text": "Outhouse",
+   "kind": "trail",
+   "cx": 1055,
+   "cy": 1360,
+   "w": 45,
+   "h": 14,
+   "angle": -25,
+   "id": 134
+  },
+  {
+   "text": "Drunken Frenchman",
+   "kind": "trail",
+   "cx": 1080,
+   "cy": 1235,
+   "w": 100,
+   "h": 14,
+   "angle": -75,
+   "id": 135
+  },
+  {
+   "text": "Hughes",
+   "kind": "trail",
+   "cx": 1090,
+   "cy": 1385,
+   "w": 40,
+   "h": 14,
+   "angle": 45,
+   "id": 136
+  },
+  {
+   "text": "Lariat",
+   "kind": "lift",
+   "cx": 1163,
+   "cy": 1242,
+   "w": 50,
+   "h": 18,
+   "angle": 0,
+   "id": 137
+  },
+  {
+   "text": "Quick Getaway",
+   "kind": "trail",
+   "cx": 1290,
+   "cy": 1300,
+   "w": 90,
+   "h": 14,
+   "angle": 15,
+   "id": 138
+  },
+  {
+   "text": "Cranmer",
+   "kind": "trail",
+   "cx": 1378,
+   "cy": 1370,
+   "w": 50,
+   "h": 14,
+   "angle": 70,
+   "id": 139
+  },
+  {
+   "text": "March Hare",
+   "kind": "trail",
+   "cx": 1385,
+   "cy": 1267,
+   "w": 60,
+   "h": 14,
+   "angle": -10,
+   "id": 140
+  },
+  {
+   "text": "Rail Yard",
+   "kind": "trail",
+   "cx": 1438,
+   "cy": 1332,
+   "w": 40,
+   "h": 14,
+   "angle": 0,
+   "id": 141
+  },
+  {
+   "text": "White Rabbit",
+   "kind": "trail",
+   "cx": 1443,
+   "cy": 1215,
+   "w": 70,
+   "h": 14,
+   "angle": -10,
+   "id": 142
+  },
+  {
+   "text": "Whistlestop",
+   "kind": "trail",
+   "cx": 1455,
+   "cy": 1207,
+   "w": 70,
+   "h": 14,
+   "angle": -10,
+   "id": 143
+  },
+  {
+   "text": "Olympia Express",
+   "kind": "lift",
+   "cx": 1470,
+   "cy": 1267,
+   "w": 190,
+   "h": 20,
+   "angle": 25,
+   "id": 144
+  },
+  {
+   "text": "Jabberwocky",
+   "kind": "trail",
+   "cx": 1610,
+   "cy": 1283,
+   "w": 70,
+   "h": 14,
+   "angle": 50,
+   "id": 145
+  },
+  {
+   "text": "Village Way",
+   "kind": "trail",
+   "cx": 1615,
+   "cy": 1225,
+   "w": 90,
+   "h": 14,
+   "angle": 55,
+   "id": 146
+  },
+  {
+   "text": "Cheshire Cat",
+   "kind": "trail",
+   "cx": 1705,
+   "cy": 1320,
+   "w": 75,
+   "h": 14,
+   "angle": 70,
+   "id": 147
+  },
+  {
+   "text": "Dilly Dally Alley",
+   "kind": "trail",
+   "cx": 1745,
+   "cy": 1295,
+   "w": 90,
+   "h": 14,
+   "angle": 80,
+   "id": 148
+  },
+  {
+   "text": "Lonesome Whistle Lower",
+   "kind": "trail",
+   "cx": 1785,
+   "cy": 1310,
+   "w": 100,
+   "h": 14,
+   "angle": -80,
+   "id": 149
+  },
+  {
+   "text": "Chuck Wagon",
+   "kind": "trail",
+   "cx": 1805,
+   "cy": 1360,
+   "w": 65,
+   "h": 14,
+   "angle": -80,
+   "id": 150
+  },
+  {
+   "text": "Wild Spur Express",
+   "kind": "lift",
+   "cx": 1880,
+   "cy": 1245,
+   "w": 160,
+   "h": 20,
+   "angle": 65,
+   "id": 151
+  },
+  {
+   "text": "Buckaroo",
+   "kind": "trail",
+   "cx": 1905,
+   "cy": 1385,
+   "w": 55,
+   "h": 14,
+   "angle": 40,
+   "id": 152
+  },
+  {
+   "text": "Quickdraw",
+   "kind": "trail",
+   "cx": 1980,
+   "cy": 1266,
+   "w": 55,
+   "h": 14,
+   "angle": 35,
+   "id": 153
+  },
+  {
+   "text": "Shootout",
+   "kind": "trail",
+   "cx": 1982,
+   "cy": 1363,
+   "w": 55,
+   "h": 14,
+   "angle": 25,
+   "id": 154
+  },
+  {
+   "text": "Tie Siding",
+   "kind": "trail",
+   "cx": 688,
+   "cy": 1497,
+   "w": 45,
+   "h": 14,
+   "angle": 55,
+   "id": 155
+  },
+  {
+   "text": "Shoo Fly",
+   "kind": "trail",
+   "cx": 692,
+   "cy": 1470,
+   "w": 45,
+   "h": 14,
+   "angle": 40,
+   "id": 156
+  },
+  {
+   "text": "Branch Line",
+   "kind": "trail",
+   "cx": 758,
+   "cy": 1428,
+   "w": 55,
+   "h": 14,
+   "angle": -80,
+   "id": 157
+  },
+  {
+   "text": "Mary Jane",
+   "kind": "trail",
+   "cx": 850,
+   "cy": 1475,
+   "w": 55,
+   "h": 14,
+   "angle": -25,
+   "id": 158
+  },
+  {
+   "text": "Hughes",
+   "kind": "trail",
+   "cx": 897,
+   "cy": 1570,
+   "w": 40,
+   "h": 14,
+   "angle": -75,
+   "id": 159
+  },
+  {
+   "text": "The Gondola",
+   "kind": "lift",
+   "cx": 975,
+   "cy": 1485,
+   "w": 150,
+   "h": 22,
+   "angle": -50,
+   "id": 160
+  },
+  {
+   "text": "Little Pierre",
+   "kind": "trail",
+   "cx": 985,
+   "cy": 1575,
+   "w": 60,
+   "h": 14,
+   "angle": -70,
+   "id": 161
+  },
+  {
+   "text": "Mulligan's Mile",
+   "kind": "trail",
+   "cx": 1055,
+   "cy": 1505,
+   "w": 75,
+   "h": 14,
+   "angle": 75,
+   "id": 162
+  },
+  {
+   "text": "Balch",
+   "kind": "trail",
+   "cx": 1120,
+   "cy": 1455,
+   "w": 40,
+   "h": 14,
+   "angle": 90,
+   "id": 163
+  },
+  {
+   "text": "Bradley's Bash",
+   "kind": "trail",
+   "cx": 1177,
+   "cy": 1470,
+   "w": 85,
+   "h": 14,
+   "angle": 85,
+   "id": 164
+  },
+  {
+   "text": "Retta's Run",
+   "kind": "trail",
+   "cx": 1232,
+   "cy": 1455,
+   "w": 55,
+   "h": 14,
+   "angle": 85,
+   "id": 165
+  },
+  {
+   "text": "Explorer Express",
+   "kind": "lift",
+   "cx": 1267,
+   "cy": 1455,
+   "w": 150,
+   "h": 20,
+   "angle": 85,
+   "id": 166
+  },
+  {
+   "text": "Outrigger Trail",
+   "kind": "trail",
+   "cx": 1305,
+   "cy": 1415,
+   "w": 85,
+   "h": 14,
+   "angle": 75,
+   "id": 167
+  },
+  {
+   "text": "Village Way",
+   "kind": "trail",
+   "cx": 1385,
+   "cy": 1525,
+   "w": 90,
+   "h": 14,
+   "angle": -30,
+   "id": 168
+  },
+  {
+   "text": "Re-railer",
+   "kind": "trail",
+   "cx": 1422,
+   "cy": 1525,
+   "w": 50,
+   "h": 14,
+   "angle": -60,
+   "id": 169
+  },
+  {
+   "text": "Halfpipe",
+   "kind": "trail",
+   "cx": 1458,
+   "cy": 1438,
+   "w": 50,
+   "h": 14,
+   "angle": -85,
+   "id": 170
+  },
+  {
+   "text": "Over n Underwood",
+   "kind": "trail",
+   "cx": 1510,
+   "cy": 1590,
+   "w": 100,
+   "h": 14,
+   "angle": -35,
+   "id": 171
+  },
+  {
+   "text": "Vista Dome Cutoff",
+   "kind": "trail",
+   "cx": 1515,
+   "cy": 1500,
+   "w": 70,
+   "h": 12,
+   "angle": 0,
+   "id": 172
+  },
+  {
+   "text": "Village Way",
+   "kind": "trail",
+   "cx": 1532,
+   "cy": 1430,
+   "w": 90,
+   "h": 14,
+   "angle": -35,
+   "id": 173
+  },
+  {
+   "text": "Vista Dome",
+   "kind": "trail",
+   "cx": 1558,
+   "cy": 1473,
+   "w": 30,
+   "h": 24,
+   "angle": 0,
+   "id": 174
+  },
+  {
+   "text": "March Hare",
+   "kind": "trail",
+   "cx": 1625,
+   "cy": 1400,
+   "w": 60,
+   "h": 14,
+   "angle": 20,
+   "id": 175
+  },
+  {
+   "text": "Mad Tea Party",
+   "kind": "trail",
+   "cx": 1640,
+   "cy": 1465,
+   "w": 70,
+   "h": 14,
+   "angle": 0,
+   "id": 176
+  },
+  {
+   "text": "Tweedle Dum",
+   "kind": "trail",
+   "cx": 1650,
+   "cy": 1478,
+   "w": 60,
+   "h": 14,
+   "angle": -2,
+   "id": 177
+  },
+  {
+   "text": "Ashcat",
+   "kind": "trail",
+   "cx": 1685,
+   "cy": 1570,
+   "w": 45,
+   "h": 14,
+   "angle": 25,
+   "id": 178
+  },
+  {
+   "text": "White Rabbit",
+   "kind": "trail",
+   "cx": 1695,
+   "cy": 1415,
+   "w": 70,
+   "h": 14,
+   "angle": 30,
+   "id": 179
+  },
+  {
+   "text": "Looking Glass",
+   "kind": "lift",
+   "cx": 1735,
+   "cy": 1502,
+   "w": 130,
+   "h": 20,
+   "angle": 0,
+   "id": 180
+  },
+  {
+   "text": "Tweedle Dee",
+   "kind": "trail",
+   "cx": 1735,
+   "cy": 1520,
+   "w": 60,
+   "h": 14,
+   "angle": 5,
+   "id": 181
+  },
+  {
+   "text": "Rendezvous",
+   "kind": "trail",
+   "cx": 1752,
+   "cy": 1585,
+   "w": 70,
+   "h": 14,
+   "angle": 25,
+   "id": 182
+  },
+  {
+   "text": "Mock Turtle",
+   "kind": "trail",
+   "cx": 1790,
+   "cy": 1550,
+   "w": 55,
+   "h": 14,
+   "angle": -45,
+   "id": 183
+  },
+  {
+   "text": "Tin Horn",
+   "kind": "trail",
+   "cx": 1900,
+   "cy": 1585,
+   "w": 50,
+   "h": 14,
+   "angle": -10,
+   "id": 184
+  },
+  {
+   "text": "Wagon Train",
+   "kind": "trail",
+   "cx": 1970,
+   "cy": 1545,
+   "w": 65,
+   "h": 14,
+   "angle": 10,
+   "id": 185
+  },
+  {
+   "text": "Big Valley",
+   "kind": "trail",
+   "cx": 2045,
+   "cy": 1415,
+   "w": 55,
+   "h": 14,
+   "angle": 70,
+   "id": 186
+  },
+  {
+   "text": "Wild Spur Express",
+   "kind": "lift",
+   "cx": 2125,
+   "cy": 1525,
+   "w": 150,
+   "h": 20,
+   "angle": 40,
+   "id": 187
+  },
+  {
+   "text": "Village Cabriolet",
+   "kind": "lift",
+   "cx": 510,
+   "cy": 1786,
+   "w": 190,
+   "h": 20,
+   "angle": -3,
+   "id": 188
+  },
+  {
+   "text": "Corridor",
+   "kind": "trail",
+   "cx": 655,
+   "cy": 1735,
+   "w": 60,
+   "h": 14,
+   "angle": 80,
+   "id": 189
+  },
+  {
+   "text": "Brian's Run",
+   "kind": "trail",
+   "cx": 812,
+   "cy": 1665,
+   "w": 60,
+   "h": 14,
+   "angle": 65,
+   "id": 190
+  },
+  {
+   "text": "Lower Hughes",
+   "kind": "trail",
+   "cx": 833,
+   "cy": 1748,
+   "w": 80,
+   "h": 14,
+   "angle": -45,
+   "id": 191
+  },
+  {
+   "text": "Norwegian",
+   "kind": "trail",
+   "cx": 873,
+   "cy": 1685,
+   "w": 60,
+   "h": 14,
+   "angle": -60,
+   "id": 192
+  },
+  {
+   "text": "Arrow",
+   "kind": "lift",
+   "cx": 885,
+   "cy": 1765,
+   "w": 70,
+   "h": 20,
+   "angle": -35,
+   "id": 193
+  },
+  {
+   "text": "Larry Sale",
+   "kind": "trail",
+   "cx": 930,
+   "cy": 1760,
+   "w": 55,
+   "h": 14,
+   "angle": -35,
+   "id": 194
+  },
+  {
+   "text": "Ambush",
+   "kind": "trail",
+   "cx": 975,
+   "cy": 1765,
+   "w": 40,
+   "h": 14,
+   "angle": -20,
+   "id": 195
+  },
+  {
+   "text": "Gemini Express",
+   "kind": "lift",
+   "cx": 1020,
+   "cy": 1785,
+   "w": 120,
+   "h": 20,
+   "angle": -40,
+   "id": 196
+  },
+  {
+   "text": "Endeavour",
+   "kind": "lift",
+   "cx": 1105,
+   "cy": 1760,
+   "w": 100,
+   "h": 20,
+   "angle": -75,
+   "id": 197
+  },
+  {
+   "text": "Upper Parkway",
+   "kind": "trail",
+   "cx": 1115,
+   "cy": 1630,
+   "w": 65,
+   "h": 14,
+   "angle": 65,
+   "id": 198
+  },
+  {
+   "text": "Village Way",
+   "kind": "trail",
+   "cx": 1170,
+   "cy": 1660,
+   "w": 70,
+   "h": 14,
+   "angle": -30,
+   "id": 199
+  },
+  {
+   "text": "Dogpatch",
+   "kind": "trail",
+   "cx": 1222,
+   "cy": 1668,
+   "w": 50,
+   "h": 14,
+   "angle": 85,
+   "id": 200
+  },
+  {
+   "text": "Bill Wilson's Way",
+   "kind": "trail",
+   "cx": 1225,
+   "cy": 1775,
+   "w": 75,
+   "h": 14,
+   "angle": 40,
+   "id": 201
+  },
+  {
+   "text": "Discovery",
+   "kind": "lift",
+   "cx": 1255,
+   "cy": 1770,
+   "w": 85,
+   "h": 20,
+   "angle": 40,
+   "id": 202
+  },
+  {
+   "text": "Lower Railyard",
+   "kind": "trail",
+   "cx": 1360,
+   "cy": 1608,
+   "w": 90,
+   "h": 14,
+   "angle": -85,
+   "id": 203
+  },
+  {
+   "text": "Starter Park",
+   "kind": "trail",
+   "cx": 1395,
+   "cy": 1685,
+   "w": 60,
+   "h": 14,
+   "angle": -75,
+   "id": 204
+  },
+  {
+   "text": "Prospector Express",
+   "kind": "lift",
+   "cx": 1425,
+   "cy": 1698,
+   "w": 160,
+   "h": 20,
+   "angle": -50,
+   "id": 205
+  },
+  {
+   "text": "Allan Phipps",
+   "kind": "trail",
+   "cx": 1432,
+   "cy": 1605,
+   "w": 80,
+   "h": 14,
+   "angle": -70,
+   "id": 206
+  },
+  {
+   "text": "Gangway",
+   "kind": "trail",
+   "cx": 1435,
+   "cy": 1712,
+   "w": 45,
+   "h": 14,
+   "angle": -70,
+   "id": 207
+  },
+  {
+   "text": "Engeldive",
+   "kind": "trail",
+   "cx": 1540,
+   "cy": 1625,
+   "w": 60,
+   "h": 14,
+   "angle": -10,
+   "id": 208
+  },
+  {
+   "text": "Easy Way",
+   "kind": "trail",
+   "cx": 1545,
+   "cy": 1755,
+   "w": 40,
+   "h": 14,
+   "angle": -25,
+   "id": 209
+  },
+  {
+   "text": "Butch's Breezeway",
+   "kind": "trail",
+   "cx": 1600,
+   "cy": 1708,
+   "w": 100,
+   "h": 14,
+   "angle": -10,
+   "id": 210
+  },
+  {
+   "text": "Jack Kendrick",
+   "kind": "trail",
+   "cx": 1660,
+   "cy": 1718,
+   "w": 70,
+   "h": 14,
+   "angle": -20,
+   "id": 211
+  },
+  {
+   "text": "Comet",
+   "kind": "lift",
+   "cx": 810,
+   "cy": 1912,
+   "w": 50,
+   "h": 18,
+   "angle": 0,
+   "id": 212
+  },
+  {
+   "text": "Meteor",
+   "kind": "lift",
+   "cx": 816,
+   "cy": 1933,
+   "w": 55,
+   "h": 18,
+   "angle": 0,
+   "id": 213
+  },
+  {
+   "text": "Bouncer",
+   "kind": "trail",
+   "cx": 825,
+   "cy": 1860,
+   "w": 50,
+   "h": 14,
+   "angle": -30,
+   "id": 214
+  },
+  {
+   "text": "Sorensen Park",
+   "kind": "trail",
+   "cx": 860,
+   "cy": 1960,
+   "w": 120,
+   "h": 28,
+   "angle": 0,
+   "id": 215
+  },
+  {
+   "text": "Lower Parkway",
+   "kind": "trail",
+   "cx": 880,
+   "cy": 1867,
+   "w": 80,
+   "h": 14,
+   "angle": -25,
+   "id": 216
+  },
+  {
+   "text": "Spirit",
+   "kind": "lift",
+   "cx": 925,
+   "cy": 1923,
+   "w": 50,
+   "h": 18,
+   "angle": 0,
+   "id": 217
+  },
+  {
+   "text": "Village Way",
+   "kind": "trail",
+   "cx": 1040,
+   "cy": 1922,
+   "w": 70,
+   "h": 14,
+   "angle": -10,
+   "id": 218
+  },
+  {
+   "text": "Porcupine",
+   "kind": "trail",
+   "cx": 1085,
+   "cy": 1818,
+   "w": 50,
+   "h": 14,
+   "angle": -65,
+   "id": 219
+  },
+  {
+   "text": "Bobcat",
+   "kind": "trail",
+   "cx": 1110,
+   "cy": 1852,
+   "w": 35,
+   "h": 14,
+   "angle": -60,
+   "id": 220
+  },
+  {
+   "text": "Turnpike",
+   "kind": "trail",
+   "cx": 1110,
+   "cy": 1937,
+   "w": 50,
+   "h": 14,
+   "angle": -20,
+   "id": 221
+  },
+  {
+   "text": "To Village Way",
+   "kind": "trail",
+   "cx": 1200,
+   "cy": 1880,
+   "w": 70,
+   "h": 14,
+   "angle": -10,
+   "id": 222
+  },
+  {
+   "text": "Marmot Flats",
+   "kind": "trail",
+   "cx": 1207,
+   "cy": 1805,
+   "w": 70,
+   "h": 14,
+   "angle": 30,
+   "id": 223
+  }
+ ]
+}

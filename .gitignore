@@ -27,3 +27,9 @@ __pycache__/
 .DS_Store
 Thumbs.db
 .snow-cache/
+
+# resort trail-map images (the resorts' artwork): local scratch, uploaded to the private bucket by hand
+maps_cache/
+
+# the Terrain page's trail geometry is source data, not runtime data
+!static/data/

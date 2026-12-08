@@ -1,0 +1,13 @@
+{
+ "_note": "Steamboat (Alterra). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md",
+ "bbox": [
+  40.42,
+  -106.825,
+  40.50,
+  -106.73
+ ],
+ "feed": {
+  "kind": "mtnpowder",
+  "path": "steamboat"
+ }
+}

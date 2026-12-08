@@ -5,10 +5,10 @@
                    egress, so this is the hosted default: the files are big and Supabase's free plan allows 5 GB of egress a month
     SupabaseStore  a Supabase Storage bucket, over its REST API (plain `requests`, no extra SDK). Still works; superseded by R2
 
-A store holds flat object names under one namespace ("radar" or "pattern"); in a bucket the namespace is a folder prefix.
+A store holds flat object names under one namespace ("radar", "pattern" or "maps": the resorts' trail-map images); in a bucket the namespace is a folder prefix.
 The hosted setup splits who may do what:
   * the ingest job holds a write key (R2: an Object Read & Write token; Supabase: the service key): it can put / list / delete;
-  * the web tier holds a read-only key (R2: an Object Read token) or none (Supabase: the public URL). It downloads each file
+  * the web tier holds a read-only key (R2: an Object Read token). It downloads each file
     once onto its volume (`CachedStore`) and serves it from there.
     Readers find the newest object through a small pointer file (pattern/latest.json, radar/manifest.json) instead of listing.
 Stale objects are deleted by the writer. Object names embed their content identity (model, run, grid), so a name's bytes
@@ -32,7 +32,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 ROOT = Path(__file__).resolve().parent.parent
-LOCAL_DIRS = {"radar": ROOT / "radar_cache", "pattern": ROOT / "data" / "pattern"}
+LOCAL_DIRS = {"radar": ROOT / "radar_cache", "pattern": ROOT / "data" / "pattern", "maps": ROOT / "maps_cache"}
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -133,8 +133,9 @@ def _retrying_session(backoff: float = 1.0) -> requests.Session:
 
 
 class SupabaseStore(BlobStore):
-    """Supabase Storage over REST. `key` (the service-role key) is needed to write, list or delete; reads of a public bucket
-    need none. The key is only ever sent in request headers and never appears in an error message."""
+    """Supabase Storage over REST. `key` (the service-role key) is needed to write, list or delete. The bucket app/db_schema.py makes
+    is private, so reads need it too; the key-less public-URL read below only works on a bucket someone made public.
+    The key is only ever sent in request headers and never appears in an error message."""
 
     def __init__(self, url: str, bucket: str, prefix: str, key: str = "", session: requests.Session | None = None,
                  timeout: float = 120, backoff: float = 1.0):
@@ -432,7 +433,7 @@ class CachedStore(BlobStore):
 
 
 def open_store(settings, namespace: str) -> BlobStore:
-    """The store the settings ask for, for one namespace ("radar" or "pattern")."""
+    """The store the settings ask for, for one namespace ("radar", "pattern" or "maps")."""
     if settings.storage == "r2":
         remote = R2Store(settings.r2_endpoint, settings.r2_bucket, namespace, settings.r2_access_key_id, settings.r2_secret_access_key)
         if settings.role == "ingest":                      # the data job writes, lists and deletes; it serves nothing
