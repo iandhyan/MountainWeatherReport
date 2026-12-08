@@ -1,7 +1,15 @@
 'use strict';
 /* Resort detail: stat tiles and one view at a time. */
 const RID = location.pathname.split('/').filter(Boolean).pop();
-const TABS = [['daily', 'Daily'], ['hourly', 'Hourly'], ['timing', 'Timing'], ['buildup', 'Accumulation'], ['temp', 'Temperature'], ['snowline', 'Snow level'], ['hrrr', 'HRRR (48 h)'], ['models', 'Models'], ['observed', 'SNOTEL'], ['changes', 'History']];
+// Five top tabs, each a group of views; the less-used views sit one click deeper in the group's own switch.
+// ?tab= holds a VIEW id (unchanged from when every view was a tab), so old links such as ?tab=changes still open the right view.
+const GROUPS = [
+  { id: 'snow', label: 'Snow', views: [['daily', 'Daily'], ['buildup', 'Accumulation'], ['timing', 'Timing']] },
+  { id: 'hourly', label: 'Hourly', views: [['hourly', 'Hourly'], ['hrrr', 'HRRR (48 h)']] },
+  { id: 'temp', label: 'Temperature', views: [['temp', 'Highs and lows'], ['snowline', 'Snow level']] },
+  { id: 'models', label: 'Models', views: [['models', 'By model'], ['changes', 'Run history']] },
+  { id: 'conditions', label: 'Conditions', views: [['observed', 'SNOTEL']] },
+];
 
 function tile(k, v, sub, extra) {
   return h('div', { class: 'tile' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), h('div', { class: 's' }, sub, extra ? ' ' : null, extra || null));
@@ -118,8 +126,9 @@ start({
     const o = data.summary, r = data.resort, ch = data.change;
     const tids = await terrainIds();
     if (stale(my)) return;
-    const tabList = tids.has(RID) ? [...TABS, ['terrain', 'Terrain']] : TABS;
-    const tab = tabList.some(([k]) => k === getParam('tab')) ? getParam('tab') : 'daily';
+    const groups = GROUPS.map((g) => (g.id === 'conditions' && tids.has(RID) ? { ...g, views: [...g.views, ['terrain', 'Terrain']] } : g));
+    const want = getParam('tab'), group = groups.find((g) => g.views.some(([k]) => k === want)) || groups[0];
+    const tab = group.views.some(([k]) => k === want) ? want : 'daily';
     // the arrows step through the chosen resorts (all of them when this one was opened from outside the choice)
     const pool = inScope(RID) ? scopedResorts() : META.resorts, ids = pool.map((x) => x.id), i = ids.indexOf(RID);
     const prev = pool[(i + ids.length - 1) % ids.length], next = pool[(i + 1) % ids.length];
@@ -134,9 +143,12 @@ start({
       tile('Median total', inch(o.total.p50), `10–90%: ${f1(o.total.p10)} to ${inch(o.total.p90)}`, d50 == null ? null : h('span', {}, deltaEl(d50), ' vs 24 h')),
       tile(`P(total ≥ ${S.TT}${IN})`, pct(o.p_total_ge), 'Window total'),
       tile(`P(any day ≥ ${S.T}${IN})`, pct(o.p_any_ge), 'At least one day in window')));
-    const tabs = h('div', { class: 'tabs', role: 'tablist' }, ...tabList.map(([k, label]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), onclick: () => { setParam('tab', k); render(); } }, label)));
+    const go = (k) => { setParam('tab', k); render(); };
+    const tabs = h('div', { class: 'tabs', role: 'tablist' }, ...groups.map((g) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(g === group), onclick: () => go(g.views[0][0]) }, g.label)));
+    const sub = group.views.length < 2 ? null : h('div', { class: 'seg wrap subviews', role: 'group', 'aria-label': `${group.label} view` },
+      ...group.views.map(([k, label]) => h('button', { type: 'button', 'aria-pressed': String(k === tab), onclick: () => go(k) }, label)));
     const host = h('div', { class: 'chart panel' });
-    body.append(tabs, host);
+    body.append(...[tabs, sub, host].filter(Boolean));
     if (tab === 'daily') drawDaily(host, o, r.name);
     else if (tab === 'buildup') drawCum(host, o, r.name);
     else if (tab === 'temp') drawTemp(host, o, r.name);
