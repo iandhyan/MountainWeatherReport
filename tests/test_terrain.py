@@ -351,6 +351,81 @@ def test_topo_map_can_rotate_without_leaflet_controls_turning_with_it():
     assert "tsetBear(entry().bearing" in topo                                     # opens turned like the published trail map
 
 
+def test_topo_map_opens_tilted_and_reads_the_pointer_through_the_tilt():
+    """The topo view leans back (CSS perspective + rotateX); pointer, pan, labels and framing must use the same projection."""
+    src, topo = topo_source()
+    assert "TTILT = TTILT_HOME" in topo                                           # opens at a slight angle, not straight down
+    assert "perspective(${TPERSP}px) rotateX(${TTILT}deg) rotate(${-TBEAR}deg)" in src
+    hook = src[src.index("function trotHook"):src.index("function tdragMove")]
+    assert "tunproj(" in hook                                                     # wheel zoom / pinch land under the pointer
+    drag = src[src.index("function tdragMove"):src.index("function tdragEnd")]
+    assert "tunproj(" in drag and "tsetTilt(" in drag                             # pan follows the pointer; right-drag tilts
+    assert "tproj(" in src[src.index("function tlabelsLayout"):]                  # labels decluttered where they really are
+    assert "tproj(" in src[src.index("function tframe"):src.index("function tctl")]
+    assert "TTILT_MAX = 55" in src                                                # the horizon stays off the screen
+    css = (ROOT / "static" / "css" / "app.css").read_text(encoding="utf-8")
+    assert "scaleY(var(--unsquish" in css                                         # names are not flattened by the tilt
+    assert "TTILT_HOME = 45" in src                                               # a clear lean, not a hint of one
+    assert "className: 'trelief'" in topo and ".trelief { filter: contrast(" in css   # relief dark enough to read in depth
+    assert "'thaze'" in topo and "'--haze'" in src[src.index("function tapply"):src.index("function tsetBear")]
+
+
+def test_topo_map_is_3d_on_our_own_elevation_tiles_with_the_leaflet_view_as_fallback():
+    src = (ROOT / "static" / "js" / "terrain.js").read_text(encoding="utf-8")
+    three = src[src.index("async function tload3d"):src.index("// ---------- loading ----------")]
+    assert "'/static/vendor/maplibre/maplibre-gl.js'" in src                      # vendored, no CDN
+    assert "maplibre" not in (ROOT / "static" / "pages" / "terrain.html").read_text(encoding="utf-8")   # loaded only for the 3D view
+    assert "type: 'raster-dem'" in three and "encoding: 'terrarium'" in three
+    assert "/static/data/terrain/dem/${TID}/{z}/{x}/{y}.png" in three             # our own tiles: no elevation host in the browser
+    assert "terrain: { source: 'dem'" in three
+    load = src[src.index("async function tload("):src.index("start({")]
+    assert load.index("tload3d()") < load.index("await tloadTopo()")            # 3D first, Leaflet when it fails or there is no WebGL
+    assert "if (twebgl())" in load
+    assert "Terrain Tiles" in src and "USGS" in src and "MapLibre" in src         # credited on the page
+    lic = ROOT / "static" / "vendor" / "maplibre" / "LICENSE.txt"
+    assert lic.exists() and "MapLibre" in lic.read_text(encoding="utf-8")
+    assert (ROOT / "static" / "vendor" / "maplibre" / "maplibre-gl.css").exists()
+
+
+@pytest.mark.parametrize("rid", sorted(terrain.RESORT_IDS))
+def test_every_terrain_resort_has_elevation_tiles(rid):
+    """Built by scripts/build_terrain_dem.py; a new resort needs them (see the terrain-resort skill)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("build_terrain_dem", ROOT / "scripts" / "build_terrain_dem.py")
+    b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(b)
+    dem = ROOT / "static" / "data" / "terrain" / "dem" / rid
+    meta = json.loads((dem / "meta.json").read_text(encoding="utf-8"))
+    assert meta["encoding"] == "terrarium" and meta["minzoom"] < meta["maxzoom"] <= 14
+    cfg = terrain.load_config(rid)
+    s, w, n, e = cfg["bbox"]
+    for z in range(meta["minzoom"], meta["maxzoom"] + 1):                         # the middle of the ski area at every zoom
+        x, y = b.tile_of((s + n) / 2, (w + e) / 2, z)
+        assert (dem / str(z) / str(x) / f"{y}.png").exists(), (rid, z, x, y)
+    size = sum(p.stat().st_size for p in dem.rglob("*.png"))
+    assert size <= b.BUDGET_MB * 1e6, f"{rid}: {size / 1e6:.1f} MB of elevation tiles"
+
+
+def test_elevation_build_helpers():
+    import importlib.util
+
+    import numpy as np
+    spec = importlib.util.spec_from_file_location("build_terrain_dem", ROOT / "scripts" / "build_terrain_dem.py")
+    b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(b)
+    bbox = (39.6, -105.92, 39.66, -105.84)
+    for z in (9, 12, 14):
+        x0, x1, y0, y1 = b.tile_range(bbox, z, 2)
+        for lat, lon in ((39.6 - 0.017, -105.92 - 0.022), (39.66 + 0.017, -105.84 + 0.022)):   # just inside the 2 km margin
+            x, y = b.tile_of(lat, lon, z)
+            assert x0 <= x <= x1 and y0 <= y <= y1
+    rgb = np.random.default_rng(1).integers(0, 256, (8, 8, 3), dtype=np.uint8)
+    rgb[..., 0] = np.clip(rgb[..., 0], 128, 140)                                 # 0-3000 m or so
+    q = b.quantize(rgb)
+    assert np.abs(b.heights(q) - b.heights(rgb)).max() <= b.STEP / 2 + 1e-9
+    assert set(np.unique(q[..., 2])) <= {0, 64, 128, 192}                        # quarter metres: blue in steps of 64
+
+
 def test_topo_map_prints_trail_and_lift_names():
     src, topo = topo_source()
     assert "tlabelsBuild()" in topo and "tlabelsLayout" in topo

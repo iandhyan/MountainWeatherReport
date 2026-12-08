@@ -3,7 +3,8 @@
    - Published map: the resort's own trail-map image, with the names printed on it located in IMAGE pixels
      (/api/terrain/<id>/labels, read off the image by scripts/build_trail_map.py). Open names are lit up, everything else is dimmed.
      No coordinates are involved anywhere in this view.
-   - Topo map: OpenStreetMap trail and lift lines (/static/data/terrain/<id>.geojson) on a faded Esri shaded relief. */
+   - Topo map: OpenStreetMap trail and lift lines (/static/data/terrain/<id>.geojson) on an Esri shaded relief. Drawn in 3D by
+     MapLibre GL on our own elevation tiles where WebGL works (see "3D topo view"); otherwise by Leaflet, turned and tilted. */
 let TLIST = null, tmap = null, tlayer = null, TGEO = null, TVIEW = null, TID = null, TMODE = 'topo', TPUB = null;
 // ?embed=1: shown inside the resort page's Terrain tab (a frame): no site bar, no resort picker, nothing remembered
 const TEMBED = new URLSearchParams(location.search).get('embed') === '1';
@@ -49,51 +50,84 @@ function tshown(p, st) {
 // `ago(seconds)` comes from shell.js (a second top-level `ago` here would be a SyntaxError: the scripts share one scope)
 const fetchedAgo = (ts) => (ts ? ago(Math.max(0, Date.now() / 1000 - ts)) : 'not yet fetched');
 
+// what the hover box says about a line (both topo views)
+function thtml(p, st) {
+  const label = p.name || (p.kind === 'lift' ? 'Lift' : 'Trail');
+  const stat = st && st.status !== 'unknown' ? st.status : 'status not matched';
+  return `<b>${esc(label)}</b> · ${stat}${p.kind === 'trail' ? ` · ${DIFF_LABEL[diffOf(p, st)]}` : ''}`;
+}
+
 function tdrawTopo() {
   tlayer.clearLayers();
   const stById = new Map(TVIEW.features.map((f) => [f.id, f]));
   for (const f of TGEO.features) {
     const p = f.properties, st = stById.get(p.id);
     if (!tshown(p, st)) continue;
-    const label = p.name || (p.kind === 'lift' ? 'Lift' : 'Trail');
-    const stat = st && st.status !== 'unknown' ? st.status : 'status not matched';
-    const html = `<b>${esc(label)}</b> · ${stat}${p.kind === 'trail' ? ` · ${DIFF_LABEL[diffOf(p, st)]}` : ''}`;
+    const html = thtml(p, st);
     L.geoJSON(f, { style: () => tstyle(p, st), pane: p.kind === 'lift' ? 'lifts' : 'overlayPane' })
       .on('mouseover mousemove', (e) => thover(html, e.originalEvent)).on('mouseout', () => thover(null)).addTo(tlayer);
   }
   tlabelsLayout();
 }
 
-// ---------- topo rotation ----------
-/* Leaflet cannot rotate. The map box is a square as wide as the window's diagonal, turned by CSS inside a clipping wrapper (so no
-   corner is ever empty). TBEAR = the compass direction at the top of the screen; the view opens turned like the resort's published
-   trail map (`bearing` in /api/terrain). Leaflet reads the pointer with getBoundingClientRect, which the turn breaks, so this map's
-   `mouseEventToContainerPoint` turns it back (wheel zoom, pinch and double-click go through it). Dragging is ours: left button pans,
-   right button rotates. */
-let TBEAR = 0, TNAMES = true, TLAB = [], TDRAG = null, THOOKED = false, TLAYOUT = 0;
+// ---------- topo rotation and tilt ----------
+/* Leaflet can neither rotate nor tilt. The map box is a square turned and tilted by CSS (`perspective() rotateX() rotate()`) inside
+   a clipping wrapper, and big enough that no corner of the window is ever empty (trotSize). TBEAR = the compass direction at the
+   top of the screen; the view opens turned like the resort's published trail map (`bearing` in /api/terrain). TTILT = how far the
+   map leans back (0 = straight down), so the far side of the mountain reads as further away. Leaflet reads the pointer with
+   getBoundingClientRect, which the transform breaks, so this map's `mouseEventToContainerPoint` projects it back (tunproj: wheel
+   zoom, pinch and double-click go through it). Dragging is ours: left button pans, right button turns (across) and tilts (up and
+   down). The relief alone cannot raise the ridges, so depth comes from cues: a darker, high-contrast hillshade (`.trelief`) and a
+   haze over the far side that grows with the tilt (`.thaze`, `--haze`). */
+let TBEAR = 0, TTILT = 0, TPERSP = 1500, TNAMES = true, TLAB = [], TDRAG = null, THOOKED = false, TLAYOUT = 0;
+const TTILT_HOME = 45, TTILT_MAX = 55;
 const RAD = Math.PI / 180;
 const turn = (x, y, deg) => { const c = Math.cos(deg * RAD), s = Math.sin(deg * RAD); return [c * x - s * y, s * x + c * y]; };
 const tview = () => $('.trot').getBoundingClientRect();
 
-function trotSize() {
-  const el = $('#terrain-map.rot'), { width: W, height: H } = tview(), S = Math.ceil(Math.hypot(W, H));
-  Object.assign(el.style, { width: `${S}px`, height: `${S}px`, left: `${(W - S) / 2}px`, top: `${(H - S) / 2}px` });
-  if (tmap) tmap.invalidateSize({ pan: false });
+// A point of the map box (offset from its centre, box pixels) -> [x, y, scale] on screen (offset from the window's centre).
+function tproj(x, y) {
+  const [u, v] = turn(x, y, -TBEAR), a = TTILT * RAD, k = TPERSP / (TPERSP - v * Math.sin(a));
+  return [u * k, v * Math.cos(a) * k, k];
+}
+// The inverse: a screen offset from the window's centre -> the map-box offset under it.
+function tunproj(sx, sy) {
+  const a = TTILT * RAD, v = (sy * TPERSP) / (TPERSP * Math.cos(a) + sy * Math.sin(a)), k = TPERSP / (TPERSP - v * Math.sin(a));
+  return turn(sx / k, v, TBEAR);
 }
 
-function tsetBear(b) {
-  TBEAR = ((Math.round(b) % 360) + 360) % 360;
+function trotSize() {
+  const el = $('#terrain-map.rot'), { width: W, height: H } = tview();
+  TPERSP = Math.round(Math.max(W, H));    // viewer distance: further for a bigger window, so the tilt looks the same
+  // the box must reach the window's corners at any bearing: a circle through the farthest corner, as seen on the tilted plane
+  const R = Math.max(...[[-W / 2, -H / 2], [W / 2, -H / 2], [-W / 2, H / 2], [W / 2, H / 2]].map(([x, y]) => Math.hypot(...tunproj(x, y))));
+  const S = Math.ceil((2 * R + 8) / 64) * 64;                    // in steps, so a tilt drag does not resize the map every pixel
+  if (el.offsetWidth !== S) {
+    Object.assign(el.style, { width: `${S}px`, height: `${S}px` });
+    if (tmap) tmap.invalidateSize({ pan: true, animate: false });   // pan: keeps the same place in the middle
+  }
+  Object.assign(el.style, { left: `${(W - S) / 2}px`, top: `${(H - S) / 2}px` });
+}
+
+function tapply() {
   const el = $('#terrain-map.rot');
-  el.style.transform = `rotate(${-TBEAR}deg)`;
+  trotSize();
+  el.style.transform = `perspective(${TPERSP}px) rotateX(${TTILT}deg) rotate(${-TBEAR}deg)`;
   el.style.setProperty('--bearing', `${TBEAR}deg`);            // labels turn back by this to stay upright
+  el.style.setProperty('--unsquish', `${(1 / Math.cos(TTILT * RAD)).toFixed(4)}`);   // and stretch by this, so the tilt does not flatten them
+  $('.trot').style.setProperty('--haze', Math.sin(TTILT * RAD).toFixed(3));   // none when looking straight down
   $('.tctl .tnorth').style.transform = `rotate(${-TBEAR}deg)`;
+  const flat = $('.tctl .ttilt');
+  if (flat) { flat.textContent = TTILT ? '2D' : '3D'; const t = TTILT ? 'Look straight down' : 'Tilt the map'; flat.title = t; flat.setAttribute('aria-label', t); }
   if (!TLAYOUT) TLAYOUT = requestAnimationFrame(() => { TLAYOUT = 0; tlabelsLayout(); });
 }
+function tsetBear(b) { TBEAR = ((Math.round(b) % 360) + 360) % 360; tapply(); }
+function tsetTilt(t) { TTILT = Math.round(Math.min(TTILT_MAX, Math.max(0, t))); tapply(); }
 
 function trotHook() {
   const el = tmap.getContainer();
   tmap.mouseEventToContainerPoint = (e) => {
-    const r = el.getBoundingClientRect(), [x, y] = turn(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2), TBEAR);
+    const r = tview(), [x, y] = tunproj(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
     return L.point(x + el.clientWidth / 2, y + el.clientHeight / 2);
   };
   el.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -111,33 +145,50 @@ function trotHook() {
 function tdragMove(e) {
   const d = TDRAG;
   if (!d || d.id !== e.pointerId || !tmap || tmap.getContainer() !== d.el) return;
-  const dx = e.clientX - d.x, dy = e.clientY - d.y;
+  const dx = e.clientX - d.x, dy = e.clientY - d.y, r = tview(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  if (d.rotate) {                                              // half a degree per pixel: across turns, up tilts back
+    if (Math.abs(dx) >= Math.abs(dy)) { if (dx) tsetBear(TBEAR + dx * 0.5); else return; d.x = e.clientX; }
+    else { const t = TTILT - dy * 0.5; if (Math.round(t) === TTILT) return; tsetTilt(t); d.y = e.clientY; }
+    return;
+  }
+  // keep the point that was grabbed under the pointer (on a tilted map a pixel near the top covers more ground)
+  const [ax, ay] = tunproj(d.x - cx, d.y - cy), [bx, by] = tunproj(e.clientX - cx, e.clientY - cy);
   d.x = e.clientX; d.y = e.clientY;
-  if (d.rotate) { tsetBear(TBEAR + dx * 0.5); return; }       // half a degree per pixel across
-  const [x, y] = turn(dx, dy, TBEAR);
-  if (x || y) tmap.panBy([-x, -y], { animate: false });
+  if (ax !== bx || ay !== by) tmap.panBy([ax - bx, ay - by], { animate: false });
 }
 function tdragEnd(e) {
   if (TDRAG && TDRAG.id === e.pointerId) { TDRAG.el.classList.remove('dragging'); TDRAG = null; }
 }
 
-// Frame the whole resort at the current angle: turn every vertex into screen space and fit that box.
+// Frame the whole resort at the current angle and tilt: project every vertex onto the screen and fit that box. The tilt makes the
+// fit depend on where the middle is, so zoom out a quarter step at a time, re-centring each time, until it fits.
 function tframe() {
-  const z0 = 14, pad = 24, { width: W, height: H } = tview();
-  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  const z0 = 14, pad = 24, { width: W, height: H } = tview(), pts = [];
   for (const f of TGEO.features) {
     const g = f.geometry;
-    for (const line of g.type === 'Polygon' ? g.coordinates : [g.coordinates]) {
-      for (const [lon, lat] of line) {
-        const p = tmap.project([lat, lon], z0), [x, y] = turn(p.x, p.y, -TBEAR);
-        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-      }
-    }
+    for (const line of g.type === 'Polygon' ? g.coordinates : [g.coordinates]) for (const [lon, lat] of line) pts.push(tmap.project([lat, lon], z0));
   }
-  if (x0 === Infinity) { tmap.setView([TVIEW.resort.lat, TVIEW.resort.lon], 14, { animate: false }); return; }
-  const k = Math.min((W - 2 * pad) / Math.max(x1 - x0, 1), (H - 2 * pad) / Math.max(y1 - y0, 1));
-  const [cx, cy] = turn((x0 + x1) / 2, (y0 + y1) / 2, TBEAR);
-  tmap.setView(tmap.unproject([cx, cy], z0), Math.min(17, Math.floor((z0 + Math.log2(k)) * 4) / 4), { animate: false });
+  if (!pts.length) { tmap.setView([TVIEW.resort.lat, TVIEW.resort.lon], 14, { animate: false }); return; }
+  const box = (f) => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of pts) { const [x, y] = f(p); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    return { x0, x1, y0, y1 };
+  };
+  const flat = box((p) => turn(p.x, p.y, -TBEAR));               // the turned box without the tilt: the first guess
+  const k = Math.min((W - 2 * pad) / Math.max(flat.x1 - flat.x0, 1), (H - 2 * pad) / Math.max(flat.y1 - flat.y0, 1));
+  let [cx, cy] = turn((flat.x0 + flat.x1) / 2, (flat.y0 + flat.y1) / 2, TBEAR);
+  let z = Math.min(17, Math.floor((z0 + Math.log2(k)) * 4) / 4 + 0.5);
+  for (let i = 0; i < 40; i++) {
+    const s = 2 ** (z - z0);
+    for (let j = 0; j < 3; j++) {                                  // centre the projected box on the screen
+      const b = box((p) => tproj((p.x - cx) * s, (p.y - cy) * s)), [mx, my] = tunproj((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+      cx += mx / s; cy += my / s;
+    }
+    const b = box((p) => tproj((p.x - cx) * s, (p.y - cy) * s));
+    if (b.x1 - b.x0 <= W - 2 * pad && b.y1 - b.y0 <= H - 2 * pad) break;
+    z -= 0.25;
+  }
+  tmap.setView(tmap.unproject([cx, cy], z0), z, { animate: false });
 }
 
 // Zoom buttons and compass sit outside the turned box (Leaflet's own controls would turn with it). The compass shows where north
@@ -145,9 +196,14 @@ function tframe() {
 function tctl() {
   const b = (title, fn, kid) => h('button', { type: 'button', class: 'btn', title, 'aria-label': title, onclick: fn }, kid);
   return h('div', { class: 'tctl overlay' },
-    b('Zoom in', () => tmap.zoomIn(), '+'),
-    b('Zoom out', () => tmap.zoomOut(), '−'),
-    b('Reset the orientation', () => { const home = entry().bearing || 0; tsetBear(TBEAR === home ? 0 : home); },
+    b('Zoom in', () => (T3 ? T3.zoomIn() : tmap.zoomIn()), '+'),
+    b('Zoom out', () => (T3 ? T3.zoomOut() : tmap.zoomOut()), '−'),
+    h('button', { type: 'button', class: 'btn ttilt', onclick: () => (T3 ? T3.easeTo({ pitch: T3.getPitch() > 1 ? 0 : T3PITCH }) : tsetTilt(TTILT ? 0 : TTILT_HOME)) }, '2D'),
+    b('Reset the orientation', () => {
+      const home = entry().bearing || 0;
+      if (T3) T3.easeTo({ bearing: tnorm(T3.getBearing()) === home ? 0 : home });
+      else tsetBear(TBEAR === home ? 0 : home);
+    },
       h('span', { class: 'tnorth', 'aria-hidden': 'true' }, h('i', {}, '▲'), 'N')));
 }
 
@@ -162,8 +218,8 @@ function thover(html, ev) {
 }
 
 // ---------- topo name labels ----------
-// One permanent tooltip per named line at the midpoint of its length, kept upright by counter-rotating with --bearing.
-// A greedy pass in SCREEN space keeps only labels that fit without overlapping; the rest are taken off the map.
+// One permanent tooltip per named line at the midpoint of its length, kept upright by counter-rotating with --bearing (and
+// stretched by --unsquish against the tilt). A greedy pass in SCREEN space keeps only labels that fit without overlapping; the rest are taken off the map.
 function tlabelsBuild() {
   TLAB = [];
   for (const f of TGEO.features) {
@@ -184,11 +240,22 @@ function tlabelsBuild() {
 }
 
 function tlabelsLayout() {
-  if (!tmap || TMODE !== 'topo' || !$('.trot')) return;
+  if (TMODE !== 'topo' || !(T3 || (tmap && $('.trot')))) return;
   const show = new Set();
   if (TNAMES) {
-    const stById = new Map(TVIEW.features.map((f) => [f.id, f])), z = tmap.getZoom();
-    const { width: W, height: H } = tview(), half = tmap.getSize().divideBy(2), kept = [];
+    const stById = new Map(TVIEW.features.map((f) => [f.id, f])), kept = [];
+    // where a label lands on the screen: [x, y, scale]. 3D: MapLibre projects onto the terrain (its zoom is one less than
+    // Leaflet's for the same scale). Leaflet: through our own turn and tilt.
+    let W, H, at, z;
+    if (T3) {
+      const c = T3.getContainer();
+      W = c.clientWidth; H = c.clientHeight; z = T3.getZoom() + 1;
+      at = (l) => { const q = T3.project([l.ll.lng, l.ll.lat]); return [q.x, q.y, 1]; };
+    } else {
+      ({ width: W, height: H } = tview()); z = tmap.getZoom();
+      const half = tmap.getSize().divideBy(2);
+      at = (l) => { const cp = tmap.latLngToContainerPoint(l.ll), [sx, sy, k] = tproj(cp.x - half.x, cp.y - half.y); return [sx + W / 2, sy + H / 2, k]; };
+    }
     const rank = (l, st) => (l.p.kind === 'lift' ? 0 : st && st.status === 'open' ? 1 : 2);
     const cands = [];
     for (const l of TLAB) {
@@ -198,8 +265,7 @@ function tlabelsLayout() {
     }
     cands.sort((a, b) => a.r - b.r || b.l.len - a.l.len);
     for (const { l, st } of cands) {
-      const cp = tmap.latLngToContainerPoint(l.ll), [sx, sy] = turn(cp.x - half.x, cp.y - half.y, -TBEAR);
-      const x = sx + W / 2, y = sy + H / 2, w = l.p.name.length * 6.2 + 10, hh = 16;
+      const [x, y, k] = at(l), w = (l.p.name.length * 6.2 + 10) * k, hh = 16 * k;   // far names print smaller (Leaflet tilt)
       const box = [x - w / 2, y - hh / 2, x + w / 2, y + hh / 2];
       if (box[0] < 0 || box[1] < 0 || box[2] > W || box[3] > H) continue;
       if (kept.some((o) => box[0] < o[2] && o[0] < box[2] && box[1] < o[3] && o[1] < box[3])) continue;
@@ -209,6 +275,16 @@ function tlabelsLayout() {
       const color = l.p.kind === 'lift' ? LIFT : status === 'open' ? DIFF_COLOR[diffOf(l.p, st)] : '';
       l.html = `<span class="tl ${cls}"${color ? ` style="color:${color}"` : ''}>${esc(l.p.name)}</span>`;
     }
+  }
+  if (T3) {                                             // 3D: one marker per name; hidden when a ridge is in front of it
+    for (const l of TLAB) {
+      if (show.has(l)) {
+        if (!l.mk) l.mk = new maplibregl.Marker({ element: h('div', { class: 'tlabel' }), opacityWhenCovered: '0' }).setLngLat([l.ll.lng, l.ll.lat]);
+        if (l.mk._shown !== l.html) { l.mk.getElement().innerHTML = l.html; l.mk._shown = l.html; }
+        if (!l.mk._on) { l.mk.addTo(T3); l.mk._on = true; }
+      } else if (l.mk && l.mk._on) { l.mk.remove(); l.mk._on = false; }
+    }
+    return;
   }
   for (const l of TLAB) {
     if (show.has(l)) {
@@ -269,7 +345,7 @@ function tdrawPublished() {
   TPUB.overlay = L.svgOverlay(tpubSvg(), [[0, 0], [TPUB.H, TPUB.W]], { interactive: true }).addTo(tmap);
 }
 
-const tdraw = () => (TMODE === 'published' ? tdrawPublished() : tdrawTopo());
+const tdraw = () => (TMODE === 'published' ? tdrawPublished() : T3 ? tdraw3d() : tdrawTopo());
 
 // ---------- panel ----------
 function tpanel() {
@@ -284,7 +360,9 @@ function tpanel() {
     V.available
       ? h('div', { class: 'small', role: 'status' }, `${c.trail.open} of ${c.trail.total} trails open · ${c.lift.open} of ${c.lift.total} lifts open · status ${fetchedAgo(V.fetched)}`)
       : h('div', { class: 'small', role: 'status' }, 'No live status stored for this resort yet: the map is shown as published, nothing is lit up.'),
-    pub ? null : h('div', { class: 'small' }, 'Right-click and drag to turn the map. It opens turned like the resort\'s trail map; the compass button resets it.'),
+    pub ? null : h('div', { class: 'small' }, T3ON
+      ? 'Right-click and drag (two fingers on a phone) to turn and tilt. It opens turned like the resort\'s trail map; the compass button resets it.'
+      : 'Right-click and drag to turn the map. It opens turned like the resort\'s trail map; the compass button resets it.'),
     h('div', { class: 'tfilters' },
       pub ? null : chk('Names', TNAMES, (v) => { TNAMES = v; try { localStorage.setItem('snow.terrain.names', v ? '1' : '0'); } catch { /* private mode */ } tlabelsLayout(); }),
       pub ? null : chk('Open only', TF.openOnly, (v) => { TF.openOnly = v; tdraw(); }),
@@ -298,7 +376,133 @@ function tpanel() {
     un.length ? h('details', { class: 'small' }, h('summary', {}, `${un.length} on the resort's list but not ${pub ? 'found on the map image' : 'matched to the map'}`), h('div', {}, un.join(', '))) : null,
     pub
       ? h('div', { class: 'small attrib' }, 'Status from the resort\'s own report and may lag. ', h('a', { href: TPUB.lab.map.page, target: '_blank', rel: 'noopener' }, TPUB.lab.map.credit), ' (official PDF on their site); names located on it by this site.')
-      : h('div', { class: 'small attrib' }, 'Status from the resort\'s own report and may lag. Relief: Tiles © Esri (Esri, USGS, NGA, NASA and others). Trails © OpenStreetMap contributors (ODbL).'));
+      : h('div', { class: 'small attrib' }, 'Status from the resort\'s own report and may lag. Relief: Tiles © Esri (Esri, USGS, NGA, NASA and others). Trails © OpenStreetMap contributors (ODbL).', T3ON ? ' Elevation: Terrain Tiles on AWS Open Data (USGS 3DEP and others). 3D: MapLibre.' : ''));
+}
+
+// ---------- 3D topo view (MapLibre) ----------
+/* The mountains really rise: MapLibre GL draws the relief on our own elevation tiles (static/data/terrain/dem/<id>/, built once by
+   scripts/build_terrain_dem.py from Terrain Tiles on AWS Open Data, which is USGS 3DEP in the US) and drapes the same Esri
+   hillshade over it. MapLibre (vendored, about 1 MB) is loaded only for this view. Fine elevation tiles cover only the ski area
+   and coarse ones reach the horizon, so a missing tile is a 404 and MapLibre uses its parent. Without WebGL, or if anything here
+   fails, tload falls back to the Leaflet view above. Turning, tilting and dragging are MapLibre's own. */
+let T3 = null, T3ON = false, T3LIB = null, T3MOVE = 0;
+const T3PITCH = 60, T3EXAG = 1.5;
+const RELIEF = 'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}';
+const tnorm = (b) => ((Math.round(b) % 360) + 360) % 360;
+// MapLibre line dashes are in line widths (Leaflet's are pixels); same looks as tstyle()
+const T3LINES = [
+  ['unk', { 'line-color': CLOSED, 'line-width': 1, 'line-opacity': 0.35 }],
+  ['closed', { 'line-color': CLOSED, 'line-width': 1.5, 'line-opacity': 0.85, 'line-dasharray': [2.7, 3.3] }],
+  ['wait', { 'line-color': WAIT, 'line-width': 3, 'line-opacity': 0.95, 'line-dasharray': [0.7, 1.7] }],
+  ['open', { 'line-color': ['get', 'color'], 'line-width': ['case', ['==', ['get', 'dbl'], 1], 4.5, 3.2] }],
+  ['lift-unk', { 'line-color': LIFT, 'line-width': 1, 'line-opacity': 0.25 }],
+  ['lift-closed', { 'line-color': LIFT, 'line-width': 2, 'line-opacity': 0.45, 'line-dasharray': [2, 2.5] }],
+  ['lift-wait', { 'line-color': WAIT, 'line-width': 3, 'line-opacity': 0.95, 'line-dasharray': [0.7, 1.7] }],
+  ['lift-open', { 'line-color': LIFT, 'line-width': 3.5 }],
+];
+
+function twebgl() {
+  try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
+}
+
+function tmaplibre() {                                   // inject the vendored library once
+  if (!T3LIB) {
+    T3LIB = new Promise((ok, no) => {
+      document.head.append(h('link', { rel: 'stylesheet', href: '/static/vendor/maplibre/maplibre-gl.css' }));
+      const s = h('script', { src: '/static/vendor/maplibre/maplibre-gl.js' });
+      s.onload = ok; s.onerror = () => { T3LIB = null; no(new Error('MapLibre did not load')); };
+      document.head.append(s);
+    });
+  }
+  return T3LIB;
+}
+
+function tcls(p, st) {
+  const s = st ? st.status : 'unknown';
+  return (p.kind === 'lift' ? 'lift-' : '') + (s === 'open' ? 'open' : s === 'hold' || s === 'scheduled' ? 'wait' : s === 'closed' ? 'closed' : 'unk');
+}
+
+function tdraw3d() {
+  const stById = new Map(TVIEW.features.map((f) => [f.id, f])), features = [];
+  for (const f of TGEO.features) {
+    const p = f.properties, st = stById.get(p.id);
+    if (!tshown(p, st)) continue;
+    const d = diffOf(p, st);
+    features.push({ type: 'Feature', geometry: f.geometry, properties: { cls: tcls(p, st), color: DIFF_COLOR[d], dbl: d === 'dbl' ? 1 : 0, html: thtml(p, st) } });
+  }
+  T3.getSource('trails').setData({ type: 'FeatureCollection', features });
+  tlabelsLayout();
+}
+
+function t3ui() {                                        // compass and 2D/3D button follow the camera
+  const n = $('.tctl .tnorth'), b = $('.tctl .ttilt');
+  if (n) n.style.transform = `rotate(${-T3.getBearing()}deg)`;
+  if (b) { const tilted = T3.getPitch() > 1, t = tilted ? 'Look straight down' : 'Tilt the map'; b.textContent = tilted ? '2D' : '3D'; b.title = t; b.setAttribute('aria-label', t); }
+}
+
+async function tload3d() {
+  T3ON = true;
+  const [geo, view, dem] = await Promise.all([
+    fetch(`/static/data/terrain/${TID}.geojson`).then((r) => r.json()),
+    api(`/api/terrain/${TID}`),
+    fetch(`/static/data/terrain/dem/${TID}/meta.json`).then((r) => { if (!r.ok) throw new Error('no elevation tiles for this resort'); return r.json(); }),
+    tmaplibre(),
+  ]);
+  TGEO = geo; TVIEW = view;
+  try { TNAMES = localStorage.getItem('snow.terrain.names') !== '0'; } catch { /* private mode */ }
+  const body = clear($('#body'));
+  body.append(h('div', { class: 'terrain-wrap' },
+    h('div', { id: 'terrain-map', class: 'm3d', role: 'application', 'aria-label': `3D trail map of ${view.resort.name}` }),
+    tctl(), h('div', { class: 'thover small', hidden: true }), tpanel()));
+  const dsrc = { type: 'raster-dem', tiles: [`${location.origin}/static/data/terrain/dem/${TID}/{z}/{x}/{y}.png`], encoding: 'terrarium',
+    tileSize: 256, minzoom: dem.minzoom, maxzoom: dem.maxzoom, bounds: dem.bounds };
+  const bearing = entry().bearing || 0, [w, s, e, n] = dem.bounds;
+  T3 = new maplibregl.Map({
+    container: 'terrain-map', attributionControl: false, maxPitch: 70, minZoom: 10, maxZoom: 17.5,
+    maxBounds: [[w, s], [e, n]], center: [view.resort.lon, view.resort.lat], zoom: 13, bearing, pitch: T3PITCH,
+    style: {
+      version: 8,
+      sources: {
+        dem: dsrc, dem2: { ...dsrc },                   // MapLibre wants separate sources for the terrain and the hillshade
+        relief: { type: 'raster', tiles: [RELIEF], tileSize: 256, maxzoom: 16 },
+        trails: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+      },
+      layers: [
+        { id: 'bg', type: 'background', paint: { 'background-color': '#fbfbf9' } },
+        { id: 'relief', type: 'raster', source: 'relief', paint: { 'raster-opacity': 0.8, 'raster-contrast': 0.15 } },
+        { id: 'shade', type: 'hillshade', source: 'dem2', paint: { 'hillshade-exaggeration': 0.3, 'hillshade-shadow-color': '#38485a', 'hillshade-highlight-color': '#ffffff', 'hillshade-accent-color': '#5a6a7a' } },
+        ...T3LINES.map(([c, paint]) => ({ id: `t3-${c}`, type: 'line', source: 'trails', filter: ['==', ['get', 'cls'], c], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint })),
+        { id: 't3-hit', type: 'line', source: 'trails', paint: { 'line-color': '#000', 'line-width': 12, 'line-opacity': 0.01 } },   // wide, invisible: for hover
+      ],
+      terrain: { source: 'dem', exaggeration: T3EXAG },
+      sky: { 'sky-color': '#8fb9e3', 'horizon-color': '#dfe9f3', 'fog-color': '#eef2f6', 'sky-horizon-blend': 0.7, 'horizon-fog-blend': 0.5, 'fog-ground-blend': 0.25, 'atmosphere-blend': 0.6 },
+    },
+  });
+  T3.on('error', (ev) => { if (!(ev.error && ev.error.status === 404)) console.error(ev.error || ev); });   // a 404 is a tile outside its ring
+  await new Promise((ok, no) => {                       // a style that never loads falls back too
+    const t = setTimeout(() => no(new Error('3D map did not load')), 20000);
+    T3.once('load', () => { clearTimeout(t); ok(); });
+  });
+  // frame every run and lift at the trail map's angle, then lean back
+  let x0 = 180, y0 = 90, x1 = -180, y1 = -90;
+  for (const f of geo.features) {
+    for (const [lon, lat] of f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates) {
+      x0 = Math.min(x0, lon); x1 = Math.max(x1, lon); y0 = Math.min(y0, lat); y1 = Math.max(y1, lat);
+    }
+  }
+  const cam = x0 < x1 ? T3.cameraForBounds([[x0, y0], [x1, y1]], { bearing, padding: 40 }) : null;
+  if (cam) T3.jumpTo({ center: cam.center, zoom: Math.max(11, cam.zoom - 0.35), bearing, pitch: T3PITCH });
+  tlabelsBuild();
+  tdraw3d();
+  t3ui();
+  T3.on('move', () => { if (!T3MOVE) T3MOVE = requestAnimationFrame(() => { T3MOVE = 0; if (T3) tlabelsLayout(); }); });
+  T3.on('moveend', tlabelsLayout);
+  T3.on('rotate', t3ui); T3.on('pitch', t3ui);
+  T3.on('mousemove', 't3-hit', (ev) => {
+    T3.getCanvas().style.cursor = 'pointer';
+    thover(T3.isMoving() ? null : ev.features[0].properties.html, ev.originalEvent);
+  });
+  T3.on('mouseleave', 't3-hit', () => { T3.getCanvas().style.cursor = ''; thover(null); });
 }
 
 // ---------- loading ----------
@@ -330,17 +534,19 @@ async function tloadTopo() {
   try { TNAMES = localStorage.getItem('snow.terrain.names') !== '0'; } catch { /* private mode */ }
   const body = clear($('#body'));
   body.append(h('div', { class: 'terrain-wrap' },
-    h('div', { class: 'trot' }, h('div', { id: 'terrain-map', class: 'rot', role: 'application', 'aria-label': `Trail map of ${view.resort.name}` })),
+    h('div', { class: 'trot' }, h('div', { id: 'terrain-map', class: 'rot', role: 'application', 'aria-label': `Trail map of ${view.resort.name}` }),
+      h('div', { class: 'thaze', 'aria-hidden': 'true' })),
     tctl(), h('div', { class: 'thover small', hidden: true }), tpanel()));
   trotSize();
   // no Leaflet controls (they would turn with the map: see tctl) and no Leaflet drag (see trotHook)
   tmap = L.map('terrain-map', { zoomSnap: 0.25, zoomControl: false, attributionControl: false, dragging: false });
   trotHook();
   // shaded relief only (no roads, lettering, contours or boundaries) and faded, so the runs and lifts are what you see
-  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 17, opacity: 0.6, attribution: 'Tiles &copy; Esri' }).addTo(tmap);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 17, opacity: 0.9, className: 'trelief', attribution: 'Tiles &copy; Esri' }).addTo(tmap);
   tmap.createPane('lifts'); tmap.getPane('lifts').style.zIndex = 450;
   tlayer = L.layerGroup().addTo(tmap);
   tlabelsBuild();
+  TTILT = TTILT_HOME;                                            // every resort opens leaning back a little
   tsetBear(entry().bearing || 0);
   tframe();
   tdraw();
@@ -354,8 +560,17 @@ async function tload(id, mode) {
   if (TMODE === 'published' && !e.published_map) TMODE = 'topo';
   if (!TEMBED) try { localStorage.setItem('snow.terrain', id); if (mode) localStorage.setItem('snow.terrain.view', TMODE); } catch { /* private mode */ }
   if (tmap) { tmap.remove(); tmap = null; }
+  if (T3) { T3.remove(); T3 = null; }
+  T3ON = false;
   if (TMODE === 'published') {
     try { await tloadPublished(); return; } catch (err) { console.error('published map unavailable, showing the relief map', err); if (tmap) { tmap.remove(); tmap = null; } TMODE = 'topo'; }
+  }
+  if (twebgl()) {
+    try { await tload3d(); return; } catch (err) {
+      console.error('3D map unavailable, showing the flat relief map', err);
+      if (T3) { try { T3.remove(); } catch { /* half built */ } T3 = null; }
+      T3ON = false;
+    }
   }
   await tloadTopo();
 }
@@ -363,14 +578,14 @@ async function tload(id, mode) {
 start({
   nav: 'terrain', windowTools: false, needsData: false, scope: false,
   async render() {
-    if (tmap) return;
+    if (tmap || T3) return;
     $('#ttl') && $('#ttl').remove(); $('#toolbar') && $('#toolbar').remove();
     if (!THOOKED) {                                       // once: a second set would pan twice per move
       THOOKED = true;
       addEventListener('pointermove', tdragMove);
       addEventListener('pointerup', tdragEnd);
       addEventListener('pointercancel', tdragEnd);
-      addEventListener('resize', () => { if (TMODE === 'topo' && tmap) { trotSize(); tlabelsLayout(); } });
+      addEventListener('resize', () => { if (TMODE === 'topo' && tmap) tapply(); });
     }
     const body = clear($('#body'));
     body.append(h('div', { class: 'terrain-wrap' }, waitNote('Loading terrain…', 'radar-msg overlay')));

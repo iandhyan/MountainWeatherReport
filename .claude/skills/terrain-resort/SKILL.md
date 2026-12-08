@@ -95,6 +95,10 @@ Then run `python scripts/build_terrain_geo.py <id>`. It uses Overpass and retrie
 Check the printed counts. Most trails should be named, and every lift should be there. If OSM is clearly missing the resort's
 runs, report it; do not draw geometry by hand.
 
+Then run `python scripts/build_terrain_dem.py <id>` for the 3D view's elevation tiles (Terrain Tiles on AWS Open Data, fetched
+once; written to `static/data/terrain/dem/<id>/`). Check the printed MB: at most 8 per resort (the script drops z14 when over,
+and `tests/test_terrain.py` checks it). A bigger bbox means more tiles, another reason to keep it tight.
+
 ## Step 3: aliases
 
 List the feed names that matched nothing on the map:

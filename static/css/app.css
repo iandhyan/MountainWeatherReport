@@ -96,6 +96,7 @@ p { margin: 0; }
 .tabs button { border: 0; background: transparent; padding: 9px 14px; cursor: pointer; color: var(--ink-2); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; font-size: var(--fs-4); }
 .tabs button:hover { color: var(--ink); }
 .tabs button[aria-selected="true"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+.seg.subviews { margin: -4px 0 12px; }
 
 .field { display: flex; align-items: center; gap: 8px; font-size: var(--fs-3); color: var(--ink-2); }
 .field select { height: var(--ctl-h); background: var(--page); border: 1px solid var(--hair); border-radius: var(--radius); padding: 0 6px; }
@@ -504,6 +505,13 @@ body.embed .terrain-panel { left: 8px; top: 8px; max-width: min(300px, calc(100v
 .terrain-wrap .trot { position: absolute; inset: 0; overflow: hidden; }
 .trot #terrain-map.rot { inset: auto; transform-origin: 50% 50%; touch-action: none; cursor: grab; background: #fbfbf9; }   /* under the faded relief: reads as snow */
 .trot #terrain-map.rot.dragging { cursor: grabbing; }
+.trot #terrain-map .trelief { filter: contrast(1.45) brightness(1.02); }   /* deeper shadows: the ridges read through the tilt */
+/* haze over the far (top) side of the tilted map; terrain.js sets --haze from the tilt (0 when looking straight down) */
+.terrain-wrap .thaze { position: absolute; inset: 0; pointer-events: none; z-index: 1; opacity: var(--haze, 0);
+  background: linear-gradient(to bottom, rgba(214, 226, 238, 0.95) 0%, rgba(232, 238, 244, 0.55) 18%, rgba(255, 255, 255, 0) 42%); }
+/* 3D topo view (MapLibre): the container fills the wrapper; names are markers that never catch the pointer */
+#terrain-map.m3d { position: absolute; inset: 0; background: #fbfbf9; }
+#terrain-map.m3d .maplibregl-marker.tlabel { pointer-events: none; }
 .terrain-wrap .tctl { position: absolute; right: 12px; top: 12px; z-index: 500; display: grid; gap: 4px; padding: 4px; }
 .terrain-wrap .tctl .btn { width: 34px; height: 34px; padding: 0; font-size: 18px; line-height: 1; }
 .terrain-wrap .tctl .tnorth { display: inline-flex; flex-direction: column; align-items: center; font-size: 10px; font-weight: 700; line-height: 1; }
@@ -513,7 +521,7 @@ body.embed .terrain-panel { left: 8px; top: 8px; max-width: min(300px, calc(100v
 /* name labels: no tooltip box, a white halo, and turned back by the map's bearing so they read upright */
 .leaflet-tooltip.tlabel { background: none; border: 0; box-shadow: none; padding: 0; pointer-events: none; }
 .leaflet-tooltip.tlabel::before { display: none; }
-.tlabel .tl { display: inline-block; transform: rotate(var(--bearing, 0deg)); white-space: nowrap; font: 700 11px/1.1 var(--font-num); color: #4f5a58;
+.tlabel .tl { display: inline-block; transform: rotate(var(--bearing, 0deg)) scaleY(var(--unsquish, 1)); white-space: nowrap; font: 700 11px/1.1 var(--font-num); color: #4f5a58;
   text-shadow: 0 0 2px #fff, 0 0 2px #fff, 1px 1px 0 #fff, -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff; }
 .tlabel .tl.lift { font-size: 11.5px; letter-spacing: 0.01em; }
 .tlabel .tl.wait { color: #9a6400; }
