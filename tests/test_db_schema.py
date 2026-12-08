@@ -42,7 +42,8 @@ def test_the_web_role_is_never_granted_a_write_privilege():
 
 
 def test_bucket_name_is_validated_and_used():
-    assert "INSERT INTO storage.buckets (id, name, public) VALUES ('demo-bucket', 'demo-bucket', true)" in D.supabase_sql("demo-bucket")
+    assert "INSERT INTO storage.buckets (id, name, public) VALUES ('demo-bucket', 'demo-bucket', false)" in D.supabase_sql("demo-bucket")
+    assert "public = true" not in D.supabase_sql() and "SET public = false" in D.supabase_sql()       # never public; re-applying closes it
     for bad in ("Up", "a b", "x'; DROP TABLE y;--", "ab", ""):
         with pytest.raises(ValueError):
             D.supabase_sql(bad)
@@ -212,11 +213,11 @@ def test_bucket_step_runs_where_storage_exists_and_tolerates_older_schemas(db, w
     admin("CREATE SCHEMA storage")
     admin("CREATE TABLE storage.buckets (id text PRIMARY KEY, name text, public boolean DEFAULT false"
           + (", file_size_limit bigint" if with_limit_column else "") + ")")
-    admin("INSERT INTO storage.buckets (id, name, public) VALUES ('snow-public', 'snow-public', false)")     # exists but private
+    admin("INSERT INTO storage.buckets (id, name, public) VALUES ('snow-public', 'snow-public', true)")      # exists and is public
     D.apply(url)
     D.apply(url)
     rows = admin("SELECT id, public" + (", file_size_limit" if with_limit_column else "") + " FROM storage.buckets")
-    assert rows == [("snow-public", True, D.BUCKET_LIMIT_BYTES)] if with_limit_column else rows == [("snow-public", True)]
+    assert rows == [("snow-public", False, D.BUCKET_LIMIT_BYTES)] if with_limit_column else rows == [("snow-public", False)]
 
 
 @needs_pg

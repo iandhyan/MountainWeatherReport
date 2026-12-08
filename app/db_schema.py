@@ -1,4 +1,4 @@
-"""The Postgres / Supabase setup script: tables, two least-privilege roles, row-level security, and the public storage bucket.
+"""The Postgres / Supabase setup script: tables, two least-privilege roles, row-level security, and a private storage bucket.
 
     python -m app.db_schema > supabase/schema.sql                 print the script (what is committed in supabase/)
     python -m app.db_schema --apply "$ADMIN_DB_URL"               run it with an admin connection (the project's postgres user)
@@ -13,8 +13,9 @@ What it sets up (everything is idempotent, so re-running after an upgrade is saf
   role    snow_ingest              read/write on the tables only: for the scheduled ingest job
   role    web_ro                   SELECT only: for the web tier, which therefore cannot change or delete anything
   RLS     on for every table, with one policy per role (`anon` / `authenticated` get nothing, as a second wall)
-  bucket  snow-public              public-read Supabase Storage bucket for radar frames and pattern cycles (writes need the
-                                   service-role key, which only the ingest job holds). Skipped where Storage does not exist.
+  bucket  snow-public              PRIVATE Supabase Storage bucket (the older home of radar frames and pattern cycles; hosted sites
+                                   now use Cloudflare R2). Reads and writes need the service-role key; applying this script also
+                                   turns an existing public bucket private. Skipped where Storage does not exist.
 Both roles are created without a password, so they cannot log in until --set-passwords (or ALTER ROLE) gives them one.
 """
 from __future__ import annotations
@@ -91,8 +92,9 @@ CREATE POLICY ingest_all ON {schema}.{t} FOR ALL TO {INGEST_ROLE} USING (true) W
 DO $$
 BEGIN
   IF to_regclass('storage.buckets') IS NOT NULL THEN
-    INSERT INTO storage.buckets (id, name, public) VALUES ('{bucket}', '{bucket}', true)
-      ON CONFLICT (id) DO UPDATE SET public = true;
+    -- private: nobody reads it without a key (a public bucket's downloads all count against Supabase egress)
+    INSERT INTO storage.buckets (id, name, public) VALUES ('{bucket}', '{bucket}', false)
+      ON CONFLICT (id) DO UPDATE SET public = false;
     BEGIN
       UPDATE storage.buckets SET file_size_limit = {BUCKET_LIMIT_BYTES} WHERE id = '{bucket}';
     EXCEPTION WHEN undefined_column THEN NULL;

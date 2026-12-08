@@ -46,7 +46,7 @@ Settings are environment variables, or a `.env` file in the repository root (cop
 | `SNOW_STORAGE` | `local` (default: `radar_cache/`, `data/pattern/`), `r2` (a Cloudflare R2 bucket: no egress fee, the hosted choice) or `supabase` (a Storage bucket) for radar frames and pattern cycles |
 | `SNOW_R2_ENDPOINT`, `SNOW_R2_BUCKET` | `https://<account id>.r2.cloudflarestorage.com` and the bucket (default `snow-blobs`, private) |
 | `SNOW_R2_ACCESS_KEY_ID`, `SNOW_R2_SECRET_ACCESS_KEY` | an R2 API token: Object Read & Write for the job that writes, Object Read only for a web host. Secret |
-| `SNOW_SUPABASE_URL`, `SNOW_SUPABASE_BUCKET` | the project URL and a **public-read** bucket (default `snow-public`) |
+| `SNOW_SUPABASE_URL`, `SNOW_SUPABASE_BUCKET` | the project URL and a **private** bucket (default `snow-public`; reading it needs the key, so a public web host uses `r2`) |
 | `SNOW_SUPABASE_KEY` | the service-role key. Only the job that writes needs it; never put it on a web host, in a browser or in git |
 | `SNOW_PATTERN_KEEP` | GEFS pattern cycles kept in storage (default 6; 2 suffices for a hosted site) |
 | `SNOW_PUBLIC=1` | the site is open to strangers (always on for `SNOW_ROLE=web`): `/api/status` hides internals, API calls are rate limited, manual refresh is closed |

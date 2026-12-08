@@ -120,8 +120,9 @@ CREATE POLICY ingest_all ON snow.run_daily FOR ALL TO snow_ingest USING (true) W
 DO $$
 BEGIN
   IF to_regclass('storage.buckets') IS NOT NULL THEN
-    INSERT INTO storage.buckets (id, name, public) VALUES ('snow-public', 'snow-public', true)
-      ON CONFLICT (id) DO UPDATE SET public = true;
+    -- private: nobody reads it without a key (a public bucket's downloads all count against Supabase egress)
+    INSERT INTO storage.buckets (id, name, public) VALUES ('snow-public', 'snow-public', false)
+      ON CONFLICT (id) DO UPDATE SET public = false;
     BEGIN
       UPDATE storage.buckets SET file_size_limit = 52428800 WHERE id = 'snow-public';
     EXCEPTION WHEN undefined_column THEN NULL;

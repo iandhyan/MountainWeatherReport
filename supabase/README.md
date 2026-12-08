@@ -2,7 +2,7 @@
 
 The hosted site keeps its forecast archive in one Supabase project (**Postgres**) and its big files (radar frames, pressure-pattern cycles) in a private **Cloudflare R2** bucket. The free plans of both are enough. Nothing here is needed to run the app locally.
 
-Why R2 for the files: Supabase's free plan allows 5 GB of egress a month, and every Storage download counts. The pattern cycles alone (26 MB each, several a day) could use most of it. R2 charges nothing for egress, and its free tier (10 GB stored, 1M writes, 10M reads a month) covers this site. A Supabase Storage bucket still works (`SNOW_STORAGE=supabase`, the older setup) but is not recommended.
+Why R2 for the files: Supabase's free plan allows 5 GB of egress a month, and every Storage download counts. The pattern cycles alone (26 MB each, several a day) could use most of it. R2 charges nothing for egress, and its free tier (10 GB stored, 1M writes, 10M reads a month) covers this site. A Supabase Storage bucket still works (`SNOW_STORAGE=supabase`, the older setup) but is not recommended. Step 2 creates it **private** (and turns an existing public one private), so reading it needs the service-role key, which must never go to a web host.
 
 ```
 GitHub Actions (cron) --snow_ingest role--> Supabase Postgres  <--web_ro role (read only)-- web host
