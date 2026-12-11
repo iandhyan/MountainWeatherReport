@@ -63,7 +63,9 @@ Known families (check before assuming one):
   generic one.
 
 Each item: `{"kind": "trail"|"lift", "name", "status": "open"|"closed"|"hold"|"scheduled", "difficulty": "green"|"blue"|"black"|"dbl"|"park"|None, "groomed": bool|None}`.
-Map the resort's wording with `terrain.status_of` and `terrain.diff_of`; unknown wording counts as closed. Keep winter alpine
+Map the resort's wording with `terrain.status_of` and `terrain.diff_of`; unknown wording counts as closed. Also put the feed's own
+status word on each item as `"raw"` (never stored): the data job lists wording it did not recognise in its summary, so a resort's
+phrase for "opens later" gets mapped (to `scheduled`, shown yellow) instead of passing as closed. Keep winter alpine
 runs and lifts only: drop uphill routes, Nordic trails, hiking, bike trails and summer lifts.
 
 Check the feed and store a snapshot in your scratch database:
@@ -82,6 +84,7 @@ Write `app/terrain_data/resorts/<id>.json`:
 {
  "_note": "<Resort> (<owner group>). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md",
  "bbox": [south, west, north, east],
+ "tz": "America/Denver",
  "feed": {"kind": "...", "...": "..."},
  "map": {"url": "<PDF url>", "width": 3000, "map_x1": 1.0, "credit": "Trail map (c) <Resort>", "page": "<the resort page that links the PDF>"}
 }
@@ -89,6 +92,10 @@ Write `app/terrain_data/resorts/<id>.json`:
 
 - `bbox` must contain every run and lift but stay under 0.3 degrees each way. Start from the resort's lat/lon in `app/resorts.py`,
   about ±0.04, and widen it if lifts are cut off.
+- `tz` is the resort's IANA time zone (America/Denver for Colorado, Utah, Wyoming and Montana; America/Los_Angeles for California;
+  default America/Denver). The data job polls the resort when its local clock reads 09:00, 10:00 and 12:00 (`terrain.SLOTS`), and the
+  resort's "day" in the history follows it. No workflow edit is needed for a new time zone: `terrain.yml` runs hourly through the
+  UTC hours that cover every US zone's morning.
 - Leave out `"map"` until Step 4. Add it once the PDF is found.
 
 Then run `python scripts/build_terrain_geo.py <id>`. It uses Overpass and retries on 429/5xx; wait and retry if it still fails.

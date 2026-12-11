@@ -16,7 +16,12 @@ be added side by side without touching shared code.
 
 Status item shape (what every adapter must return):
     {"kind": "trail"|"lift", "name": str, "status": "open"|"closed"|"hold"|"scheduled",
-     "difficulty": str|None, "groomed": bool|None}
+     "difficulty": str|None, "groomed": bool|None, "raw": str|None}
+`raw` is the feed's own status word; it is only used to report wording we do not know (`update_all`) and is never stored.
+
+When it is polled: the data job's own workflow (`terrain.yml`) runs every hour in the morning and `update_due` polls a resort only
+when its local clock is at 09:00, 10:00 or 12:00 (`SLOTS`, a resort's `tz` setting, default America/Denver), so the status is
+current when the lifts open and no poll happens at night, when every lift reads "closed".
 """
 from __future__ import annotations
 
@@ -47,7 +52,8 @@ RESORT_IDS = tuple(sorted(p.stem for p in CONFIG_DIR.glob("*.json")))
 
 @lru_cache(maxsize=64)
 def load_config(rid: str) -> dict:
-    """{"bbox": [s, w, n, e], "feed": {"kind": ..., ...}, "map": {url, width, map_x1, credit, page} (optional)}"""
+    """{"bbox": [s, w, n, e], "feed": {"kind": ..., ...}, "map": {url, width, map_x1, credit, page} (optional),
+    "tz": IANA time zone of the resort (optional, default America/Denver)}"""
     return json.loads((CONFIG_DIR / f"{rid}.json").read_text(encoding="utf-8"))
 
 _WORDS_DROPPED = {"trail", "run", "the", "ski", "way", "lift"}
@@ -131,7 +137,7 @@ def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] |
         if slot not in resolved or _rank(item["status"]) < _rank(resolved[slot][0]["status"]):
             resolved[slot] = (item, how)
 
-    out, counts = [], {"trail": {"open": 0, "total": 0}, "lift": {"open": 0, "total": 0}}
+    out, counts = [], {k: {"open": 0, "scheduled": 0, "total": 0} for k in ("trail", "lift")}
     for f in feats:
         p = f["properties"]
         slot = f"{p['kind']}|{norm(p.get('name', ''))}"
@@ -145,6 +151,7 @@ def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] |
         c = counts[it["kind"]]
         c["total"] += 1
         c["open"] += it["status"] == "open"
+        c["scheduled"] += it["status"] == "scheduled"
     return {"features": out, "unmatched": sorted(set(unmatched)), "counts": counts}
 
 
@@ -187,13 +194,45 @@ def load(archive, rid: str) -> dict | None:
 # terrain/<id>/day/<YYYY-MM-DD>  every name with its BEST status of that (Denver) day: a night poll that finds the lifts stopped
 #                                must not erase a day they ran. About 5 KB per resort and day.
 # terrain/<id>/days              {day: {"trail": [open, total], "lift": [open, total], "polls": n}}: the chart's one small read
-TZ = "America/Denver"
+TZ = "America/Denver"                    # a resort's default; its settings file may name another with "tz"
 
 
-def day_of(ts: float) -> str:
+def resort_tz(rid: str) -> str:
+    try:
+        return str(load_config(rid).get("tz") or TZ)
+    except Exception:                    # an unknown id (tests, a removed resort) falls back rather than failing a poll
+        return TZ
+
+
+def day_of(ts: float, tz: str = TZ) -> str:
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    return datetime.fromtimestamp(ts, ZoneInfo(TZ)).strftime("%Y-%m-%d")
+    return datetime.fromtimestamp(ts, ZoneInfo(tz)).strftime("%Y-%m-%d")
+
+
+# ---------- when to poll: the resort's own clock ----------
+# Lifts are staffed from about 9: a poll at night finds everything "closed" and the page then shows that all morning. So a resort is
+# polled when its LOCAL time is at one of these hours: 09:00 (lifts that start at 9), 10:00 (9:30 starts and late openings), 12:00.
+# The workflow fires hourly through the local morning in UTC (no daylight saving there); `due_slot` decides, so no schedule needs
+# editing when the clocks change. A slot's window runs to the next slot or SLOT_WINDOW_S, so a dropped hourly run is made up by the
+# next one only when that one still falls inside the window.
+SLOTS = (9, 10, 12)
+SLOT_WINDOW_S = 90 * 60
+
+
+def due_slot(now: float, tz: str = TZ) -> float | None:
+    """Start (epoch seconds) of the poll slot that `now` falls in for a clock in `tz`, or None between slots."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    local = datetime.fromtimestamp(now, ZoneInfo(tz))
+    for i, hour in enumerate(SLOTS):
+        start = local.replace(hour=hour, minute=0, second=0, microsecond=0)
+        end = start + timedelta(seconds=SLOT_WINDOW_S)
+        if i + 1 < len(SLOTS):
+            end = min(end, local.replace(hour=SLOTS[i + 1], minute=0, second=0, microsecond=0))
+        if start <= local < end:
+            return start.timestamp()
+    return None
 
 
 def day_key(rid: str, day: str) -> str:
@@ -211,7 +250,7 @@ def _counts(names: dict[str, str]) -> list[int]:
 def record_day(archive, rid: str, items: list[dict], now: float | None = None) -> str:
     """Fold one poll into the day's document and the per-day summary (one read, one write). Returns the day."""
     now = time.time() if now is None else now
-    day = day_of(now)
+    day = day_of(now, resort_tz(rid))
     k1, k2 = day_key(rid, day), days_key(rid)
     got = archive.kv_get_many([k1, k2])
     doc = got.get(k1) or {"v": 1, "day": day, "polls": 0, "first": now, "last": now, "trail": {}, "lift": {}}
@@ -332,11 +371,26 @@ _STATUS = {
     "scheduled": "scheduled", "expected": "scheduled", "expected_to_open": "scheduled",
     "closed": "closed",
 }
+# Other wording for "will open later": "Scheduled to Open", "Opening Soon", "Expected 10:00 AM", "Planned"... unless the same words say
+# it is closed or not happening ("Closed for Season", "Not Scheduled", "Unscheduled").
+_SOON = re.compile(r"sched|expect|will_open|opening|planned|pending|later|anticipat")
+_NOT_SOON = re.compile(r"(?:^|_)(?:not|closed|un[a-z]*)(?:_|$)")
+
+
+def classify(raw) -> tuple[str, bool]:
+    """Resort wording -> (one of STATUSES, whether we know that wording). Unknown wording counts as closed (never shows terrain open
+    by mistake) and is reported by the data job so a new phrase gets mapped on purpose."""
+    key = re.sub(r"[^a-z]+", "_", str(raw or "").strip().lower()).strip("_")
+    if key in _STATUS:
+        return _STATUS[key], True
+    if _SOON.search(key) and not _NOT_SOON.search(key):
+        return "scheduled", True
+    return "closed", key == "" or key.startswith("closed") or bool(_SOON.search(key))      # "Not Scheduled" is known; "Temporarily Unavailable" is not
 
 
 def status_of(raw) -> str:
-    """Resort wording -> one of STATUSES. Unknown wording counts as closed (never shows terrain open by mistake)."""
-    return _STATUS.get(re.sub(r"[^a-z]+", "_", str(raw or "").strip().lower()).strip("_"), "closed")
+    """Resort wording -> one of STATUSES (see `classify`)."""
+    return classify(raw)[0]
 
 
 _DIFF = {"easy": "green", "easiest": "green", "beginner": "green", "novice": "green",
@@ -370,11 +424,13 @@ def mtnpowder(path: str) -> Adapter:
                     if str(t.get("TrailIcon", "")).lower() == "snowshoe":
                         continue
                     park = str(t.get("TrailIcon", "")).lower() == "park"
-                    items.append({"kind": "trail", "name": t["Name"], "status": status_of(t.get("StatusEnglish") or t.get("Status")),
+                    raw = t.get("StatusEnglish") or t.get("Status")
+                    items.append({"kind": "trail", "name": t["Name"], "status": status_of(raw), "raw": raw,
                                   "difficulty": "park" if park else diff_of(t.get("Difficulty")),
                                   "groomed": str(t.get("Grooming", "")).lower() == "yes"})
                 for lift in area.get("Lifts", []):
-                    items.append({"kind": "lift", "name": lift["Name"], "status": status_of(lift.get("StatusEnglish") or lift.get("Status")),
+                    raw = lift.get("StatusEnglish") or lift.get("Status")
+                    items.append({"kind": "lift", "name": lift["Name"], "status": status_of(raw), "raw": raw,
                                   "difficulty": None, "groomed": None})
         return items
     return fetch
@@ -391,12 +447,12 @@ def powdr(api: str) -> Adapter:
         for t in client.get_json(api + "/dor/drupal/trails", None, "meta", f"terrain trails {api}"):
             if t.get("season") not in ("winter", "all") or not t.get("include", True) or t.get("type") not in _POWDR_TRAIL_TYPES:
                 continue
-            items.append({"kind": "trail", "name": t["name"], "status": status_of(t.get("status")),
+            items.append({"kind": "trail", "name": t["name"], "status": status_of(t.get("status")), "raw": t.get("status"),
                           "difficulty": "park" if t.get("type") == "terrain_park_trail" else diff_of(t.get("difficulty")),
                           "groomed": t.get("groom_status") == "groomed"})
         for lift in client.get_json(api + "/dor/drupal/lifts", None, "meta", f"terrain lifts {api}"):
             if lift.get("season") in ("winter", "all"):
-                items.append({"kind": "lift", "name": lift["name"], "status": status_of(lift.get("status")),
+                items.append({"kind": "lift", "name": lift["name"], "status": status_of(lift.get("status")), "raw": lift.get("status"),
                               "difficulty": None, "groomed": None})
         return items
     return fetch
@@ -451,29 +507,63 @@ def clean_items(items: Iterable[dict]) -> list[dict]:
     return out
 
 
-def update(archive, client, rid: str) -> str:
-    """One poll for one resort: fetch -> normalise -> store. Keeps the last document if the fetch fails."""
+def poll(archive, client, rid: str, now: float | None = None) -> tuple[str, list[str]]:
+    """One poll for one resort: fetch -> normalise -> store. Returns (outcome, feed wording we do not know). Keeps the last
+    document if the fetch fails."""
     adapter = PROVIDERS.get(rid)
     if adapter is None:
-        return "skipped"
-    items = clean_items(adapter(client))
+        return "skipped", []
+    raw_items = list(adapter(client))
+    unmapped = sorted({str(it["raw"]) for it in raw_items if it.get("raw") is not None and not classify(it["raw"])[1]})
+    items = clean_items(raw_items)
     if not items:
-        return "empty"             # a feed that returns nothing is treated as a failure: never replace good data with it
-    now = time.time()
+        return "empty", unmapped      # a feed that returns nothing is treated as a failure: never replace good data with it
+    now = time.time() if now is None else now
     out = store(archive, rid, items, now)
     record_day(archive, rid, items, now)    # every good poll, changed or not: each day with a poll gets its document
-    return out
+    return out, unmapped
 
 
-def update_all(archive, client) -> tuple[str, str]:
-    """The ingest step: poll every resort, one failure never stops the others. Returns (status, detail) like the other steps."""
-    got, errors = {}, []
-    for rid in RESORT_IDS:
+def update(archive, client, rid: str) -> str:
+    return poll(archive, client, rid)[0]
+
+
+def _poll_each(archive, client, rids, now: float | None = None) -> tuple[str, str]:
+    """Poll these resorts; one failure never stops the others. Returns (status, detail) like the other steps."""
+    got, errors, unmapped = {}, [], set()
+    for rid in rids:
         try:
-            got[rid] = update(archive, client, rid)
+            got[rid], words = poll(archive, client, rid, now)
+            unmapped.update(f"{rid}: {w!r}" for w in words)
         except Exception as e:                       # undocumented feeds change: report it, keep the last good document
             errors.append(f"{rid}: {type(e).__name__}: {str(e)[:100]}")
     detail = "; ".join([f"{k} {v}" for k, v in got.items()] + errors)
+    if unmapped:                                     # wording the status table does not know: shown as closed until someone maps it
+        detail += "; unmapped status wording (shown closed): " + ", ".join(sorted(unmapped))
     if errors or "empty" in got.values():
         return "error", detail
     return ("stored" if "stored" in got.values() else "have"), detail
+
+
+def update_all(archive, client) -> tuple[str, str]:
+    """Poll every resort now (a manual run, a full pass, the all-in-one app)."""
+    return _poll_each(archive, client, RESORT_IDS)
+
+
+def update_due(archive, client, now: float | None = None) -> tuple[str, str]:
+    """The scheduled poll (`--due`): only resorts whose local clock is inside a slot (`SLOTS`) that has no poll yet. Cheap when
+    nothing is due: one small read per resort inside a slot, none outside."""
+    now = time.time() if now is None else now
+    due = []
+    for rid in RESORT_IDS:
+        tz = resort_tz(rid)
+        slot = due_slot(now, tz)
+        if slot is None:
+            continue
+        doc = archive.kv_get(day_key(rid, day_of(now, tz)))
+        if doc and float(doc.get("last", 0)) >= slot:
+            continue                                  # this slot was polled already (a second hourly run, or a manual one)
+        due.append(rid)
+    if not due:
+        return "ok", "nothing due (polls at " + ", ".join(f"{h:02d}:00" for h in SLOTS) + " local)"
+    return _poll_each(archive, client, due, now)

@@ -15,7 +15,8 @@ const TF = { openOnly: false, groomed: false, diff: new Set(['green', 'blue', 'b
 const DIFF = { novice: 'green', easy: 'green', intermediate: 'blue', advanced: 'black', expert: 'dbl', freeride: 'dbl' };
 const DIFF_LABEL = { green: 'Green', blue: 'Blue', black: 'Black', dbl: 'Double black', park: 'Terrain park' };
 const DIFF_COLOR = { green: '#2e9e4f', blue: '#2f6fd0', black: '#1b1b1b', dbl: '#1b1b1b', park: '#8a4fbf' };
-const WAIT = '#d98e04', CLOSED = '#8c9a98', LIFT = '#d62828';
+const WAIT = '#d98e04', SCHED = '#f2c200', CLOSED = '#8c9a98', LIFT = '#d62828';     // WAIT (amber) = on hold; SCHED (yellow) = scheduled to open later
+const STAT_TEXT = { open: 'open', closed: 'closed', hold: 'on hold', scheduled: 'scheduled to open' };
 const LIT = new Set(['open', 'hold', 'scheduled']);     // statuses that get lit up on the published map
 
 const diffOf = (p, st) => (st && DIFF_COLOR[st.difficulty] ? st.difficulty : null) || DIFF[p.difficulty] || 'blue';
@@ -28,12 +29,14 @@ function tstyle(p, st) {
   const lift = p.kind === 'lift';
   if (lift) {                                          // lifts are red, as on the resorts' own maps
     if (status === 'open') return { color: LIFT, weight: 3.5, opacity: 1 };
-    if (status === 'hold' || status === 'scheduled') return { color: WAIT, weight: 3, opacity: 0.95, dashArray: '2 5' };
+    if (status === 'hold') return { color: WAIT, weight: 3, opacity: 0.95, dashArray: '2 5' };
+    if (status === 'scheduled') return { color: SCHED, weight: 3.5, opacity: 1, dashArray: '2 5' };
     if (status === 'closed') return { color: LIFT, weight: 2, opacity: 0.45, dashArray: '4 5' };
     return { color: LIFT, weight: 1, opacity: 0.25 };
   }
   if (status === 'closed') return { color: CLOSED, weight: 1.5, opacity: 0.85, dashArray: '4 5' };
-  if (status === 'hold' || status === 'scheduled') return { color: WAIT, weight: 3, opacity: 0.95, dashArray: '2 5' };
+  if (status === 'hold') return { color: WAIT, weight: 3, opacity: 0.95, dashArray: '2 5' };
+  if (status === 'scheduled') return { color: SCHED, weight: 3.5, opacity: 1, dashArray: '2 5' };
   if (status === 'unknown') return { color: CLOSED, weight: 1, opacity: 0.35 };
   const d = diffOf(p, st);
   return { color: DIFF_COLOR[d], weight: d === 'dbl' ? 4.5 : 3.2, opacity: 1 };
@@ -53,7 +56,7 @@ const fetchedAgo = (ts) => (ts ? ago(Math.max(0, Date.now() / 1000 - ts)) : 'not
 // what the hover box says about a line (both topo views)
 function thtml(p, st) {
   const label = p.name || (p.kind === 'lift' ? 'Lift' : 'Trail');
-  const stat = st && st.status !== 'unknown' ? st.status : 'status not matched';
+  const stat = st && st.status !== 'unknown' ? (STAT_TEXT[st.status] || st.status) : 'status not matched';
   return `<b>${esc(label)}</b> · ${stat}${p.kind === 'trail' ? ` · ${DIFF_LABEL[diffOf(p, st)]}` : ''}`;
 }
 
@@ -271,7 +274,7 @@ function tlabelsLayout() {
       if (kept.some((o) => box[0] < o[2] && o[0] < box[2] && box[1] < o[3] && o[1] < box[3])) continue;
       kept.push(box); show.add(l);
       const status = st ? st.status : 'unknown';
-      const cls = l.p.kind === 'lift' ? 'lift' : status === 'open' ? '' : status === 'hold' || status === 'scheduled' ? 'wait' : status === 'closed' ? 'closed' : 'unk';
+      const cls = l.p.kind === 'lift' ? 'lift' : status === 'open' ? '' : status === 'hold' ? 'wait' : status === 'scheduled' ? 'sched' : status === 'closed' ? 'closed' : 'unk';
       const color = l.p.kind === 'lift' ? LIFT : status === 'open' ? DIFF_COLOR[diffOf(l.p, st)] : '';
       l.html = `<span class="tl ${cls}"${color ? ` style="color:${color}"` : ''}>${esc(l.p.name)}</span>`;
     }
@@ -322,13 +325,13 @@ function tpubSvg() {
   const clip = sv('clipPath', { id: 'tclip' }, ...lit.map((l) => sv('rect', boxOf(l))));
   const outline = (l) => {
     const st = stById.get(l.id);
-    const c = st.status !== 'open' ? WAIT : l.kind === 'lift' ? LIFT : DIFF_COLOR[diffOf({}, st)];
+    const c = st.status === 'scheduled' ? SCHED : st.status !== 'open' ? WAIT : l.kind === 'lift' ? LIFT : DIFF_COLOR[diffOf({}, st)];
     return sv('g', {}, sv('rect', { ...boxOf(l), fill: 'none', stroke: '#fff', 'stroke-width': 7, opacity: 0.9 }),
       sv('rect', { ...boxOf(l), fill: 'none', stroke: c, 'stroke-width': 3.5, 'stroke-dasharray': st.status === 'open' ? '' : '8 5' }));
   };
   const hit = (l) => {
     const st = stById.get(l.id);
-    const stat = st && st.status !== 'unknown' ? st.status : 'status not matched';
+    const stat = st && st.status !== 'unknown' ? (STAT_TEXT[st.status] || st.status) : 'status not matched';
     return sv('rect', { ...boxOf(l), fill: 'transparent', 'pointer-events': 'all' }, sv('title', {}, `${l.text} · ${l.kind} · ${stat}`));
   };
   return sv('svg', { xmlns: NS, viewBox: `0 0 ${W} ${H}`, width: W, height: H },
@@ -358,7 +361,7 @@ function tpanel() {
     TEMBED ? null : h('h1', {}, 'Terrain'), TEMBED ? null : sel,
     entry().published_map ? h('div', { class: 'tmode', role: 'group', 'aria-label': 'Map' }, mode('published', 'Published map'), mode('topo', 'Relief map')) : null,
     V.available
-      ? h('div', { class: 'small', role: 'status' }, `${c.trail.open} of ${c.trail.total} trails open · ${c.lift.open} of ${c.lift.total} lifts open · status ${fetchedAgo(V.fetched)}`)
+      ? h('div', { class: 'small', role: 'status' }, `${c.trail.open} of ${c.trail.total} trails open · ${c.lift.open} of ${c.lift.total} lifts open${c.lift.scheduled ? ` · ${c.lift.scheduled} lift${c.lift.scheduled === 1 ? '' : 's'} scheduled` : ''}${c.trail.scheduled ? ` · ${c.trail.scheduled} trail${c.trail.scheduled === 1 ? '' : 's'} scheduled` : ''} · status ${fetchedAgo(V.fetched)}`)
       : h('div', { class: 'small', role: 'status' }, 'No live status stored for this resort yet: the map is shown as published, nothing is lit up.'),
     pub ? null : h('div', { class: 'small' }, T3ON
       ? 'Right-click and drag (two fingers on a phone) to turn and tilt. It opens turned like the resort\'s trail map; the compass button resets it.'
@@ -371,7 +374,8 @@ function tpanel() {
     h('div', { class: 'tkey small' },
       h('span', {}, h('i', { class: 'sw', style: `background:${DIFF_COLOR.green}` }), pub ? ' open run (outline = difficulty)' : ' open (colour = difficulty)'),
       h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${CLOSED}` }), pub ? ' closed: dimmed' : ' closed'),
-      h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${WAIT}` }), ' hold / expected'),
+      h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${SCHED}` }), ' scheduled to open'),
+      h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${WAIT}` }), ' on hold'),
       h('span', {}, h('i', { class: 'sw', style: `background:${LIFT}` }), pub ? ' open lift' : ' lift (open solid, closed dashed)')),
     un.length ? h('details', { class: 'small' }, h('summary', {}, `${un.length} on the resort's list but not ${pub ? 'found on the map image' : 'matched to the map'}`), h('div', {}, un.join(', '))) : null,
     pub
@@ -394,10 +398,12 @@ const T3LINES = [
   ['unk', { 'line-color': CLOSED, 'line-width': 1, 'line-opacity': 0.35 }],
   ['closed', { 'line-color': CLOSED, 'line-width': 1.5, 'line-opacity': 0.85, 'line-dasharray': [2.7, 3.3] }],
   ['wait', { 'line-color': WAIT, 'line-width': 3, 'line-opacity': 0.95, 'line-dasharray': [0.7, 1.7] }],
+  ['sched', { 'line-color': SCHED, 'line-width': 3.5, 'line-opacity': 1, 'line-dasharray': [0.7, 1.7] }],
   ['open', { 'line-color': ['get', 'color'], 'line-width': ['case', ['==', ['get', 'dbl'], 1], 4.5, 3.2] }],
   ['lift-unk', { 'line-color': LIFT, 'line-width': 1, 'line-opacity': 0.25 }],
   ['lift-closed', { 'line-color': LIFT, 'line-width': 2, 'line-opacity': 0.45, 'line-dasharray': [2, 2.5] }],
   ['lift-wait', { 'line-color': WAIT, 'line-width': 3, 'line-opacity': 0.95, 'line-dasharray': [0.7, 1.7] }],
+  ['lift-sched', { 'line-color': SCHED, 'line-width': 3.5, 'line-opacity': 1, 'line-dasharray': [0.7, 1.7] }],
   ['lift-open', { 'line-color': LIFT, 'line-width': 3.5 }],
 ];
 
@@ -419,7 +425,7 @@ function tmaplibre() {                                   // inject the vendored 
 
 function tcls(p, st) {
   const s = st ? st.status : 'unknown';
-  return (p.kind === 'lift' ? 'lift-' : '') + (s === 'open' ? 'open' : s === 'hold' || s === 'scheduled' ? 'wait' : s === 'closed' ? 'closed' : 'unk');
+  return (p.kind === 'lift' ? 'lift-' : '') + (s === 'open' ? 'open' : s === 'hold' ? 'wait' : s === 'scheduled' ? 'sched' : s === 'closed' ? 'closed' : 'unk');
 }
 
 function tdraw3d() {

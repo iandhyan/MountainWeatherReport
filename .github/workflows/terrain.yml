@@ -1,0 +1,61 @@
+name: terrain
+
+# Which trails and lifts are open at the Terrain page's resorts (app/terrain.py). Its own schedule, separate from the weather job:
+# lifts run from about 9, and a poll at night finds everything "closed". Each resort is polled when ITS local clock reads 09:00,
+# 10:00 and 12:00 (`terrain.SLOTS`; a resort's time zone is `tz` in app/terrain_data/resorts/<id>.json, default America/Denver), so
+# the status is current when the lifts open.
+#
+# GitHub cron is UTC only and has no daylight saving, so this fires every hour from 15:07 to 20:07 UTC, which covers 09:00-12:00 in
+# Mountain time (15-19Z) and Pacific time (16-20Z), summer and winter. `--due` makes each run poll only the resorts that are at a
+# slot that was not polled yet, and do nothing otherwise (about a minute of free Actions time on a public repo). Changing the clocks
+# needs no edit here. Run by hand with `force` to poll every resort now.
+#
+# Same switch as ingest.yml: it runs only where the repository variable SNOW_INGEST_ENABLED is 'true'. It writes a few KB to the
+# database (kv rows) with the same SNOW_DB_URL secret as ingest.yml and needs no R2 token.
+on:
+  schedule:
+    - cron: "7 15-20 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Poll every resort now, whatever the local time (true/false)"
+        required: false
+        default: "false"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terrain
+  cancel-in-progress: false
+
+jobs:
+  terrain:
+    if: vars.SNOW_INGEST_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SNOW_ROLE: ingest
+      SNOW_DB_URL: ${{ secrets.SNOW_DB_URL }}
+      SNOW_DB_SCHEMA: snow
+      SNOW_CONTACT: ${{ vars.SNOW_CONTACT }}
+      # a poll reads about 10 KB per resort; the cap only stops a bug from reading a run's worth
+      SNOW_EGRESS_PASS_CAP_MB: "5"
+      # inputs reach the shell only through env, never inside a command
+      TERRAIN_FORCE: ${{ inputs.force }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt
+      # No --lenient: this job exists for terrain, so a feed that broke should show as a failed run (the summary names the resort)
+      - name: Terrain
+        run: |
+          if [ "$TERRAIN_FORCE" = "true" ]; then
+            python -m app.ingest_once --only terrain --summary "$GITHUB_STEP_SUMMARY"
+          else
+            python -m app.ingest_once --only terrain --due --summary "$GITHUB_STEP_SUMMARY"
+          fi

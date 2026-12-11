@@ -1,8 +1,18 @@
 name: ingest
 
-# The data job for the hosted site: new forecast runs, HRRR, SNOTEL, radar frames, daily rollups, pruning. Every 3 hours: HRRR and the
-# radar change only at the 00/06/12/18Z runs, and each pass costs database reads (the free plan allows 5 GB of egress a month).
-# (GitHub also drops scheduled runs when it is busy; in practice this ran 1-4 times a day at a 2-hour schedule.)
+# The weather data job for the hosted site: new forecast runs, HRRR, SNOTEL, radar frames, daily rollups, pruning. (Open and closed
+# lifts have their own workflow, terrain.yml, tied to each resort's local clock.)
+#
+# Eight passes a day, each timed to when models post a run (measured on Open-Meteo's meta files: hours after the run's start time).
+# GFS needs both its grids (6.7 h), GEM 6.6 h, IFS 7.2 h, AIFS 8.4 h, AIGEFS 8.6 h, WeatherNext 2 10.2 h (00Z and 12Z only), and HRRR
+# has its 48 h about 2.5 h after each 00/06/12/18Z. UTC (Mountain time in winter is 7 hours earlier):
+#   09:05  00Z AIFS, AIGEFS and 06Z HRRR (GFS, IFS, GEM 00Z too)   10:35  WeatherNext 2 00Z
+#   13:25  06Z GFS, IFS, GEM (ready for the morning)               15:05  06Z AIFS, AIGEFS and 12Z HRRR
+#   19:25  12Z GFS, IFS, GEM                                       21:05  12Z AIFS, AIGEFS and 18Z HRRR
+#   22:35  WeatherNext 2 12Z                                       03:05  18Z everything, 00Z HRRR
+# tests/test_workflows.py checks that each time comes after the posts it is for. Minutes avoid the top of the hour, where GitHub
+# delays runs most. GitHub also drops scheduled runs when it is busy: the next pass makes up for a dropped one.
+# Each pass costs database reads (the free plan allows 5 GB of egress a month); a pass with nothing new reads almost nothing.
 # One pass, then exit (see `python -m app.ingest_once --help`). Running it twice in a row does almost nothing.
 # Radar frames go to a Cloudflare R2 bucket (no egress fee), not to Supabase Storage.
 #
@@ -22,7 +32,14 @@ name: ingest
 # They reach the job only through `env:` below, never through a shell line.
 on:
   schedule:
-    - cron: "20 */3 * * *"
+    - cron: "5 9 * * *"
+    - cron: "35 10 * * *"
+    - cron: "25 13 * * *"
+    - cron: "5 15 * * *"
+    - cron: "25 19 * * *"
+    - cron: "5 21 * * *"
+    - cron: "35 22 * * *"
+    - cron: "5 3 * * *"
   workflow_dispatch:
     inputs:
       only:

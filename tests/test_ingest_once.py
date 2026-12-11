@@ -75,6 +75,8 @@ def test_step_selection():
             self.fast, self.only = fast, only
     assert I.parse_steps(A()) == I.STEPS
     assert I.parse_steps(A(fast=True)) == I.FAST and "pattern" not in I.FAST
+    assert "terrain" not in I.FAST and "terrain" in I.STEPS                  # terrain has its own schedule (terrain.yml)
+    assert I.parse_steps(A(only="terrain")) == ("terrain",)
     assert I.parse_steps(A(only="pattern")) == ("pattern",)
     assert I.parse_steps(A(only="housekeeping, forecast")) == ("forecast", "housekeeping")      # canonical order, not typed order
     with pytest.raises(SystemExit, match="unknown step"):
@@ -305,3 +307,24 @@ def test_the_summary_shows_this_runs_reads_against_its_cap_and_the_month(monkeyp
     text = out.read_text()
     assert "Read from Supabase: 2.5 MB database, 0.0 MB storage (from R2, not billed: 9.0 MB)" in text
     assert "this run 2.5 of 60 MB" in text and "this month 2 of 1500 MB" in text
+
+
+def test_the_terrain_step_polls_every_resort_unless_due_is_given(monkeypatch):
+    from app import terrain
+    calls = []
+    monkeypatch.setattr(terrain, "update_all", lambda archive, client: calls.append("all") or ("have", ""))
+    monkeypatch.setattr(terrain, "update_due", lambda archive, client, now=None: calls.append("due") or ("ok", "nothing due"))
+    both = {"archive": object(), "terrain_client": object()}
+    I.step_terrain(FakeParts(**both))
+    p = FakeParts(**both)
+    p.terrain_due = True
+    I.step_terrain(p)
+    assert calls == ["all", "due"]
+
+
+def test_main_passes_due_to_the_parts(monkeypatch):
+    seen = []
+    monkeypatch.setattr(I, "HANDLERS", {**{s: ok("have") for s in I.STEPS}, "terrain": lambda p, force=False: seen.append(p.terrain_due) or ("ok", "")})
+    assert I.main(["--only", "terrain", "--due"], settings=ALL, parts=FakeParts()) == 0
+    assert I.main(["--only", "terrain"], settings=ALL, parts=FakeParts()) == 0
+    assert seen == [True, False]

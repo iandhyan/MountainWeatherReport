@@ -8,7 +8,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 WF = ROOT / ".github" / "workflows"
 FILES = sorted(WF.glob("*.yml"))
-DATA = ("ingest.yml", "pattern.yml", "keepalive.yml")        # the scheduled workflows that act on the live site
+DATA = ("ingest.yml", "pattern.yml", "terrain.yml", "keepalive.yml")        # the scheduled workflows that act on the live site
 
 
 def load(name):
@@ -22,7 +22,7 @@ def steps_of(d):
 
 
 def test_the_expected_workflows_exist():
-    assert {p.name for p in FILES} == {"ci.yml", "ingest.yml", "pattern.yml", "keepalive.yml"}
+    assert {p.name for p in FILES} == {"ci.yml", "ingest.yml", "pattern.yml", "terrain.yml", "keepalive.yml"}
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.name)
@@ -56,7 +56,7 @@ def test_data_jobs_run_only_where_they_were_switched_on(name):
     assert set(d["on"]) == {"schedule", "workflow_dispatch"}                         # never on push / pull request
 
 
-@pytest.mark.parametrize("name", ["ingest.yml", "pattern.yml"])
+@pytest.mark.parametrize("name", ["ingest.yml", "pattern.yml", "terrain.yml"])
 def test_data_jobs_cannot_overlap_and_cannot_run_forever(name):
     d = load(name)
     assert d["concurrency"]["cancel-in-progress"] is False and d["concurrency"]["group"]
@@ -112,13 +112,55 @@ def test_manual_inputs_never_reach_a_shell_line_directly(path):
         assert "inputs." not in s.get("run", "") and "github.event.inputs" not in s.get("run", "")
 
 
+# When each model's run is available on Open-Meteo, in hours after the run's start (measured on its meta files, 2026-12-11:
+# `last_run_availability_time` minus `last_run_initialisation_time`), and the cycles it has (UTC hours). HRRR: its 48th hour.
+MODEL_POSTS = {"GFS": ((0, 6, 12, 18), 6.7), "GEM": ((0, 12), 6.6), "IFS": ((0, 6, 12, 18), 7.2), "AIFS": ((0, 6, 12, 18), 8.4),
+               "AIGEFS": ((0, 6, 12, 18), 8.6), "WeatherNext 2": ((0, 12), 10.2), "HRRR": ((0, 6, 12, 18), 2.5)}
+
+
+def ingest_passes():
+    """The ingest workflow's passes as hours since 00:00 UTC (fractional), sorted."""
+    out = []
+    for e in load("ingest.yml")["on"]["schedule"]:
+        m, h, *rest = e["cron"].split()
+        assert rest == ["*", "*", "*"] and m.isdigit() and h.isdigit(), "one fixed time a day per entry"
+        out.append(int(h) + int(m) / 60)
+    return sorted(out)
+
+
 def test_cron_cadence():
-    """Each pass costs database reads (Supabase's free plan: 5 GB of egress a month): every 3 hours for the data job, and the
-    pattern twice a day (the 00Z and 12Z GEFS cycles)."""
+    """Each pass costs database reads (Supabase's free plan: 5 GB of egress a month): eight weather passes a day, the pattern twice
+    a day (the 00Z and 12Z GEFS cycles), terrain every hour of the local morning (`--due` polls only when a resort is at a slot)."""
     cron = lambda n: load(n)["on"]["schedule"][0]["cron"]
-    assert cron("ingest.yml") == "20 */3 * * *" and cron("pattern.yml") == "40 6,18 * * *"
-    assert len(load("ingest.yml")["on"]["schedule"]) == len(load("pattern.yml")["on"]["schedule"]) == 1
+    assert len(ingest_passes()) == 8
+    assert cron("pattern.yml") == "40 6,18 * * *" and cron("terrain.yml") == "7 15-20 * * *"
+    assert len(load("pattern.yml")["on"]["schedule"]) == len(load("terrain.yml")["on"]["schedule"]) == 1
     assert cron("keepalive.yml").split()[2:] == ["1", "*", "*"]                      # monthly
+
+
+def test_every_model_post_is_picked_up_soon_after_it_lands():
+    """The passes are timed to the posts: each run has a pass after it is available (never before: a pass before it would miss it)
+    and within 2.5 hours, and the morning (Mountain) runs are picked up within an hour."""
+    passes = ingest_passes()
+    for model, (cycles, lag) in MODEL_POSTS.items():
+        for c in cycles:
+            ready = (c + lag) % 24
+            wait = min((p - ready) % 24 for p in passes)              # hours from the post to the next pass
+            assert wait <= 2.5, f"{model} {c:02d}Z is ready at {ready:.2f}Z and waits {wait:.1f} h for a pass"
+            if c in (6, 12) and model in ("GFS", "IFS", "GEM", "AIFS", "AIGEFS"):
+                assert wait <= 1.0, f"{model} {c:02d}Z should be picked up within an hour (it is the daytime run)"
+
+
+def test_terrain_job_polls_on_each_resorts_local_clock_and_is_not_part_of_the_weather_job():
+    from app import ingest_once
+    assert "terrain" not in ingest_once.FAST and "terrain" in ingest_once.STEPS
+    d = load("terrain.yml")
+    text = (WF / "terrain.yml").read_text(encoding="utf-8")
+    assert "--only terrain --due" in text and "SNOW_R2_" not in text and "SNOW_SUPABASE_KEY" not in text
+    env = d["jobs"]["terrain"]["env"]
+    assert env["SNOW_ROLE"] == "ingest" and env["SNOW_DB_URL"] == "${{ secrets.SNOW_DB_URL }}"
+    assert env["TERRAIN_FORCE"] == "${{ inputs.force }}"                                  # reaches the shell through env only
+    assert "terrain.yml" in (WF / "keepalive.yml").read_text(encoding="utf-8")
 
 
 def test_ci_runs_on_push_and_pull_requests_with_postgres_and_no_secrets():

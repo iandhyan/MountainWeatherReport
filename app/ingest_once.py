@@ -1,8 +1,9 @@
 """One ingest pass, then exit: the job a scheduler (GitHub Actions cron, cron, systemd timer) runs instead of the web app's threads.
 
     python -m app.ingest_once                      every step
-    python -m app.ingest_once --fast               forecast, hrrr, snotel, radar, housekeeping (the frequent job)
+    python -m app.ingest_once --fast               every step except pattern and terrain (the weather job, ingest.yml)
     python -m app.ingest_once --only pattern       just the named steps (comma separated)
+    python -m app.ingest_once --only terrain --due only the resorts whose local clock is at a poll time (terrain.yml; see app/terrain.py)
     python -m app.ingest_once --lenient            only forecast / housekeeping failures make the exit code non-zero
     python -m app.ingest_once --summary FILE       also append a markdown table of the results (GitHub: $GITHUB_STEP_SUMMARY)
 
@@ -14,6 +15,7 @@ so running this twice in a row does almost nothing the second time):
     derive         per-point forecast arrays of any stored run that lacks them (new runs get them when fetched) -> archive
     aggregate      the default-view answers (outlook, resorts, changes, map) for the newest runs, stored for the site to serve -> archive
     verify         per-model station forecast snapshots + performance scores -> archive
+    terrain        open/closed trails and lifts at the Terrain page's resorts  -> archive (own workflow: not in --fast)
     radar         model radar frames when a newer HRRR/GFS run exists     -> storage
     pattern        a GEFS pressure-pattern cycle                            -> storage
     housekeeping   daily rollups, then prune old runs (SNOW_RETENTION_DAYS) -> archive
@@ -33,7 +35,8 @@ from .config import settings as default_settings
 NL = "\n"
 
 STEPS = ("forecast", "hrrr", "snotel", "derive", "aggregate", "verify", "terrain", "radar", "pattern", "housekeeping")
-FAST = ("forecast", "hrrr", "snotel", "derive", "aggregate", "verify", "terrain", "radar", "housekeeping")
+# The weather job. Terrain is left out on purpose: it has its own schedule (terrain.yml) tied to each resort's local clock.
+FAST = ("forecast", "hrrr", "snotel", "derive", "aggregate", "verify", "radar", "housekeeping")
 CRITICAL = ("forecast", "derive", "aggregate", "housekeeping")              # --lenient: other steps may fail without failing the job
 COOLDOWN_KEY = "rate_limit_until"
 
@@ -41,8 +44,9 @@ COOLDOWN_KEY = "rate_limit_until"
 class Parts:
     """The pollers, built on first use (the pattern-only job never opens the radar store, and so on)."""
 
-    def __init__(self, settings):
+    def __init__(self, settings, terrain_due: bool = False):
         self.s = settings
+        self.terrain_due = terrain_due          # --due: poll terrain only for resorts at a poll time on their own clock
         self._made: dict = {}
 
     def _get(self, name, make):
@@ -174,6 +178,8 @@ def step_verify(p: Parts, force: bool = False):
 def step_terrain(p: Parts, force: bool = False):
     """Which trails and lifts are open at the resorts that have a Terrain map (app/terrain.py)."""
     from . import terrain
+    if p.terrain_due:
+        return terrain.update_due(p.archive, p.terrain_client)
     return terrain.update_all(p.archive, p.terrain_client)
 
 
@@ -281,10 +287,12 @@ def parse_steps(args) -> tuple[str, ...]:
 def main(argv=None, settings=None, parts: Parts | None = None) -> int:
     settings = settings or default_settings
     ap = argparse.ArgumentParser(prog="python -m app.ingest_once", description="One ingest pass, then exit.")
-    ap.add_argument("--fast", action="store_true", help="the frequent job: everything except the pressure-pattern cycle")
+    ap.add_argument("--fast", action="store_true", help="the weather job: everything except the pressure-pattern cycle and terrain (its own schedule)")
     ap.add_argument("--only", help="comma separated steps: " + ", ".join(STEPS))
     ap.add_argument("--lenient", action="store_true", help="only forecast / housekeeping failures fail the job")
     ap.add_argument("--summary", metavar="FILE", help="append a markdown results table to this file")
+    ap.add_argument("--due", action="store_true",
+                    help="terrain step: poll only the resorts whose local time is at a poll slot that has not been polled yet")
     ap.add_argument("--force-radar", action="store_true", help="rebuild the radar frame list even if the runs are unchanged")
     args = ap.parse_args(argv)
     if settings.role == "web" or settings.offline:
@@ -292,6 +300,7 @@ def main(argv=None, settings=None, parts: Parts | None = None) -> int:
         return 2
     steps = parse_steps(args)
     parts = parts or Parts(settings)
+    parts.terrain_due = args.due or getattr(parts, "terrain_due", False)
     t0 = time.time()
     try:
         results = run(steps, parts, force_radar=args.force_radar)

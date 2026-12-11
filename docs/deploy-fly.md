@@ -81,7 +81,7 @@ The two things that keep it there: forecast runs stay compressed until a single 
 
 - **Logs:** `fly logs`. **Restart:** `fly machine restart`. **Remove everything:** `fly apps destroy <name>`.
 - **Rate limiting** is per machine and trusts Fly's `Fly-Client-IP` header for the visitor's address, which is correct behind Fly's proxy. Do not point another proxy at this app without checking that header.
-- **The site never fetches data itself.** If the pages go stale, look at the GitHub Actions `ingest` runs, not at Fly.
+- **The site never fetches data itself.** If the pages go stale, look at the GitHub Actions `ingest` runs (weather) or `terrain` runs (open lifts and trails), not at Fly.
 - **A database blip** does not restart the machine: `/healthz` checks only that the process is up, and the site keeps serving the dataset it has loaded until the database returns.
 
 ## Speed and metrics

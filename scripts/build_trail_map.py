@@ -253,7 +253,7 @@ def preview(rid: str, db: str | None, scale: float = 0.5, crop: tuple[int, int, 
             print("; ".join(v["unmatched"]))
     im = Image.open(image_path(rid)).convert("RGB")
     d = ImageDraw.Draw(im, "RGBA")
-    colour = {"open": (0, 170, 0, 255), "closed": (60, 60, 60, 255), "hold": (230, 140, 0, 255), "scheduled": (230, 140, 0, 255),
+    colour = {"open": (0, 170, 0, 255), "closed": (60, 60, 60, 255), "hold": (230, 140, 0, 255), "scheduled": (242, 194, 0, 255),
               "unknown": (220, 0, 0, 255)}
     f = font(12)
     for l in doc["labels"]:
