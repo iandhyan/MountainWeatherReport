@@ -1,10 +1,10 @@
 # Rockies snow outlook
 
-A self-hosted snow forecast for Colorado, Utah, Wyoming and Montana ski areas. It stores every ensemble run of six weather models (ECMWF IFS and AIFS, GFS, GEM, NOAA AIGEFS, Google WeatherNext 2) and shows what they say about snow at 16 resorts: totals with ranges, chance of a big storm, how the forecast changed since yesterday, rain/snow line, hourly detail, short-range HRRR snowfall, observed SNOTEL snow depth, a model radar loop and a 15-day large-scale pressure pattern.
+A self-hosted snow forecast for Colorado, Utah, Wyoming and Montana ski areas. It stores every ensemble run of six weather models (ECMWF IFS and AIFS, GFS, GEM, NOAA AIGEFS, Google WeatherNext 2) and shows what they say about snow at 16 resorts: totals with ranges, chance of a big storm, how the forecast changed since yesterday, rain/snow line, hourly detail, short-range HRRR snowfall, a model radar loop and 15-day storm tracks (the large-scale pressure pattern).
 
 Everything is free data and a free-tier-friendly design: run it on your own computer in a few minutes, or host a public copy for a few dollars a month.
 
-**Pages:** Outlook `/` · Resorts `/resorts` · Resort `/resort/{id}` · Changes `/changes` · Radar `/radar` · Pattern `/pattern` · Method `/method`
+**Pages:** Outlook `/` · Resorts `/resorts` · Resort `/resort/{id}` · Changes `/changes` · Radar `/radar` · Storm tracks `/pattern` · Method `/method`
 
 ## Run it yourself
 

@@ -1,15 +1,16 @@
 'use strict';
 /* Resort detail: stat tiles and one view at a time. */
 const RID = location.pathname.split('/').filter(Boolean).pop();
-// Five top tabs, each a group of views; the less-used views sit one click deeper in the group's own switch.
+// Up to five top tabs, each a group of views; the less-used views sit one click deeper in the group's own switch.
 // ?tab= holds a VIEW id (unchanged from when every view was a tab), so old links such as ?tab=changes still open the right view.
 const GROUPS = [
   { id: 'snow', label: 'Snow', views: [['daily', 'Daily'], ['buildup', 'Accumulation'], ['timing', 'Timing']] },
   { id: 'hourly', label: 'Hourly', views: [['hourly', 'Hourly'], ['hrrr', 'HRRR (48 h)']] },
   { id: 'temp', label: 'Temperature', views: [['temp', 'Highs and lows'], ['snowline', 'Snow level']] },
   { id: 'models', label: 'Models', views: [['models', 'By model'], ['changes', 'Run history']] },
-  { id: 'conditions', label: 'Conditions', views: [['observed', 'SNOTEL']] },
 ];
+// Conditions (the open runs and lifts) exists only for resorts on the Terrain page, and it is that one view with no switch
+const CONDITIONS = { id: 'conditions', label: 'Conditions', views: [['terrain', 'Terrain']] };
 
 function tile(k, v, sub, extra) {
   return h('div', { class: 'tile' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), h('div', { class: 's' }, sub, extra ? ' ' : null, extra || null));
@@ -39,26 +40,6 @@ async function drawSnowLineTab(host) {
   const tbl = h('div', { class: 'tbl-wrap', style: 'margin-top:14px' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Elevation'), h('th', {}, 'Height'), h('th', {}, 'Median snow'), h('th', {}, '25–75% range'), h('th', {}, 'Share as snow'))), h('tbody', {}, ...rows)));
   clear(host).append(chart, tbl);
   drawSnowLine(chart, data);
-}
-
-async function drawObservedTab(host) {
-  const obs = await api('/api/observed/' + RID, { days: 30 });
-  const st = obs.status;
-  if (!obs.station || !obs.days.length) {
-    clear(host).append(h('div', { class: 'empty' }, h('div', { class: 't' }, 'No SNOTEL data'),
-      kvRows([['Source', 'NRCS SNOTEL'], ['Station', obs.station ? obs.station.name : 'Not assigned'], ['Last error', st.error || 'None'],
-        ['Rows stored', String(st.stored_rows)], ['Next attempt', st.next_try ? fmtClock(st.next_try) : '–']])));
-    return;
-  }
-  const a = obs.station, v = obs.verification, lat = obs.latest;
-  const info = h('div', { class: 'cols2', style: 'margin-bottom:14px' },
-    kvRows([['Station', a.name], ['Distance', `${a.km} km`], ['Station elevation', `${Math.round(a.elev_ft).toLocaleString()} ft`]]),
-    kvRows([['Snow depth', inch(lat.snwd)], ['Snow water equivalent', inch(lat.wteq)], ['Precipitation since Oct 1', `${f1(lat.prec_wy)}${IN}`]]));
-  const verify = v && v.n ? kvRows([['Days compared', String(v.n)], ['Forecast liquid', `${v.forecast_total.toFixed(2)}${IN}`], ['Observed liquid', `${v.observed_total.toFixed(2)}${IN}`], ['Observed / forecast', v.ratio == null ? '–' : String(v.ratio)]]) : null;
-  const charts = h('div');
-  clear(host).append(info, charts);
-  if (verify) host.append(h('div', { style: 'margin-top:14px' }, h('h3', { style: 'margin-bottom:6px' }, 'Forecast vs observed'), verify));
-  drawObserved(charts, obs);
 }
 
 // ---------- Terrain (only resorts on the Terrain page): the map in a frame, open runs and lifts by day, and what changed ----------
@@ -126,7 +107,7 @@ start({
     const o = data.summary, r = data.resort, ch = data.change;
     const tids = await terrainIds();
     if (stale(my)) return;
-    const groups = GROUPS.map((g) => (g.id === 'conditions' && tids.has(RID) ? { ...g, views: [...g.views, ['terrain', 'Terrain']] } : g));
+    const groups = tids.has(RID) ? [...GROUPS, CONDITIONS] : GROUPS;
     const want = getParam('tab'), group = groups.find((g) => g.views.some(([k]) => k === want)) || groups[0];
     const tab = group.views.some(([k]) => k === want) ? want : 'daily';
     // the arrows step through the chosen resorts (all of them when this one was opened from outside the choice)
@@ -167,8 +148,7 @@ start({
       clear(host).append(h('h3', { style: 'margin-bottom:6px' }, 'Snow by model, 6 hour steps'), lines, h('h3', { style: 'margin:18px 0 6px' }, 'Window total by model'), rank);
       drawScenarios(lines, sc);
       drawModels(rank, md);
-    } else if (tab === 'observed') await drawObservedTab(host);
-    else if (tab === 'terrain') await drawTerrainTab(host, r.name);
+    } else if (tab === 'terrain') await drawTerrainTab(host, r.name);
     else await drawChanges(host, r.name);
   },
 });

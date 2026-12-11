@@ -1,5 +1,5 @@
 'use strict';
-/* More charts: snow line, per-model comparison, SNOTEL observations. Uses the helpers in charts.js. */
+/* More charts: snow line, per-model comparison. Uses the helpers in charts.js. */
 
 // ---------- Snow line: rain/snow elevation every day (median line, 25 to 75% band), precipitation chance behind it ----------
 function drawSnowLine(host, data) {
@@ -87,48 +87,4 @@ function drawModels(host, data) {
     h('span', { class: 'v big' }, inch(t.p50)), h('span', { class: 'v' }, pct(r.p_total_ge)),
     h('span', { class: 'v small' }, r.init_utc ? fmtRun(r.init_utc) : '')));
   }
-}
-
-// ---------- Observed: SNOTEL snow depth and daily liquid, with the forecast for the same days ----------
-function drawObserved(host, obs) {
-  const rows = obs.days;
-  const W = Math.max(300, host.clientWidth), iw = W - ML - 12, n = rows.length, bw = iw / n, H1 = 150;
-  const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(iw / 64))));
-  const axis = (svg) => rows.forEach((r, j) => { if (j % step === 0) svg.append(s('text', { x: ML + (j + 0.5) * bw, y: MT + H1 + 16, 'text-anchor': 'middle', style: 'font-size:11px' }, mdShort(r.date))); });
-  const dmax = niceMax(Math.max(...rows.map((r) => r.snwd).filter((v) => v != null), 1) * 1.05), y1 = (v) => MT + H1 - (v / dmax) * H1;
-  const A = s('svg', { viewBox: `0 0 ${W} ${MT + H1 + 28}`, role: 'img', 'aria-label': 'Observed snow depth at the nearest SNOTEL station' });
-  yGrid(A, ML, iw, y1, ticksFor(dmax, 3), tickFmt);
-  const pts = rows.map((r, j) => (r.snwd == null ? null : `${ML + (j + 0.5) * bw},${y1(r.snwd)}`)).filter(Boolean);
-  if (pts.length > 1) A.append(s('polyline', { points: pts.join(' '), fill: 'none', stroke: 'var(--amt)', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
-  axis(A);
-  const hitA = s('rect', { x: ML, y: MT, width: iw, height: H1, fill: 'transparent' });
-  hitA.addEventListener('pointermove', (e) => {
-    const bb = A.getBoundingClientRect(), x = ((e.clientX - bb.left) / bb.width) * W, j = Math.max(0, Math.min(n - 1, Math.floor((x - ML) / bw))), r = rows[j];
-    showTip(e.clientX, e.clientY, wdMd(r.date), [['Snow depth', inch(r.snwd), 'var(--amt)'], ['Depth change', r.depth_day == null ? '–' : signed(r.depth_day, IN)], ['Snow water equivalent', inch(r.wteq)], ['High / low', r.tmax == null ? '–' : `${Math.round(r.tmax)}° / ${Math.round(r.tmin)}°`]]);
-  });
-  hitA.addEventListener('pointerleave', hideTip);
-  A.append(hitA);
-
-  const ver = new Map((obs.verification ? obs.verification.pairs : []).map((p) => [p.date, p]));
-  const liq = rows.map((r) => r.prec_day || 0).concat([...ver.values()].map((p) => p.forecast_in));
-  const pmax = niceMax(Math.max(...liq, 0.2) * 1.1), y2 = (v) => MT + H1 - (v / pmax) * H1;
-  const B = s('svg', { viewBox: `0 0 ${W} ${MT + H1 + 28}`, role: 'img', 'aria-label': 'Observed daily precipitation and the forecast for the same days' });
-  yGrid(B, ML, iw, y2, ticksFor(pmax, 3), (v) => v.toFixed(v < 1 ? 2 : 1) + IN);
-  rows.forEach((r, j) => {
-    const x = ML + (j + 0.5) * bw, wd = Math.min(16, bw * 0.55);
-    if (r.prec_day) B.append(s('path', { d: barPath(x - wd / 2, y2(r.prec_day), wd, y2(0), 3), fill: 'var(--amt)' }));
-    const p = ver.get(r.date);
-    if (p) B.append(s('line', { x1: x - wd / 2 - 3, x2: x + wd / 2 + 3, y1: y2(p.forecast_in), y2: y2(p.forecast_in), stroke: 'var(--ink)', 'stroke-width': 3, 'stroke-linecap': 'round' }));
-  });
-  axis(B);
-  const hitB = s('rect', { x: ML, y: MT, width: iw, height: H1, fill: 'transparent' });
-  hitB.addEventListener('pointermove', (e) => {
-    const bb = B.getBoundingClientRect(), x = ((e.clientX - bb.left) / bb.width) * W, j = Math.max(0, Math.min(n - 1, Math.floor((x - ML) / bw))), r = rows[j], p = ver.get(r.date);
-    showTip(e.clientX, e.clientY, wdMd(r.date), [['Observed precipitation', r.prec_day == null ? '–' : r.prec_day.toFixed(2) + IN, 'var(--amt)'], ['Forecast precipitation', p ? p.forecast_in.toFixed(2) + IN : 'None', 'var(--ink)'], ...(p ? [['Forecast lead', `${Math.round(p.lead_h)} h`]] : [])]);
-  });
-  hitB.addEventListener('pointerleave', hideTip);
-  B.append(hitB);
-  clear(host).append(
-    h('h3', { style: 'margin:0 0 6px' }, 'Snow depth'), legendRow(legendItem('line', 'Snow depth at station', 'var(--amt)')), A,
-    h('h3', { style: 'margin:16px 0 6px' }, 'Daily precipitation'), legendRow(legendItem('box', 'Observed (SNOTEL precipitation)', 'var(--amt)'), legendItem('tick', 'Forecast mean', 'var(--ink)')), B);
 }

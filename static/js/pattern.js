@@ -520,7 +520,7 @@ start({
   async render() {
     if (PT.map) return;
     EXTENTS.sel = boundsPair(scopeBounds(0.25, 2));
-    setTitle('Pattern', 'GEFS ensemble mean, 0 to 16 days');
+    setTitle('Storm tracks', 'GEFS ensemble mean, 0 to 16 days');
     const body = clear($('#body'));
     const msg = waitNote('Loading GEFS data…', 'panel');
     body.append(msg);

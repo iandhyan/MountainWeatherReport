@@ -340,13 +340,41 @@ function skeleton(kind) {
 }
 
 // ---------- shell ----------
-const NAV = [['outlook', '/', 'Outlook'], ['resorts', '/resorts', 'Resorts'], ['changes', '/changes', 'Changes'], ['pattern', '/pattern', 'Pattern'], ['radar', '/radar', 'Radar'], ['terrain', '/terrain', 'Terrain'], ['performance', '/performance', 'Performance'], ['method', '/method', 'Method']];
+// A link is [id, href, label]; a menu is { label, items: [links] }. The id is what a page names in start({ nav }).
+const NAV = [['outlook', '/', 'Outlook'], ['resorts', '/resorts', 'Resorts'], ['terrain', '/terrain', 'Terrain'],
+  { label: 'Weather', items: [['radar', '/radar', 'Radar'], ['pattern', '/pattern', 'Storm tracks']] },
+  { label: 'More', items: [['changes', '/changes', 'Changes'], ['performance', '/performance', 'Performance'], ['method', '/method', 'Method']] }];
 let PAGE = null, renderTimer = null, token = 0;
+
+// A top-bar menu: a button and a short list of links. The button is marked like a link when one of its pages is the current one.
+// The list is position:fixed under the button, so the bar's horizontal scroll on a phone cannot clip it.
+function navMenu(m, navLink) {
+  const pop = h('div', { class: 'nav-pop', role: 'menu', hidden: true }, ...m.items.map(navLink));
+  const btn = h('button', { type: 'button', class: 'nav-btn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-current': m.items.some(([id]) => id === PAGE.nav) ? 'page' : false }, m.label);
+  const wrap = h('div', { class: 'nav-menu' }, btn, pop);
+  const close = () => { pop.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+  const open = () => {
+    document.querySelectorAll('.nav-menu .nav-pop').forEach((p) => { if (p !== pop) p.hidden = true; });
+    document.querySelectorAll('.nav-menu .nav-btn').forEach((b) => { if (b !== btn) b.setAttribute('aria-expanded', 'false'); });
+    const r = btn.getBoundingClientRect();
+    pop.style.left = Math.max(4, Math.min(r.left, innerWidth - 190)) + 'px'; pop.style.top = r.bottom + 'px';
+    pop.hidden = false; btn.setAttribute('aria-expanded', 'true');
+  };
+  btn.addEventListener('click', () => (pop.hidden ? open() : close()));
+  pop.addEventListener('click', close);
+  document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.hidden) { close(); btn.focus(); } });
+  addEventListener('resize', close);
+  document.addEventListener('scroll', close, true);
+  return wrap;
+}
 
 function buildChrome() {
   const root = $('#root');
-  const nav = h('nav', { class: 'nav', 'aria-label': 'Main' }, ...NAV.map(([id, href, label]) =>
-    h('a', { href, 'data-nav': id, 'aria-current': PAGE.nav === id ? 'page' : false }, label)));
+  const navLink = ([id, href, label]) => h('a', { href, 'data-nav': id, role: 'menuitem', 'aria-current': PAGE.nav === id ? 'page' : false }, label);
+  const nav = h('nav', { class: 'nav', 'aria-label': 'Main' }, ...NAV.map((e) => (Array.isArray(e)
+    ? h('a', { href: e[1], 'data-nav': e[0], 'aria-current': PAGE.nav === e[0] ? 'page' : false }, e[2])
+    : navMenu(e, navLink))));
   root.append(
     h('header', { class: 'appbar' }, h('div', { class: 'in' },
       h('a', { class: 'brand', href: '/' }, 'Rockies snow'),

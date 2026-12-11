@@ -286,7 +286,7 @@ def _read(path):
 def test_the_models_tab_draws_the_scenario_lines_above_the_ranked_list():
     html, js = _read("static/pages/resort.html"), _read("static/js/resort.js")
     assert html.index("hourly.js") < html.index("scenarios.js") < html.index("resort.js")          # it uses hourOf() from hourly.js
-    models = js[js.index("tab === 'models'"):js.index("tab === 'observed'")]
+    models = js[js.index("tab === 'models'"):js.index("tab === 'terrain'")]
     assert "'/api/scenarios/' + RID" in models and "drawScenarios(" in models and "drawModels(" in models
     assert models.index("drawScenarios(") < models.index("drawModels(")
 
