@@ -19,9 +19,11 @@ Status item shape (what every adapter must return):
      "difficulty": str|None, "groomed": bool|None, "raw": str|None}
 `raw` is the feed's own status word; it is only used to report wording we do not know (`update_all`) and is never stored.
 
-When it is polled: the data job's own workflow (`terrain.yml`) runs every hour in the morning and `update_due` polls a resort only
-when its local clock is at 09:00, 10:00 or 12:00 (`SLOTS`, a resort's `tz` setting, default America/Denver), so the status is
-current when the lifts open and no poll happens at night, when every lift reads "closed".
+When it is polled: every run of the data job's own workflow (`terrain.yml`) polls every resort, at whatever hour GitHub delivers
+it (its scheduler is late and lossy, so no schedule can be relied on). Trails take the new status at any hour. Lifts take it only
+while they can be running (`lifts_live`: 09:00 to 16:00 on the resort's own clock, its `tz` setting, default America/Denver):
+overnight every lift reads "closed", which says nothing about the next morning, so outside that window the stored lift status is
+kept and only the trails are updated.
 """
 from __future__ import annotations
 
@@ -172,9 +174,14 @@ def kv_key(rid: str) -> str:
     return KV_PREFIX + rid
 
 
-def store(archive, rid: str, items: list[dict], now: float | None = None) -> str:
-    """Write the status document if the items changed. Returns 'stored' or 'have'."""
+def store(archive, rid: str, items: list[dict], now: float | None = None, live: bool = True) -> str:
+    """Write the status document if the items changed. Returns 'stored' or 'have'. With `live` False (lifts cannot be trusted
+    now, see `lifts_live`) the lifts already stored are kept and only the trails are taken from `items`."""
     old = archive.kv_get(kv_key(rid))
+    if not live and old:
+        kept = [i for i in old.get("items", []) if i.get("kind") == "lift"]
+        if kept:                              # none stored yet: the feed's lifts are the best there is
+            items = [i for i in items if i["kind"] == "trail"] + kept
     if old and old.get("items") == items:
         return "have"
     archive.kv_set(kv_key(rid), {"v": 1, "fetched": now if now is not None else time.time(), "items": items})
@@ -210,29 +217,18 @@ def day_of(ts: float, tz: str = TZ) -> str:
     return datetime.fromtimestamp(ts, ZoneInfo(tz)).strftime("%Y-%m-%d")
 
 
-# ---------- when to poll: the resort's own clock ----------
-# Lifts are staffed from about 9: a poll at night finds everything "closed" and the page then shows that all morning. So a resort is
-# polled when its LOCAL time is at one of these hours: 09:00 (lifts that start at 9), 10:00 (9:30 starts and late openings), 12:00.
-# The workflow fires hourly through the local morning in UTC (no daylight saving there); `due_slot` decides, so no schedule needs
-# editing when the clocks change. A slot's window runs to the next slot or SLOT_WINDOW_S, so a dropped hourly run is made up by the
-# next one only when that one still falls inside the window.
-SLOTS = (9, 10, 12)
-SLOT_WINDOW_S = 90 * 60
+# ---------- when lifts can be trusted: the resort's own clock ----------
+# Lifts are staffed from about 9 and stop by 16:00 (some at 15:30): before and after that a feed reads every lift "closed", which
+# is not news. Trails are not affected. So a poll outside this window updates trails only and keeps the lifts it last saw.
+LIFT_OPEN_HOUR = 9
+LIFT_CLOSE_HOUR = 16
 
 
-def due_slot(now: float, tz: str = TZ) -> float | None:
-    """Start (epoch seconds) of the poll slot that `now` falls in for a clock in `tz`, or None between slots."""
-    from datetime import datetime, timedelta
+def lifts_live(now: float, tz: str = TZ) -> bool:
+    """Whether a lift reading taken at `now` on a clock in `tz` can be trusted (the lifts could be running)."""
+    from datetime import datetime
     from zoneinfo import ZoneInfo
-    local = datetime.fromtimestamp(now, ZoneInfo(tz))
-    for i, hour in enumerate(SLOTS):
-        start = local.replace(hour=hour, minute=0, second=0, microsecond=0)
-        end = start + timedelta(seconds=SLOT_WINDOW_S)
-        if i + 1 < len(SLOTS):
-            end = min(end, local.replace(hour=SLOTS[i + 1], minute=0, second=0, microsecond=0))
-        if start <= local < end:
-            return start.timestamp()
-    return None
+    return LIFT_OPEN_HOUR <= datetime.fromtimestamp(now, ZoneInfo(tz)).hour < LIFT_CLOSE_HOUR
 
 
 def day_key(rid: str, day: str) -> str:
@@ -247,14 +243,17 @@ def _counts(names: dict[str, str]) -> list[int]:
     return [sum(1 for s in names.values() if s == "open"), len(names)]
 
 
-def record_day(archive, rid: str, items: list[dict], now: float | None = None) -> str:
-    """Fold one poll into the day's document and the per-day summary (one read, one write). Returns the day."""
+def record_day(archive, rid: str, items: list[dict], now: float | None = None, live: bool = True) -> str:
+    """Fold one poll into the day's document and the per-day summary (one read, one write). Returns the day. With `live` False
+    (see `lifts_live`) only the trails are folded in: a night poll's "closed" lifts say nothing about the day."""
     now = time.time() if now is None else now
     day = day_of(now, resort_tz(rid))
     k1, k2 = day_key(rid, day), days_key(rid)
     got = archive.kv_get_many([k1, k2])
     doc = got.get(k1) or {"v": 1, "day": day, "polls": 0, "first": now, "last": now, "trail": {}, "lift": {}}
     for it in items:
+        if not live and it["kind"] == "lift":
+            continue
         seen = doc[it["kind"]]
         old = seen.get(it["name"])
         if old is None or _rank(it["status"]) < _rank(old):
@@ -519,8 +518,9 @@ def poll(archive, client, rid: str, now: float | None = None) -> tuple[str, list
     if not items:
         return "empty", unmapped      # a feed that returns nothing is treated as a failure: never replace good data with it
     now = time.time() if now is None else now
-    out = store(archive, rid, items, now)
-    record_day(archive, rid, items, now)    # every good poll, changed or not: each day with a poll gets its document
+    live = lifts_live(now, resort_tz(rid))
+    out = store(archive, rid, items, now, live)
+    record_day(archive, rid, items, now, live)    # every good poll, changed or not: each day with a poll gets its document
     return out, unmapped
 
 
@@ -548,22 +548,3 @@ def _poll_each(archive, client, rids, now: float | None = None) -> tuple[str, st
 def update_all(archive, client) -> tuple[str, str]:
     """Poll every resort now (a manual run, a full pass, the all-in-one app)."""
     return _poll_each(archive, client, RESORT_IDS)
-
-
-def update_due(archive, client, now: float | None = None) -> tuple[str, str]:
-    """The scheduled poll (`--due`): only resorts whose local clock is inside a slot (`SLOTS`) that has no poll yet. Cheap when
-    nothing is due: one small read per resort inside a slot, none outside."""
-    now = time.time() if now is None else now
-    due = []
-    for rid in RESORT_IDS:
-        tz = resort_tz(rid)
-        slot = due_slot(now, tz)
-        if slot is None:
-            continue
-        doc = archive.kv_get(day_key(rid, day_of(now, tz)))
-        if doc and float(doc.get("last", 0)) >= slot:
-            continue                                  # this slot was polled already (a second hourly run, or a manual one)
-        due.append(rid)
-    if not due:
-        return "ok", "nothing due (polls at " + ", ".join(f"{h:02d}:00" for h in SLOTS) + " local)"
-    return _poll_each(archive, client, due, now)

@@ -309,22 +309,14 @@ def test_the_summary_shows_this_runs_reads_against_its_cap_and_the_month(monkeyp
     assert "this run 2.5 of 60 MB" in text and "this month 2 of 1500 MB" in text
 
 
-def test_the_terrain_step_polls_every_resort_unless_due_is_given(monkeypatch):
+def test_the_terrain_step_polls_every_resort(monkeypatch):
     from app import terrain
     calls = []
     monkeypatch.setattr(terrain, "update_all", lambda archive, client: calls.append("all") or ("have", ""))
-    monkeypatch.setattr(terrain, "update_due", lambda archive, client, now=None: calls.append("due") or ("ok", "nothing due"))
-    both = {"archive": object(), "terrain_client": object()}
-    I.step_terrain(FakeParts(**both))
-    p = FakeParts(**both)
-    p.terrain_due = True
-    I.step_terrain(p)
-    assert calls == ["all", "due"]
+    I.step_terrain(FakeParts(archive=object(), terrain_client=object()))
+    assert calls == ["all"]
 
 
-def test_main_passes_due_to_the_parts(monkeypatch):
-    seen = []
-    monkeypatch.setattr(I, "HANDLERS", {**{s: ok("have") for s in I.STEPS}, "terrain": lambda p, force=False: seen.append(p.terrain_due) or ("ok", "")})
-    assert I.main(["--only", "terrain", "--due"], settings=ALL, parts=FakeParts()) == 0
-    assert I.main(["--only", "terrain"], settings=ALL, parts=FakeParts()) == 0
-    assert seen == [True, False]
+def test_there_is_no_due_flag_any_more():
+    with pytest.raises(SystemExit):
+        I.main(["--only", "terrain", "--due"], settings=ALL, parts=FakeParts())

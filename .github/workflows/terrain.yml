@@ -1,26 +1,21 @@
 name: terrain
 
-# Which trails and lifts are open at the Terrain page's resorts (app/terrain.py). Its own schedule, separate from the weather job:
-# lifts run from about 9, and a poll at night finds everything "closed". Each resort is polled when ITS local clock reads 09:00,
-# 10:00 and 12:00 (`terrain.SLOTS`; a resort's time zone is `tz` in app/terrain_data/resorts/<id>.json, default America/Denver), so
-# the status is current when the lifts open.
-#
-# GitHub cron is UTC only and has no daylight saving, so this fires every hour from 15:07 to 20:07 UTC, which covers 09:00-12:00 in
-# Mountain time (15-19Z) and Pacific time (16-20Z), summer and winter. `--due` makes each run poll only the resorts that are at a
-# slot that was not polled yet, and do nothing otherwise (about a minute of free Actions time on a public repo). Changing the clocks
-# needs no edit here. Run by hand with `force` to poll every resort now.
+# the run's title in the Actions list and API names the cron entry that fired it, so a late or missing run can be measured
+run-name: ${{ github.workflow }} ${{ github.event_name }} ${{ github.event.schedule }}
+
+# Which trails and lifts are open at the Terrain page's resorts (app/terrain.py). Four polls a day, UTC 16:17, 18:17, 20:17 and 22:17:
+# 09:17 to 15:17 Mountain time in winter, an hour later in summer. Every run polls every resort at whatever hour it actually
+# starts: GitHub's scheduler delays and drops scheduled runs (this repo's schedules have got a fraction of their runs, hours late,
+# when other repos got theirs within minutes), so nothing here depends on a run landing at a given time. Trails take the new
+# status at any hour; lifts only while they can be running (09:00-16:00 on the resort's own clock, `terrain.lifts_live`), because
+# overnight every lift reads "closed" and the stored lift status is kept instead.
 #
 # Same switch as ingest.yml: it runs only where the repository variable SNOW_INGEST_ENABLED is 'true'. It writes a few KB to the
 # database (kv rows) with the same SNOW_DB_URL secret as ingest.yml and needs no R2 token.
 on:
   schedule:
-    - cron: "7 15-20 * * *"
+    - cron: "17 16,18,20,22 * * *"
   workflow_dispatch:
-    inputs:
-      force:
-        description: "Poll every resort now, whatever the local time (true/false)"
-        required: false
-        default: "false"
 
 permissions:
   contents: read
@@ -41,8 +36,6 @@ jobs:
       SNOW_CONTACT: ${{ vars.SNOW_CONTACT }}
       # a poll reads about 10 KB per resort; the cap only stops a bug from reading a run's worth
       SNOW_EGRESS_PASS_CAP_MB: "5"
-      # inputs reach the shell only through env, never inside a command
-      TERRAIN_FORCE: ${{ inputs.force }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -53,9 +46,4 @@ jobs:
       - run: pip install -r requirements.txt
       # No --lenient: this job exists for terrain, so a feed that broke should show as a failed run (the summary names the resort)
       - name: Terrain
-        run: |
-          if [ "$TERRAIN_FORCE" = "true" ]; then
-            python -m app.ingest_once --only terrain --summary "$GITHUB_STEP_SUMMARY"
-          else
-            python -m app.ingest_once --only terrain --due --summary "$GITHUB_STEP_SUMMARY"
-          fi
+        run: python -m app.ingest_once --only terrain --summary "$GITHUB_STEP_SUMMARY"

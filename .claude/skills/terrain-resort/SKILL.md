@@ -93,9 +93,9 @@ Write `app/terrain_data/resorts/<id>.json`:
 - `bbox` must contain every run and lift but stay under 0.3 degrees each way. Start from the resort's lat/lon in `app/resorts.py`,
   about ±0.04, and widen it if lifts are cut off.
 - `tz` is the resort's IANA time zone (America/Denver for Colorado, Utah, Wyoming and Montana; America/Los_Angeles for California;
-  default America/Denver). The data job polls the resort when its local clock reads 09:00, 10:00 and 12:00 (`terrain.SLOTS`), and the
-  resort's "day" in the history follows it. No workflow edit is needed for a new time zone: `terrain.yml` runs hourly through the
-  UTC hours that cover every US zone's morning.
+  default America/Denver). Every run of the data job polls the resort at whatever
+  hour it lands; its lifts are only taken from the feed while its local clock reads 09:00-16:00 (`terrain.lifts_live`), and the
+  resort's "day" in the history follows it. No workflow edit is needed for a new time zone.
 - Leave out `"map"` until Step 4. Add it once the PDF is found.
 
 Then run `python scripts/build_terrain_geo.py <id>`. It uses Overpass and retries on 429/5xx; wait and retry if it still fails.

@@ -129,37 +129,44 @@ def ingest_passes():
 
 
 def test_cron_cadence():
-    """Each pass costs database reads (Supabase's free plan: 5 GB of egress a month): eight weather passes a day, the pattern twice
-    a day (the 00Z and 12Z GEFS cycles), terrain every hour of the local morning (`--due` polls only when a resort is at a slot)."""
+    """Each pass costs database reads (Supabase's free plan: 5 GB of egress a month). GitHub's scheduler is late and drops runs, so
+    the schedules are short on purpose: four weather passes a day, the pattern twice a day (the 00Z and 12Z GEFS cycles) and
+    terrain four times a day. Doubling the entries was tried and does not make GitHub deliver more."""
     cron = lambda n: load(n)["on"]["schedule"][0]["cron"]
-    assert len(ingest_passes()) == 8
-    assert cron("pattern.yml") == "40 6,18 * * *" and cron("terrain.yml") == "7 15-20 * * *"
+    assert len(ingest_passes()) == 4
+    assert cron("pattern.yml") == "40 6,18 * * *" and cron("terrain.yml") == "17 16,18,20,22 * * *"
     assert len(load("pattern.yml")["on"]["schedule"]) == len(load("terrain.yml")["on"]["schedule"]) == 1
     assert cron("keepalive.yml").split()[2:] == ["1", "*", "*"]                      # monthly
 
 
-def test_every_model_post_is_picked_up_soon_after_it_lands():
+@pytest.mark.parametrize("name", ["ingest.yml", "terrain.yml", "pattern.yml"])
+def test_each_scheduled_run_is_titled_with_the_cron_entry_that_fired_it(name):
+    """`github.event.schedule` is the only record of which entry made a run. As the run's title it shows in the Actions list and in
+    the public runs API, which is how a late or dropped entry is measured."""
+    assert load(name)["run-name"] == "${{ github.workflow }} ${{ github.event_name }} ${{ github.event.schedule }}"
+
+
+def test_every_model_post_is_picked_up_after_it_lands_and_the_morning_run_soon():
     """The passes are timed to the posts: each run has a pass after it is available (never before: a pass before it would miss it)
-    and within 2.5 hours, and the morning (Mountain) runs are picked up within an hour."""
+    and within 4.5 hours; the 06Z run, ready for the Mountain morning, is picked up within 2.6."""
     passes = ingest_passes()
     for model, (cycles, lag) in MODEL_POSTS.items():
         for c in cycles:
             ready = (c + lag) % 24
             wait = min((p - ready) % 24 for p in passes)              # hours from the post to the next pass
-            assert wait <= 2.5, f"{model} {c:02d}Z is ready at {ready:.2f}Z and waits {wait:.1f} h for a pass"
-            if c in (6, 12) and model in ("GFS", "IFS", "GEM", "AIFS", "AIGEFS"):
-                assert wait <= 1.0, f"{model} {c:02d}Z should be picked up within an hour (it is the daytime run)"
+            assert wait <= 4.5, f"{model} {c:02d}Z is ready at {ready:.2f}Z and waits {wait:.1f} h for a pass"
+            if c == 6:
+                assert wait <= 2.6, f"{model} 06Z should be picked up within 2.6 hours (it is the morning run)"
 
 
-def test_terrain_job_polls_on_each_resorts_local_clock_and_is_not_part_of_the_weather_job():
+def test_terrain_job_polls_every_run_and_is_not_part_of_the_weather_job():
     from app import ingest_once
     assert "terrain" not in ingest_once.FAST and "terrain" in ingest_once.STEPS
     d = load("terrain.yml")
     text = (WF / "terrain.yml").read_text(encoding="utf-8")
-    assert "--only terrain --due" in text and "SNOW_R2_" not in text and "SNOW_SUPABASE_KEY" not in text
+    assert "--only terrain" in text and "--due" not in text and "SNOW_R2_" not in text and "SNOW_SUPABASE_KEY" not in text
     env = d["jobs"]["terrain"]["env"]
     assert env["SNOW_ROLE"] == "ingest" and env["SNOW_DB_URL"] == "${{ secrets.SNOW_DB_URL }}"
-    assert env["TERRAIN_FORCE"] == "${{ inputs.force }}"                                  # reaches the shell through env only
     assert "terrain.yml" in (WF / "keepalive.yml").read_text(encoding="utf-8")
 
 

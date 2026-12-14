@@ -520,71 +520,91 @@ def test_scheduled_lifts_are_counted_and_not_counted_as_open():
     assert v["counts"]["trail"] == {"open": 1, "scheduled": 0, "total": 1}
 
 
-# ---------- when to poll: each resort's own clock ----------
+# ---------- any hour, but lifts only when they can be running ----------
 from datetime import datetime, timezone                                    # noqa: E402
 from zoneinfo import ZoneInfo                                              # noqa: E402
 
 DEN, LA = "America/Denver", "America/Los_Angeles"
-CRON_HOURS = range(15, 21)                                                 # terrain.yml: minute 7 of 15..20 UTC
 
 
 def utc(y, mo, d, h, mi=7):
     return datetime(y, mo, d, h, mi, tzinfo=timezone.utc).timestamp()
 
 
-def local_label(ts, tz):
-    return datetime.fromtimestamp(ts, ZoneInfo(tz)).strftime("%H:%M")
+def at_local(tz, h, mi=7, day=(2026, 1, 15)):
+    return datetime(*day, h, mi, tzinfo=ZoneInfo(tz)).timestamp()
 
 
 @pytest.mark.parametrize("tz", [DEN, LA])
-@pytest.mark.parametrize("day", [(2026, 1, 15), (2026, 3, 20), (2026, 11, 5)], ids=["winter", "after-dst-start", "before-dst-end"])
-def test_the_hourly_workflow_runs_hit_each_slot_in_winter_and_summer_time(tz, day):
-    """The workflow fires hourly in UTC; whatever the clocks, each resort gets polled at 09, 10 and 12 local and at no other hour."""
-    slots = {terrain.due_slot(utc(*day, h), tz) for h in CRON_HOURS} - {None}
-    assert sorted(local_label(s, tz) for s in slots) == ["09:00", "10:00", "12:00"]
-    for h in CRON_HOURS:                                       # no run in the window falls outside the local morning
-        if terrain.due_slot(utc(*day, h), tz) is None:
-            assert not ("08:30" <= local_label(utc(*day, h), tz) <= "13:30")
+def test_lifts_can_be_trusted_from_nine_to_four_on_the_resorts_own_clock(tz):
+    assert [terrain.lifts_live(at_local(tz, h), tz) for h in (0, 5, 8, 9, 12, 15, 16, 17, 23)] == \
+        [False, False, False, True, True, True, False, False, False]
+    assert terrain.lifts_live(at_local(tz, 8, 59), tz) is False and terrain.lifts_live(at_local(tz, 15, 59), tz) is True
 
 
-def test_no_poll_at_night_or_in_the_afternoon():
-    for tz in (DEN, LA):
-        for hour in (0, 3, 6, 8, 14, 17, 20, 23):
-            now = datetime(2026, 1, 15, hour, 7, tzinfo=ZoneInfo(tz)).timestamp()
-            assert terrain.due_slot(now, tz) is None, (tz, hour)
+def test_a_resorts_lift_hours_follow_its_time_zone_and_daylight_saving():
+    t = utc(2026, 1, 15, 16)                     # 09:07 Denver, 08:07 Los Angeles (winter)
+    assert terrain.lifts_live(t, DEN) and not terrain.lifts_live(t, LA)
+    t = utc(2026, 7, 15, 15)                     # 09:07 Denver, 08:07 Los Angeles (summer: both clocks an hour later in UTC)
+    assert terrain.lifts_live(t, DEN) and not terrain.lifts_live(t, LA)
 
 
-def test_a_dropped_run_is_made_up_by_the_next_one_inside_the_slot():
-    noon = datetime(2026, 1, 15, 12, 7, tzinfo=ZoneInfo(DEN)).timestamp()
-    assert terrain.due_slot(noon + 3600, DEN) == terrain.due_slot(noon, DEN)         # 13:07 is still the 12:00 slot
-    nine = datetime(2026, 1, 15, 9, 7, tzinfo=ZoneInfo(DEN)).timestamp()
-    assert terrain.due_slot(nine + 3600, DEN) != terrain.due_slot(nine, DEN)         # 10:07 belongs to the 10:00 slot
-
-
-def test_update_due_polls_each_slot_once_and_only_the_resorts_at_a_slot(tmp_path, monkeypatch):
+def test_a_night_poll_updates_trails_and_keeps_the_stored_lifts(tmp_path):
     a = Archive(tmp_path / "a.db")
-    calls = []
-    def feed(rid):
-        def f(client):
-            calls.append(rid)
-            return [item("Zephyr Express", "open", "lift")]
-        return f
-    la_cfg = dict(terrain.load_config("copper"), tz=LA)
-    monkeypatch.setattr(terrain, "RESORT_IDS", ("winter-park", "copper"))
-    monkeypatch.setattr(terrain, "PROVIDERS", {"winter-park": feed("winter-park"), "copper": feed("copper")})
-    monkeypatch.setattr(terrain, "load_config", lambda rid: la_cfg if rid == "copper" else {})
-    t = utc(2026, 1, 15, 17)                          # 10:07 Denver, 09:07 Los Angeles
-    status, detail = terrain.update_due(a, None, now=t)
-    assert sorted(calls) == ["copper", "winter-park"] and status == "stored"
-    assert terrain.day_of(t, LA) == "2026-01-15"
-    status, detail = terrain.update_due(a, None, now=t + 600)              # the same slot again: nothing to do
-    assert (status, len(calls)) == ("ok", 2) and "nothing due" in detail
-    calls.clear()
-    status, _ = terrain.update_due(a, None, now=utc(2026, 1, 15, 18))      # 11:07 Denver (no slot), 10:07 Los Angeles
-    assert calls == ["copper"]
-    calls.clear()
-    status, detail = terrain.update_due(a, None, now=utc(2026, 1, 15, 22))   # 15:07 Denver, 14:07 Los Angeles: nothing at all
-    assert calls == [] and status == "ok"
+    day = [item("Sleepers", "open"), item("Zephyr Express", "open", "lift"), item("Gondola", "open", "lift")]
+    assert terrain.store(a, "winter-park", day, now=1.0) == "stored"
+    night = [item("Sleepers", "closed"), item("Zephyr Express", "closed", "lift"), item("Gondola", "closed", "lift"), item("Mary Jane", "open")]
+    assert terrain.store(a, "winter-park", night, now=2.0, live=False) == "stored"
+    doc = terrain.load(a, "winter-park")
+    got = {(i["kind"], i["name"]): i["status"] for i in doc["items"]}
+    assert got == {("trail", "Sleepers"): "closed", ("trail", "Mary Jane"): "open",
+                   ("lift", "Zephyr Express"): "open", ("lift", "Gondola"): "open"}
+    assert doc["fetched"] == 2.0
+    assert terrain.store(a, "winter-park", night, now=3.0, live=False) == "have"          # the same night reading again: nothing to write
+    assert terrain.store(a, "winter-park", night, now=4.0, live=True) == "stored"         # a daytime reading of the same words is believed
+    assert {i["status"] for i in terrain.load(a, "winter-park")["items"] if i["kind"] == "lift"} == {"closed"}
+
+
+def test_a_night_poll_with_nothing_stored_yet_takes_the_feeds_lifts(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    items = [item("Sleepers"), item("Zephyr Express", "closed", "lift")]
+    assert terrain.store(a, "winter-park", items, now=1.0, live=False) == "stored"
+    assert terrain.load(a, "winter-park")["items"] == items
+
+
+def test_a_night_poll_leaves_the_days_lifts_alone_but_folds_in_trails(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    day = [item("Sleepers", "open"), item("Zephyr Express", "open", "lift")]
+    terrain.record_day(a, "winter-park", day, now=utc(2026, 1, 15, 18))                # 11:07 Denver
+    night = [item("Sleepers", "closed"), item("Mary Jane", "open"), item("Zephyr Express", "closed", "lift")]
+    terrain.record_day(a, "winter-park", night, now=utc(2026, 1, 15, 23, 30), live=False)    # 16:30 Denver, still the 15th
+    doc = a.kv_get(terrain.day_key("winter-park", "2026-01-15"))
+    assert doc["trail"] == {"Sleepers": "open", "Mary Jane": "open"} and doc["lift"] == {"Zephyr Express": "open"}
+    assert doc["polls"] == 2
+    assert a.kv_get(terrain.days_key("winter-park"))["days"]["2026-01-15"]["lift"] == [1, 1]
+
+
+def test_a_day_with_only_night_polls_has_trails_and_no_lift_count(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    terrain.record_day(a, "winter-park", [item("Sleepers"), item("Zephyr Express", "closed", "lift")], now=utc(2026, 1, 15, 8), live=False)
+    row = a.kv_get(terrain.days_key("winter-park"))["days"]["2026-01-15"]      # 01:07 Denver
+    assert row["trail"] == [1, 1] and row["lift"] == [0, 0] and row["polls"] == 1
+
+
+def test_poll_decides_by_the_resorts_clock_and_any_run_updates_the_trails(tmp_path, monkeypatch):
+    """The reported failure: the only runs GitHub delivered came after dark and were thrown away. Now they update the trails."""
+    a = Archive(tmp_path / "a.db")
+    feed = {"v": [item("Sleepers", "open"), item("Zephyr Express", "open", "lift")]}
+    monkeypatch.setattr(terrain, "PROVIDERS", {"winter-park": lambda client: feed["v"]})
+    monkeypatch.setattr(terrain, "load_config", lambda rid: {})
+    terrain.poll(a, None, "winter-park", now=utc(2026, 12, 11, 20))                     # 13:07 Denver, lifts running
+    feed["v"] = [item("Sleepers", "closed"), item("Zephyr Express", "closed", "lift"), item("Mary Jane", "open")]
+    out, _ = terrain.poll(a, None, "winter-park", now=utc(2026, 12, 14, 5, 38))         # 22:38 Denver, the run that finally came
+    assert out == "stored"
+    got = {i["name"]: i["status"] for i in terrain.load(a, "winter-park")["items"]}
+    assert got == {"Sleepers": "closed", "Mary Jane": "open", "Zephyr Express": "open"}
+    assert terrain.day_of(utc(2026, 12, 14, 5, 38)) == "2026-12-13"
+    assert a.kv_get(terrain.day_key("winter-park", "2026-12-13"))["trail"] == {"Sleepers": "closed", "Mary Jane": "open"}
 
 
 def test_a_resorts_day_follows_its_own_time_zone(tmp_path, monkeypatch):

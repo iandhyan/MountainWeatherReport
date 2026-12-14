@@ -1,5 +1,8 @@
 name: pattern
 
+# the run's title in the Actions list and API names the cron entry that fired it, so a late or missing run can be measured
+run-name: ${{ github.workflow }} ${{ github.event_name }} ${{ github.event.schedule }}
+
 # The GEFS pressure-pattern cycle (about 26 MB). GEFS runs every 6 hours; this stores two a day, the 00Z and 12Z cycles (each is
 # complete about 5-6 hours after its start time, hence 06:40 and 18:40 UTC). It writes only to the Cloudflare R2 bucket (no egress
 # fee) and never touches the database, so this job is given the R2 write token and no database credentials at all.

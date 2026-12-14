@@ -3,7 +3,7 @@
     python -m app.ingest_once                      every step
     python -m app.ingest_once --fast               every step except pattern and terrain (the weather job, ingest.yml)
     python -m app.ingest_once --only pattern       just the named steps (comma separated)
-    python -m app.ingest_once --only terrain --due only the resorts whose local clock is at a poll time (terrain.yml; see app/terrain.py)
+    python -m app.ingest_once --only terrain      just terrain (terrain.yml: every run polls; lifts only inside lift hours, see app/terrain.py)
     python -m app.ingest_once --lenient            only forecast / housekeeping failures make the exit code non-zero
     python -m app.ingest_once --summary FILE       also append a markdown table of the results (GitHub: $GITHUB_STEP_SUMMARY)
 
@@ -44,9 +44,8 @@ COOLDOWN_KEY = "rate_limit_until"
 class Parts:
     """The pollers, built on first use (the pattern-only job never opens the radar store, and so on)."""
 
-    def __init__(self, settings, terrain_due: bool = False):
+    def __init__(self, settings):
         self.s = settings
-        self.terrain_due = terrain_due          # --due: poll terrain only for resorts at a poll time on their own clock
         self._made: dict = {}
 
     def _get(self, name, make):
@@ -178,8 +177,6 @@ def step_verify(p: Parts, force: bool = False):
 def step_terrain(p: Parts, force: bool = False):
     """Which trails and lifts are open at the resorts that have a Terrain map (app/terrain.py)."""
     from . import terrain
-    if p.terrain_due:
-        return terrain.update_due(p.archive, p.terrain_client)
     return terrain.update_all(p.archive, p.terrain_client)
 
 
@@ -291,8 +288,6 @@ def main(argv=None, settings=None, parts: Parts | None = None) -> int:
     ap.add_argument("--only", help="comma separated steps: " + ", ".join(STEPS))
     ap.add_argument("--lenient", action="store_true", help="only forecast / housekeeping failures fail the job")
     ap.add_argument("--summary", metavar="FILE", help="append a markdown results table to this file")
-    ap.add_argument("--due", action="store_true",
-                    help="terrain step: poll only the resorts whose local time is at a poll slot that has not been polled yet")
     ap.add_argument("--force-radar", action="store_true", help="rebuild the radar frame list even if the runs are unchanged")
     args = ap.parse_args(argv)
     if settings.role == "web" or settings.offline:
@@ -300,7 +295,6 @@ def main(argv=None, settings=None, parts: Parts | None = None) -> int:
         return 2
     steps = parse_steps(args)
     parts = parts or Parts(settings)
-    parts.terrain_due = args.due or getattr(parts, "terrain_due", False)
     t0 = time.time()
     try:
         results = run(steps, parts, force_radar=args.force_radar)
