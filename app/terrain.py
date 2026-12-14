@@ -16,8 +16,8 @@ be added side by side without touching shared code.
 
 Status item shape (what every adapter must return):
     {"kind": "trail"|"lift", "name": str, "status": "open"|"closed"|"hold"|"scheduled",
-     "difficulty": str|None, "groomed": bool|None, "raw": str|None}
-`raw` is the feed's own status word; it is only used to report wording we do not know (`update_all`) and is never stored.
+     "difficulty": str|None, "groomed": bool|None, "raw": str|None, "note": str|None}
+`note` is what the resort says beside the status ("Lower section only", "CLOSES AT 3:00PM"): see `operational`. `raw` is the feed's own status word; it is only used to report wording we do not know (`update_all`) and is never stored.
 
 When it is polled: every run of the data job's own workflow (`terrain.yml`) polls every resort, at whatever hour GitHub delivers
 it (its scheduler is late and lossy, so no schedule can be relied on). Trails take the new status at any hour. Lifts take it only
@@ -28,6 +28,7 @@ kept and only the trails are updated.
 from __future__ import annotations
 
 import difflib
+import html
 import importlib
 import json
 import re
@@ -148,7 +149,8 @@ def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] |
                     "status": hit[0]["status"] if hit else "unknown",
                     "matched": hit[1] if hit else "none",
                     "difficulty": (hit[0].get("difficulty") if hit else None),
-                    "groomed": (hit[0].get("groomed") if hit else None)})
+                    "groomed": (hit[0].get("groomed") if hit else None),
+                    "note": (hit[0].get("note") if hit else None)})
     for it in items:                                 # counts come from the feed itself, not from what drew on the map
         c = counts[it["kind"]]
         c["total"] += 1
@@ -402,6 +404,48 @@ def diff_of(raw) -> str | None:
     return _DIFF.get(str(raw or "").strip().lower().replace("-", " "))
 
 
+# ---------- notes: what the resort says beside a run's status ("lower only", "closed for race training in the afternoon") ----------
+# The page puts a "!" by the name and shows the note on hover. Feeds mix operating notes with permanent descriptions ("Tech Trail", a
+# terrain-park blurb), so only text that reads as operating information is kept (`operational`). Third-party text: tags are stripped
+# here and the page escapes it again.
+NOTE_MAX = 200
+_TAGS = re.compile(r"<[^>]*>")
+_NOTE_WORDS = re.compile(r"clos|open|only|access|detour|hike|skin|race|racing|training|until|afternoon|morning|reopen|hold|delay|limited|"
+                         r"midday|noon|today|tonight|weekend", re.I)
+_CLOCK = re.compile(r"\b\d{1,2}(?::\d\d)?\s?[ap]\.?m\b|\b\d{1,2}(?::\d\d)?\s?[ap]\b", re.I)
+_STATUS_ONLY = re.compile(r"(?:currently |is )?(?:open|closed|scheduled|on hold)", re.I)
+_BLURB_LEN = 160                         # longer than this with no time of day in it: a description, not a notice
+
+
+def clean_note(raw) -> str:
+    """A feed's note as plain text: no tags, no entities, one line, at most NOTE_MAX characters. "" when there is nothing."""
+    s = html.unescape(_TAGS.sub(" ", str(raw or "")))
+    s = s.replace(" ", " ").replace("�", "'")          # mojibake apostrophes ("Red�s Backyard") from the feed
+    s = re.sub(r"\s+", " ", s).strip()
+    return s if len(s) <= NOTE_MAX else s[:NOTE_MAX - 1].rstrip() + "…"
+
+
+def operational(note: str) -> str:
+    """`note` if it reads as operating information (hours, partial opening, access, a closure), else "". A note that only repeats the
+    status word ("CLOSED") is dropped: the colour already says it."""
+    if not note or _STATUS_ONLY.fullmatch(note.strip(" .!")):
+        return ""
+    clock = bool(_CLOCK.search(note))
+    if len(note) > _BLURB_LEN and not clock:
+        return ""
+    return note if clock or _NOTE_WORDS.search(note) else ""
+
+
+# the feed's own status wording that carries a note the plain status lacks (Mtn Powder: "Lower Open", "Open Ski & Ride School Only")
+_RAW_NOTES = {"lower_open": "Lower section only", "upper_open": "Upper section only",
+              "open_ski_school_only": "Open to ski school only", "open_ski_ride_school_only": "Open to ski and ride school only",
+              "open_school_only": "Open to ski school only"}
+
+
+def raw_note(raw) -> str:
+    return _RAW_NOTES.get(re.sub(r"[^a-z]+", "_", str(raw or "").strip().lower()).strip("_"), "")
+
+
 MTNFEED_CONFIG = "https://v4.mtnfeed.com/resorts/{path}.json"
 MTNPOWDER_FEED = "https://mtnpowder.com/feed/v3.json"
 
@@ -426,17 +470,27 @@ def mtnpowder(path: str) -> Adapter:
                     raw = t.get("StatusEnglish") or t.get("Status")
                     items.append({"kind": "trail", "name": t["Name"], "status": status_of(raw), "raw": raw,
                                   "difficulty": "park" if park else diff_of(t.get("Difficulty")),
-                                  "groomed": str(t.get("Grooming", "")).lower() == "yes"})
+                                  "groomed": str(t.get("Grooming", "")).lower() == "yes",
+                                  "note": raw_note(raw) or operational(clean_note(_dashes(t.get("TrailSummary"))))})
                 for lift in area.get("Lifts", []):
                     raw = lift.get("StatusEnglish") or lift.get("Status")
                     items.append({"kind": "lift", "name": lift["Name"], "status": status_of(raw), "raw": raw,
-                                  "difficulty": None, "groomed": None})
+                                  "difficulty": None, "groomed": None, "note": raw_note(raw)})
         return items
     return fetch
 
 
 _NOT_RUNS = re.compile(r"\b(gates?|snowshoe\w*|uphill|nordic|activit\w*)\b", re.I)    # mtnpowder areas that are not lift-served runs
 _POWDR_TRAIL_TYPES = {"alpine_trail", "terrain_park_trail"}       # not uphill routes, cross-country, hiking or bike trails
+
+
+def _powdr_note(row: dict) -> str:
+    return operational(clean_note(row.get("notes")))
+
+
+def _dashes(v):
+    """Mtn Powder writes "--" for "nothing"."""
+    return "" if str(v or "").strip() in ("", "--") else v
 
 
 def powdr(api: str) -> Adapter:
@@ -448,11 +502,11 @@ def powdr(api: str) -> Adapter:
                 continue
             items.append({"kind": "trail", "name": t["name"], "status": status_of(t.get("status")), "raw": t.get("status"),
                           "difficulty": "park" if t.get("type") == "terrain_park_trail" else diff_of(t.get("difficulty")),
-                          "groomed": t.get("groom_status") == "groomed"})
+                          "groomed": t.get("groom_status") == "groomed", "note": _powdr_note(t)})
         for lift in client.get_json(api + "/dor/drupal/lifts", None, "meta", f"terrain lifts {api}"):
             if lift.get("season") in ("winter", "all"):
                 items.append({"kind": "lift", "name": lift["name"], "status": status_of(lift.get("status")), "raw": lift.get("status"),
-                              "difficulty": None, "groomed": None})
+                              "difficulty": None, "groomed": None, "note": _powdr_note(lift)})
         return items
     return fetch
 
@@ -501,8 +555,12 @@ def clean_items(items: Iterable[dict]) -> list[dict]:
         status = str(it.get("status", "")).lower()
         if not name or kind not in ("trail", "lift"):
             continue
-        out.append({"kind": kind, "name": name, "status": status if status in STATUSES else "closed",
-                    "difficulty": it.get("difficulty"), "groomed": it.get("groomed")})
+        row = {"kind": kind, "name": name, "status": status if status in STATUSES else "closed",
+               "difficulty": it.get("difficulty"), "groomed": it.get("groomed")}
+        note = clean_note(it.get("note"))
+        if note:
+            row["note"] = note                         # only when there is one: resorts without notes store the same bytes as before
+        out.append(row)
     return out
 
 

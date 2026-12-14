@@ -203,6 +203,88 @@ def test_copper_adapter_keeps_winter_alpine_terrain_only():
     assert {x["id"]: x["status"] for x in v["features"]} == {1: "open", 2: "open", 3: "open"}
 
 
+# ---------- notes: the "!" beside a name and what it says ----------
+def test_clean_note_gives_plain_one_line_text():
+    assert terrain.clean_note("<p>CLOSES AT 3:00PM.&nbsp;</p><p>&nbsp;</p>") == "CLOSES AT 3:00PM."
+    assert terrain.clean_note("<p>Must detour<br>to Soil Sample</p>") == "Must detour to Soil Sample"
+    assert terrain.clean_note("<p>Red�s Backyard</p>") == "Red's Backyard"
+    assert terrain.clean_note("<p>A &amp; B &lt;ok&gt;</p>") == "A & B <ok>"
+    out = terrain.clean_note("<p>Hi</p><script>alert(1)</script><b onclick=x>there</b>")
+    assert "<" not in out and "onclick" not in out
+    assert len(terrain.clean_note("x" * 500)) == terrain.NOTE_MAX
+    assert terrain.clean_note(None) == "" and terrain.clean_note("<p> </p>") == ""
+
+
+@pytest.mark.parametrize("note,kept", [
+    ("Open in the morning, closed for race training in the afternoon.", True),
+    ("CLOSES AT 3:00PM.", True),
+    ("CLOSES AT 2:30PM.", True),
+    ("From Main Vein to East Village Only.", True),
+    ("No access back to Center Village", True),
+    ("Open from the top down to Easy Road then Easy Road to carefree", True),
+    ("10-15 minute hike/skin out to lift access. Closes at 2pm.", True),
+    ("Tech Trail", False), ("Flow Trail", False), ("Jump Skills Required", False), ("Bi-directional XC Trail", False),
+    ("CLOSED", False), ("Open.", False), ("", False),
+    ("Woodward Progression Parks feature beginner-friendly jumps, boxes, and rails designed to help riders build skills and progress "
+     "confidently on a fun, flowing line from the top of the lift all the way down to the base area.", False)])
+def test_only_operating_notes_are_kept(note, kept):
+    assert terrain.operational(note) == (note if kept else "")
+
+
+def test_mtnpowder_lower_and_upper_open_and_school_only_become_notes():
+    mp = {"Resorts": [{"MountainAreas": [{"Name": "A", "Trails": [
+        {"Name": "Low", "StatusEnglish": "lower_open", "Difficulty": "Easy", "TrailSummary": "--"},
+        {"Name": "Up", "StatusEnglish": "upper_open", "Difficulty": "Easy"},
+        {"Name": "Plain", "StatusEnglish": "open", "Difficulty": "Easy", "TrailSummary": "--"},
+        {"Name": "Said", "StatusEnglish": "open", "Difficulty": "Easy", "TrailSummary": "<p>Closes at 3pm</p>"}],
+        "Lifts": [{"Name": "Chair", "StatusEnglish": "open_ski_ride_school_only"}]}]}]}
+    f = FakeFeeds({terrain.MTNFEED_CONFIG.format(path="x"): {"bearerToken": "T", "resortIds": [1]}, terrain.MTNPOWDER_FEED: mp})
+    by = {i["name"]: i for i in terrain.clean_items(terrain.mtnpowder("x")(f))}
+    assert by["Low"]["status"] == "open" and by["Low"]["note"] == "Lower section only"        # still open: only the "!" says more
+    assert by["Up"]["note"] == "Upper section only"
+    assert "note" not in by["Plain"]                                                          # no note, no key: same bytes as before
+    assert by["Said"]["note"] == "Closes at 3pm"
+    assert by["Chair"]["status"] == "hold" and by["Chair"]["note"] == "Open to ski and ride school only"
+
+
+def test_powdr_adapter_keeps_operating_notes_on_trails_and_lifts_and_drops_blurbs():
+    trails = [{"name": "Copperopolis", "season": "winter", "type": "alpine_trail", "status": "open", "difficulty": "easiest",
+               "notes": "<p>Open in the morning, closed for race training in the afternoon.&nbsp;</p>"},
+              {"name": "Skid Road", "season": "winter", "type": "alpine_trail", "status": "open", "notes": "<p>From Main Vein to East Village Only.</p>"},
+              {"name": "Blurb", "season": "winter", "type": "terrain_park_trail", "status": "open", "notes": "<p>Tech Trail</p>"},
+              {"name": "Shut", "season": "winter", "type": "alpine_trail", "status": "closed", "notes": "<p>CLOSED</p>"}]
+    lifts = [{"name": "Super Bee", "season": "winter", "status": "open", "notes": "<p>Wind hold until 10am</p>"}]
+    api = terrain.load_config("copper")["feed"]["api"]
+    f = FakeFeeds({api + "/dor/drupal/trails": trails, api + "/dor/drupal/lifts": lifts})
+    by = {i["name"]: i for i in terrain.clean_items(terrain.PROVIDERS["copper"](f))}
+    assert by["Copperopolis"]["note"] == "Open in the morning, closed for race training in the afternoon."
+    assert by["Skid Road"]["note"] == "From Main Vein to East Village Only." and by["Super Bee"]["note"] == "Wind hold until 10am"
+    assert "note" not in by["Blurb"] and "note" not in by["Shut"]
+
+
+def test_a_changed_note_alone_is_stored_and_an_unchanged_one_is_not(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    assert terrain.store(a, "copper", [item("Sleepers")], now=1.0) == "stored"
+    assert terrain.store(a, "copper", [item("Sleepers", note="Closes at 3pm")], now=2.0) == "stored"
+    assert terrain.store(a, "copper", [item("Sleepers", note="Closes at 3pm")], now=3.0) == "have"
+
+
+def test_the_note_reaches_the_view_and_follows_the_row_that_is_shown():
+    v = terrain.build_view("x", [item("Sleepers", "closed", note="Closed for racing"), item("Sleepers", "open", note="Closes at 3pm"),
+                                 item("Cats and Dogs")], GEO)
+    by = {f["id"]: f for f in v["features"]}
+    assert by[1]["note"] == "Closes at 3pm"            # the most open row decides, note included
+    assert by[3]["note"] is None and by[2]["note"] is None
+    json.dumps(v)
+
+
+def test_notes_are_not_kept_in_the_day_history(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    day = terrain.record_day(a, "copper", [item("Sleepers", note="Closes at 3pm")], now=1_800_000_000.0)
+    doc = a.kv_get(terrain.day_key("copper", day))
+    assert doc["trail"] == {"Sleepers": "open"} and "Closes" not in json.dumps(a.kv_get(terrain.days_key("copper")))
+
+
 def test_status_vocabulary_never_shows_unknown_wording_as_open():
     assert terrain.status_of("Open") == "open" and terrain.status_of("expected") == "scheduled"
     assert terrain.status_of("on hold") == "hold" and terrain.status_of("weird") == "closed" and terrain.status_of(None) == "closed"
@@ -437,6 +519,13 @@ def test_topo_map_prints_trail_and_lift_names():
 def test_terrain_script_requests_no_new_outside_hosts():
     hosts = set(re.findall(r"https?://([^/'\"`]+)", (ROOT / "static" / "js" / "terrain.js").read_text(encoding="utf-8")))
     assert hosts <= {"server.arcgisonline.com", "www.w3.org"}, hosts
+
+
+def test_the_page_shows_a_bang_and_the_note_on_every_view():
+    t = (ROOT / "static" / "js" / "terrain.js").read_text(encoding="utf-8")
+    assert "tnoteHtml(st)" in t and "st.note" in t and 'class="tbang"' in t              # hover box and topo name labels
+    assert "dataset.note" in t and "r.addEventListener('click'" in t                      # published map: badge, hover and tap
+    assert "tbang" in (ROOT / "static" / "css" / "app.css").read_text(encoding="utf-8")
 
 
 def test_resort_page_has_a_terrain_tab_for_resorts_with_a_map():

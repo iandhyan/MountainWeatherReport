@@ -634,6 +634,10 @@ body.embed .terrain-panel { left: 8px; top: 8px; max-width: min(300px, calc(100v
 .tlabel .tl.closed { color: #6f7a78; opacity: 0.8; font-weight: 600; }
 .tlabel .tl.unk { color: #8c9a98; opacity: 0.7; font-weight: 600; }
 #terrain-map.pubmap .leaflet-interactive { cursor: default; }
+/* a resort's note beside a status: a small gold "!" by the name, the words in the hover box */
+.tbang { display: inline-block; min-width: 13px; height: 13px; margin-left: 3px; border-radius: 50%; background: var(--when); color: #fff; font: 700 10px/13px var(--font); text-align: center; text-shadow: none; vertical-align: 1px; }
+.tl .tbang { margin-left: 2px; }
+.thover .tnote { margin-top: 2px; white-space: normal; max-width: 260px; }
 
 /* a finger needs more room than a pointer: the Terrain controls and the iframe that holds its map */
 @media (pointer: coarse) {

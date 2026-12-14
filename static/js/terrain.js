@@ -57,8 +57,10 @@ const fetchedAgo = (ts) => (ts ? ago(Math.max(0, Date.now() / 1000 - ts)) : 'not
 function thtml(p, st) {
   const label = p.name || (p.kind === 'lift' ? 'Lift' : 'Trail');
   const stat = st && st.status !== 'unknown' ? (STAT_TEXT[st.status] || st.status) : 'status not matched';
-  return `<b>${esc(label)}</b> · ${stat}${p.kind === 'trail' ? ` · ${DIFF_LABEL[diffOf(p, st)]}` : ''}`;
+  return `<b>${esc(label)}</b> · ${stat}${p.kind === 'trail' ? ` · ${DIFF_LABEL[diffOf(p, st)]}` : ''}${tnoteHtml(st)}`;
 }
+// the resort's own note beside a status ("Lower section only", "CLOSES AT 3:00PM"): shown under the name, headed by the same "!" as the labels
+const tnoteHtml = (st) => (st && st.note ? `<div class="tnote"><span class="tbang">!</span> ${esc(st.note)}</div>` : '');
 
 function tdrawTopo() {
   tlayer.clearLayers();
@@ -268,7 +270,7 @@ function tlabelsLayout() {
     }
     cands.sort((a, b) => a.r - b.r || b.l.len - a.l.len);
     for (const { l, st } of cands) {
-      const [x, y, k] = at(l), w = (l.p.name.length * 6.2 + 10) * k, hh = 16 * k;   // far names print smaller (Leaflet tilt)
+      const [x, y, k] = at(l), w = (l.p.name.length * 6.2 + 10 + (st && st.note ? 12 : 0)) * k, hh = 16 * k;   // far names print smaller (Leaflet tilt)
       const box = [x - w / 2, y - hh / 2, x + w / 2, y + hh / 2];
       if (box[0] < 0 || box[1] < 0 || box[2] > W || box[3] > H) continue;
       if (kept.some((o) => box[0] < o[2] && o[0] < box[2] && box[1] < o[3] && o[1] < box[3])) continue;
@@ -276,7 +278,7 @@ function tlabelsLayout() {
       const status = st ? st.status : 'unknown';
       const cls = l.p.kind === 'lift' ? 'lift' : status === 'open' ? '' : status === 'hold' ? 'wait' : status === 'scheduled' ? 'sched' : status === 'closed' ? 'closed' : 'unk';
       const color = l.p.kind === 'lift' ? LIFT : status === 'open' ? DIFF_COLOR[diffOf(l.p, st)] : '';
-      l.html = `<span class="tl ${cls}"${color ? ` style="color:${color}"` : ''}>${esc(l.p.name)}</span>`;
+      l.html = `<span class="tl ${cls}"${color ? ` style="color:${color}"` : ''}>${esc(l.p.name)}${st && st.note ? '<span class="tbang">!</span>' : ''}</span>`;
     }
   }
   if (T3) {                                             // 3D: one marker per name; hidden when a ridge is in front of it
@@ -332,7 +334,22 @@ function tpubSvg() {
   const hit = (l) => {
     const st = stById.get(l.id);
     const stat = st && st.status !== 'unknown' ? (STAT_TEXT[st.status] || st.status) : 'status not matched';
-    return sv('rect', { ...boxOf(l), fill: 'transparent', 'pointer-events': 'all' }, sv('title', {}, `${l.text} · ${l.kind} · ${stat}`));
+    const r = sv('rect', { ...boxOf(l), fill: 'transparent', 'pointer-events': 'all' }, sv('title', {}, `${l.text} · ${l.kind} · ${stat}${st && st.note ? ` · ${st.note}` : ''}`));
+    if (st && st.note) {                                 // a native <title> never shows on touch: a name with a note also opens our own box
+      const html = `<b>${esc(l.text)}</b> · ${stat}${tnoteHtml(st)}`;
+      r.dataset.note = '1';
+      r.addEventListener('mousemove', (e) => thover(html, e));
+      r.addEventListener('mouseleave', () => thover(null));
+      r.addEventListener('click', (e) => thover(html, e));
+    }
+    return r;
+  };
+  // the "!" badge at a name's top right corner, for every name with a note (lit or dimmed)
+  const bang = (l) => {
+    const b = boxOf(l), x = l.cx + b.width / 2 - 2, y = l.cy - b.height / 2 + 2;
+    return sv('g', { transform: b.transform, 'pointer-events': 'none' },
+      sv('circle', { cx: x, cy: y, r: 16, style: 'fill:var(--when)', stroke: '#fff', 'stroke-width': 3 }),
+      sv('text', { x, y: y + 9, 'text-anchor': 'middle', 'font-size': 26, 'font-weight': 700, fill: '#fff', 'font-family': 'sans-serif' }, '!'));
   };
   return sv('svg', { xmlns: NS, viewBox: `0 0 ${W} ${H}`, width: W, height: H },
     sv('defs', {}, clip),
@@ -340,6 +357,7 @@ function tpubSvg() {
     lab.available ? sv('rect', { width: W, height: H, fill: '#fff', opacity: 0.66 }) : '',     // dampen everything (unless there is no status to light anything up) ...
     sv('g', { 'clip-path': 'url(#tclip)' }, sv('image', { href: url, width: W, height: H })),   // ... except the names that are open
     sv('g', {}, ...lit.map(outline)),
+    sv('g', {}, ...lab.labels.filter((l) => stById.get(l.id) && stById.get(l.id).note).map(bang)),
     sv('g', {}, ...lab.labels.map(hit)));
 }
 
@@ -388,7 +406,8 @@ function tpanel() {
       h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${CLOSED}` }), pub ? ' closed: dimmed' : ' closed'),
       h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${SCHED}` }), ' scheduled to open'),
       h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${WAIT}` }), ' on hold'),
-      h('span', {}, h('i', { class: 'sw', style: `background:${LIFT}` }), pub ? ' open lift' : ' lift (open solid, closed dashed)')),
+      h('span', {}, h('i', { class: 'sw', style: `background:${LIFT}` }), pub ? ' open lift' : ' lift (open solid, closed dashed)'),
+      h('span', {}, h('b', { class: 'tbang' }, '!'), pub ? ' a note from the resort: hover or tap the name' : ' a note from the resort: hover the line')),
     un.length ? h('details', { class: 'small' }, h('summary', {}, `${un.length} on the resort's list but not ${pub ? 'found on the map image' : 'matched to the map'}`), h('div', {}, un.join(', '))) : null,
     pub
       ? h('div', { class: 'small attrib' }, 'Status from the resort\'s own report and may lag. ', h('a', { href: TPUB.lab.map.page, target: '_blank', rel: 'noopener' }, TPUB.lab.map.credit), ' (official PDF on their site); names located on it by this site.')
@@ -550,7 +569,8 @@ async function tloadPublished() {
   const [lab] = await Promise.all([api(`/api/terrain/${TID}/labels`), imageLoads(url)]);   // either failing falls back to the topo view
   TPUB = { lab, W: lab.map.w, H: lab.map.h, url, overlay: null };
   const body = clear($('#body'));
-  body.append(h('div', { class: 'terrain-wrap' }, h('div', { id: 'terrain-map', class: 'pubmap', role: 'application', 'aria-label': `Published trail map of ${entry().name}` }), tpanel()));
+  body.append(h('div', { class: 'terrain-wrap' }, h('div', { id: 'terrain-map', class: 'pubmap', role: 'application', 'aria-label': `Published trail map of ${entry().name}` }),
+    h('div', { class: 'thover small', hidden: true }), tpanel()));
   tmap = L.map('terrain-map', { crs: L.CRS.Simple, minZoom: -5, maxZoom: 2, zoomSnap: 0, zoomDelta: 0.5, attributionControl: false, zoomControl: false });   // zoomSnap 0: the first view fits the window exactly
   L.control.zoom({ position: 'bottomright' }).addTo(tmap);       // top left is where the panel is
   const bounds = [[0, 0], [TPUB.H, TPUB.W]];
@@ -558,6 +578,8 @@ async function tloadPublished() {
   tmap.fitBounds(bounds);
   tmap.setMinZoom(tmap.getZoom() - 1);
   tmap.setMaxBounds(L.latLngBounds(bounds).pad(0.25));
+  tmap.on('movestart zoomstart', () => thover(null));
+  tmap.getContainer().addEventListener('pointerdown', (e) => { if (!(e.target.dataset && e.target.dataset.note)) thover(null); });   // a tap elsewhere closes a tapped note
 }
 
 async function tloadTopo() {
