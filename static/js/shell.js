@@ -252,7 +252,7 @@ const TZ = 'America/Denver';
 const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: TZ });
 const isToday = (iso) => iso === todayIso();
 const wdMd = (iso) => `${isToday(iso) ? 'Today' : wdShort(iso)} ${mdShort(iso)}`;
-const todayNote = () => (isToday(META.dates[0]) ? h('p', { class: 'small muted', style: 'margin-top:8px' }, 'Today is the full calendar day, including hours already past (model values).') : null);
+const todayNote = () => (isToday(META.dates[0]) ? h('p', { class: 'small muted', style: 'margin-top:8px' }, 'Today is the full calendar day, including hours already past (model values).') : '');
 const fmtRun = (unix) => new Date(unix * 1000).toLocaleString('en-US', { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric' });
 const fmtClock = (unix) => new Date(unix * 1000).toLocaleString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
 const fmtDay = (unix) => new Date(unix * 1000).toLocaleString('en-US', { timeZone: TZ, weekday: 'short', hour: 'numeric' });
@@ -278,6 +278,25 @@ function rampRgb(t) { const st = rampStops(), x = Math.max(0, Math.min(1, t)) * 
 const rampCss = (t) => `rgb(${rampRgb(t).map(Math.round).join(',')})`;
 const rampGradient = () => `linear-gradient(90deg,${[0, 1, 2, 3, 4, 5, 6].map((i) => rampCss(i / 6)).join(',')})`;
 
+const STATE_NAME = { CO: 'Colorado', UT: 'Utah', WY: 'Wyoming', MT: 'Montana', CA: 'California' };      // in the order the lists show them
+
+// ---------- base map shared by every map page ----------
+// A quiet light gray base (no roads, trails or contours) with a faint hillshade so ranges still read, and state lines drawn over the data.
+function baseTiles(map, { relief = true, maxNativeZoom = 8, maxZoom = 10 } = {}) {
+  const esri = (path, o) => L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/${path}/MapServer/tile/{z}/{y}/{x}`, { maxNativeZoom, maxZoom, attribution: 'Tiles &copy; Esri', ...o }).addTo(map);
+  esri('Canvas/World_Light_Gray_Base', { className: 'base-tiles' });
+  if (relief) esri('Elevation/World_Hillshade', { className: 'relief-tiles', attribution: '' });
+}
+function stateBorders(map) {
+  if (!map.getPane('geo')) { map.createPane('geo'); map.getPane('geo').style.zIndex = 402; map.getPane('geo').style.pointerEvents = 'none'; }
+  for (const f of ['states.json', 'provinces.json', 'mexico.json']) {
+    fetch(`/static/vendor/geo/${f}`).then((r) => r.json()).then((gj) => {
+      // one thin, light line: enough to place the states, quiet enough not to compete with the snow colors
+      L.geoJSON(gj, { pane: 'geo', interactive: false, style: { fill: false, color: '#B8C4D2', weight: 1, opacity: 0.4 } }).addTo(map);
+    }).catch(() => {});                                  // a failed fetch, or a map removed before the file arrived, just leaves the borders off
+  }
+}
+
 // ---------- tooltip ----------
 let tip = null;
 function showTip(x, y, title, rows) {
@@ -289,14 +308,62 @@ function showTip(x, y, title, rows) {
     tip.append(h('div', { class: 'r' }, l, h('b', {}, value)));
   }
   tip.classList.add('on');
-  const pad = 14, w = tip.offsetWidth, hh = tip.offsetHeight;
+  const pad = 14, w = tip.offsetWidth, hh = tip.offsetHeight, vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
   let tx = x + pad, ty = y + pad;
-  if (tx + w > innerWidth - 8) tx = x - w - pad;
-  if (ty + hh > innerHeight - 8) ty = y - hh - pad;
-  tip.style.left = Math.max(8, tx) + 'px';
-  tip.style.top = Math.max(8, ty) + 'px';
+  if (TOUCH) {                                         // a finger covers what is below it: centre the box on it and lift it clear
+    tx = x - w / 2; ty = y - hh - 30;
+    if (ty < 8) ty = y + 44;                           // no room above (a chart at the top of the screen): below instead
+    tipFrom = touchAt;
+  } else {
+    if (tx + w > vw - 8) tx = x - w - pad;
+    if (ty + hh > vh - 8) ty = y - hh - pad;
+  }
+  tip.style.left = Math.max(8, Math.min(tx, vw - w - 8)) + 'px';
+  tip.style.top = Math.max(8, Math.min(ty, vh - hh - 8)) + 'px';
 }
-const hideTip = () => tip && tip.classList.remove('on');
+function hideTip() { if (tip) tip.classList.remove('on'); tipFrom = null; }
+
+// ---------- touch: a tap or a sideways drag on a chart shows its numbers and they stay ----------
+/* Every chart draws its numbers from pointermove and hides them on pointerleave, which is what a mouse does. A finger sends no
+   pointermove for a tap, sends pointerleave the moment it lifts (so the box vanished at once), and a drag across a chart is taken
+   over by page scrolling. So, for touch only and in one place instead of in every chart:
+   - a pointerdown on a chart (not on a link or button) is passed on to the chart as a pointermove at the same spot;
+   - the pointerleave of a lifted finger is swallowed, so the box stays until the next tap elsewhere, a vertical scroll or a cancel;
+   - leaving is then sent to the chart ourselves (a synthetic, untrusted event), so each chart still tidies up its own crosshair;
+   - charts allow only vertical panning (`touch-action: pan-y` in app.css), so a horizontal drag scrubs and a vertical one scrolls. */
+let TOUCH = false, tipFrom = null, touchAt = null, tipScroll = 0;
+const touchInk = (e) => e.pointerType && e.pointerType !== 'mouse';
+const inChart = (t) => t && t.closest && t.closest('svg, .rank-row') && !t.closest('.leaflet-container, .maplibregl-map');   // charts, and the bar rows of the model list
+function dismissTouchTip() {
+  const from = tipFrom;
+  hideTip();
+  if (from && from.isConnected) from.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'touch', bubbles: false }));
+}
+document.addEventListener('pointerdown', (e) => {
+  TOUCH = touchInk(e);
+  if (!TOUCH) return;
+  touchAt = e.target;
+  if (tipFrom && !(inChart(e.target))) dismissTouchTip();                                   // a tap outside any chart puts the box away
+  if (inChart(e.target)) {
+    if (e.target.closest('a, button, summary, input, select, label')) return;
+    tipScroll = scrollY;
+    e.target.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'touch', pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, bubbles: true }));
+  }
+}, true);
+document.addEventListener('pointermove', (e) => { if (touchInk(e)) { TOUCH = true; touchAt = e.target; } else TOUCH = false; }, true);
+document.addEventListener('pointerleave', (e) => { if (e.isTrusted && touchInk(e) && inChart(e.target)) e.stopImmediatePropagation(); }, true);
+document.addEventListener('pointercancel', (e) => { if (touchInk(e) && tipFrom) dismissTouchTip(); }, true);   // the browser took the gesture to scroll the page
+document.addEventListener('scroll', () => { if (tipFrom && Math.abs(scrollY - tipScroll) > 12) dismissTouchTip(); }, { passive: true, capture: true });
+
+// Re-draw for a new window WIDTH only. A phone's address bar sliding away resizes the window's height, and a rebuilt page loses
+// its place (it collapses for a moment and the browser puts the scroll back at the top).
+function onWidthChange(fn, wait = 200) {
+  let w = document.documentElement.clientWidth, t = null;
+  addEventListener('resize', () => {            // (the nav menu's own resize listener is separate)
+    clearTimeout(t);
+    t = setTimeout(() => { const now = document.documentElement.clientWidth; if (Math.abs(now - w) >= 2) { w = now; fn(); } }, wait);
+  });
+}
 function tipAtElement(el, title, rows) { const b = el.getBoundingClientRect(); showTip(b.left + b.width / 2, b.top + b.height / 2, title, rows); }
 
 // ---------- API ----------
@@ -334,7 +401,7 @@ function skeleton(kind) {
   let body;
   if (kind === 'hero') body = h('div', { class: 'grid-hero' }, h('div', { class: 'panel' }, sk('sk-h'), h('div', { class: 'sk-map' }, spinner())), h('div', { class: 'panel' }, sk('sk-h'), ...rows(12)));
   else if (kind === 'tiles') body = h('div', {}, h('div', { class: 'tiles' }, ...[1, 2, 3].map(() => h('div', { class: 'tile' }, sk('sk-k'), sk('sk-v'), sk('sk-s')))), h('div', { class: 'panel' }, sk('sk-h'), h('div', { class: 'sk-map short' }, spinner())));
-  else if (kind === 'cards') body = h('div', { class: 'cards' }, ...Array.from({ length: 16 }, () => h('div', { class: 'card sk-card' }, sk('sk-k'), sk('sk-v'), sk('sk-s'), sk('sk-s b'))));
+  else if (kind === 'list') body = h('div', { class: 'panel' }, ...rows(14));
   else body = h('div', { class: 'panel' }, sk('sk-h'), h('div', { class: 'sk-map short' }, spinner()));
   return h('div', { class: 'sk-wrap', role: 'status', 'aria-label': 'Loading' }, body);
 }
@@ -547,16 +614,30 @@ function setBusy(on) {
   busyTimer = setTimeout(() => { const t = $('#busy-text'); if (t) t.textContent = 'Working'; document.body.classList.add('busy'); }, 250);
   busyLong = setTimeout(() => { const t = $('#busy-text'); if (t) t.textContent = 'Still working. A view this size takes a while the first time'; }, 5000);
 }
+// A page that draws again (a tab, a setting, a new window width) must stay where the reader is: it is emptied and refilled, so for a
+// moment it is short, and the browser would otherwise clamp the scroll to the top. So its height is held while the new content is
+// fetched, and the scroll position is put back once it is drawn.
+let shown = false;
 async function render() {
   const my = ++token;
   if (ctl) ctl.abort();
   ctl = new AbortController(); SIGNAL = ctl.signal;
   setBusy(PAGE.needsData !== false);               // radar and pattern wait on their own, with their own message
+  hideTip();
+  const keep = shown ? scrollY : 0, held = shown && $('#body');
+  if (held) held.style.minHeight = held.offsetHeight + 'px';
   try { await PAGE.render(my); const b = $('#banner'); if (b && my === token) b.remove(); } catch (e) {
     if (aborted(e) || my !== token) return;
     if (e.loading) { await start(PAGE, true); return; }
     showBanner(e.message);
-  } finally { if (my === token) setBusy(false); }
+  } finally {
+    if (my === token) {
+      setBusy(false);
+      if (held) held.style.minHeight = '';
+      if (keep && Math.abs(scrollY - keep) > 1) scrollTo(0, keep);
+      shown = true;
+    }
+  }
 }
 function showBanner(msg) {
   let b = $('#banner');

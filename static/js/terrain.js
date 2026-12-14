@@ -357,7 +357,19 @@ function tpanel() {
   const sel = h('select', { id: 't-resort', 'aria-label': 'Resort' }, ...TLIST.resorts.map((r) => h('option', { value: r.id }, r.name)));
   sel.value = TID; sel.onchange = () => tload(sel.value);
   const mode = (m, text) => h('button', { type: 'button', class: 'btn' + (TMODE === m ? ' on' : ''), 'aria-pressed': String(TMODE === m), onclick: () => TMODE !== m && tload(TID, m) }, text);
-  return h('div', { class: 'terrain-panel overlay' },
+  // The header is all that shows while the panel is folded (the default on a phone, where the open panel hid most of the map):
+  // the resort and one line of counts. The body is everything else.
+  const open = tpanelOpen(), sum = V.available ? `${c.trail.open}/${c.trail.total} runs · ${c.lift.open}/${c.lift.total} lifts open` : 'no live status';
+  const toggle = h('button', { type: 'button', class: 'tp-toggle', 'aria-expanded': String(open), 'aria-controls': 'tp-body', 'aria-label': 'Map options and key' },
+    h('span', { class: 'tp-name' }, entry().name), h('span', { class: 'tp-sum' }, sum), h('span', { class: 'tp-caret', 'aria-hidden': 'true' }));
+  const bodyEl = h('div', { class: 'tp-body', id: 'tp-body', hidden: !open });
+  toggle.onclick = () => {
+    const now = bodyEl.hidden;                                  // hidden means it is about to open
+    bodyEl.hidden = !now; toggle.setAttribute('aria-expanded', String(now)); TPANEL = now;
+    if (!TEMBED) try { localStorage.setItem('snow.terrain.panel', now ? '1' : '0'); } catch { /* private mode */ }
+  };
+  const put = (...kids) => kids.forEach((k) => k && bodyEl.append(k));                // h() skips null children; append() would print them
+  put(
     TEMBED ? null : h('h1', {}, 'Terrain'), TEMBED ? null : sel,
     entry().published_map ? h('div', { class: 'tmode', role: 'group', 'aria-label': 'Map' }, mode('published', 'Published map'), mode('topo', 'Relief map')) : null,
     V.available
@@ -381,6 +393,19 @@ function tpanel() {
     pub
       ? h('div', { class: 'small attrib' }, 'Status from the resort\'s own report and may lag. ', h('a', { href: TPUB.lab.map.page, target: '_blank', rel: 'noopener' }, TPUB.lab.map.credit), ' (official PDF on their site); names located on it by this site.')
       : h('div', { class: 'small attrib' }, 'Status from the resort\'s own report and may lag. Relief: Tiles © Esri (Esri, USGS, NGA, NASA and others). Trails © OpenStreetMap contributors (ODbL).', T3ON ? ' Elevation: Terrain Tiles on AWS Open Data (USGS 3DEP and others). 3D: MapLibre.' : ''));
+  return h('div', { class: 'terrain-panel overlay' }, toggle, bodyEl);
+}
+
+// Open or folded: a choice made on this device wins; with none, a phone starts folded and everything wider open. It lives in a
+// variable too, because the panel is built again whenever the resort or the view changes. (Embedded: nothing is remembered.)
+let TPANEL = null;
+function tpanelOpen() {
+  if (TPANEL == null) {
+    let saved = null;
+    if (!TEMBED) try { saved = localStorage.getItem('snow.terrain.panel'); } catch { /* private mode */ }
+    TPANEL = saved ? saved === '1' : !matchMedia('(max-width: 640px), (max-height: 500px)').matches;   // a phone, held either way
+  }
+  return TPANEL;
 }
 
 // ---------- 3D topo view (MapLibre) ----------
@@ -526,7 +551,8 @@ async function tloadPublished() {
   TPUB = { lab, W: lab.map.w, H: lab.map.h, url, overlay: null };
   const body = clear($('#body'));
   body.append(h('div', { class: 'terrain-wrap' }, h('div', { id: 'terrain-map', class: 'pubmap', role: 'application', 'aria-label': `Published trail map of ${entry().name}` }), tpanel()));
-  tmap = L.map('terrain-map', { crs: L.CRS.Simple, minZoom: -5, maxZoom: 2, zoomSnap: 0, zoomDelta: 0.5, attributionControl: false });   // zoomSnap 0: the first view fits the window exactly
+  tmap = L.map('terrain-map', { crs: L.CRS.Simple, minZoom: -5, maxZoom: 2, zoomSnap: 0, zoomDelta: 0.5, attributionControl: false, zoomControl: false });   // zoomSnap 0: the first view fits the window exactly
+  L.control.zoom({ position: 'bottomright' }).addTo(tmap);       // top left is where the panel is
   const bounds = [[0, 0], [TPUB.H, TPUB.W]];
   tdraw();
   tmap.fitBounds(bounds);

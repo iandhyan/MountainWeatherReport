@@ -155,7 +155,7 @@ function paintFrame(R) {
     }
   }
   ctx.putImageData(img, 0, 0);
-  const font = (wt, px_) => `${wt} ${Math.round(px_ * fs)}px Archivo, system-ui, sans-serif`;
+  const font = (wt, px_) => `${wt} ${Math.round(px_ * fs)}px 'Public Sans', system-ui, sans-serif`;
   const cs = v.contour || { layer: null }, cf = cs.layer ? fieldOf(cs.layer) : null;
   if (cf) {
     const sm = blur(cf, nx, ny);
@@ -314,11 +314,6 @@ async function setView(id) {
 const ABBR = { Alabama: 'AL', Arizona: 'AZ', Arkansas: 'AR', California: 'CA', Colorado: 'CO', Connecticut: 'CT', Florida: 'FL', Georgia: 'GA', Idaho: 'ID', Illinois: 'IL', Indiana: 'IN', Iowa: 'IA', Kansas: 'KS', Kentucky: 'KY', Louisiana: 'LA', Maine: 'ME', Maryland: 'MD', Massachusetts: 'MA', Michigan: 'MI', Minnesota: 'MN', Mississippi: 'MS', Missouri: 'MO', Montana: 'MT', Nebraska: 'NE', Nevada: 'NV', 'New Hampshire': 'NH', 'New Jersey': 'NJ', 'New Mexico': 'NM', 'New York': 'NY', 'North Carolina': 'NC', 'North Dakota': 'ND', Ohio: 'OH', Oklahoma: 'OK', Oregon: 'OR', Pennsylvania: 'PA', 'South Carolina': 'SC', 'South Dakota': 'SD', Tennessee: 'TN', Texas: 'TX', Utah: 'UT', Vermont: 'VT', Virginia: 'VA', Washington: 'WA', 'West Virginia': 'WV', Wisconsin: 'WI', Wyoming: 'WY',
   'British Columbia': 'BC', Alberta: 'AB', Saskatchewan: 'SK', Manitoba: 'MB', Ontario: 'ON', 'Yukon Territory': 'YT' };
 const LABEL_AT = { Michigan: [44.3, -85.2], Florida: [28.4, -82.3], Louisiana: [31.0, -92.2], Idaho: [44.4, -114.6], Virginia: [37.6, -78.8], 'British Columbia': [54.5, -125.5], Ontario: [50.5, -86.5], California: [37.2, -119.6], Texas: [31.3, -99.3] };
-const REGIONS = [['Pacific Ocean', 36, -141, 0], ['Gulf of Alaska', 57.5, -146, 0], ['Canada', 60.5, -108, 0], ['Mexico', 25, -104.5, 0], ['Gulf of Mexico', 25.6, -91, 0], ['Atlantic Ocean', 36, -66, 0],
-  ['Great Basin', 40.0, -117.5, 1], ['Desert Southwest', 33.8, -112.2, 1], ['Great Plains', 41.2, -99.5, 1]];
-// [name, lat, lon, tier]: tier 0 is always shown, tier 1 once zoomed in on the Rockies
-const RANGES = [['Cascades', 45.9, -121.6, 0], ['Sierra Nevada', 37.6, -119.1, 0], ['Northern Rockies', 47.6, -115.6, 0], ['Coast Mountains', 53.2, -127.3, 0], ['Wasatch', 40.6, -111.6, 1], ['Uinta Mts', 40.85, -110.2, 1],
-  ['Medicine Bow', 41.2, -106.3, 1], ['Park Range', 40.62, -106.78, 1], ['Front Range', 39.45, -105.35, 1], ['Gore Range', 39.78, -106.24, 1], ['Sawatch Range', 38.95, -106.3, 1], ['Elk Mountains', 39.05, -107.05, 1], ['San Juan Mts', 37.85, -107.5, 1], ['Sangre de Cristo', 37.75, -105.5, 1]];
 const RESORT_SIDE = { 'winter-park': 'right', eldora: 'right', copper: 'left', 'arapahoe-basin': 'right', loveland: 'top', vail: 'left', breckenridge: 'bottom', keystone: 'bottom', aspen: 'left', 'crested-butte': 'right', steamboat: 'right' };
 const KEY_RESORTS = ['vail', 'winter-park', 'steamboat', 'aspen'];
 // sel is the visitor's chosen resorts (set when the page loads): the synoptic fields are coarse (0.5 degrees), so it never frames tighter than about 4 degrees
@@ -345,8 +340,6 @@ async function addReference(map) {
       L.marker(c, { interactive: false, icon: labelIcon(`geo-state${['Nebraska', 'Kansas', 'Oklahoma'].includes(name) ? ' t2' : c[1] > -95 ? ' t1' : ''}`, `<span class="s">${ABBR[name]}</span><span class="l">${name === 'Yukon Territory' ? 'Yukon' : name}</span>`, 140, 16) }).addTo(map);
     }
   }
-  for (const [name, lat, lon, tier] of REGIONS) L.marker([lat, lon], { interactive: false, icon: labelIcon(`geo-label t${tier}`, name, 140, 16) }).addTo(map);
-  for (const [name, lat, lon, tier] of RANGES) L.marker([lat, lon], { interactive: false, icon: labelIcon(`geo-range t${tier}`, name, 110, 14) }).addTo(map);
   for (const r of PT.meta.resorts.filter((x) => inScope(x.id))) {
     const side = RESORT_SIDE[r.id] || 'right', key = KEY_RESORTS.includes(r.id);
     L.marker([r.lat, r.lon], { interactive: false, icon: L.divIcon({ className: `rz side-${side}${key ? ' key' : ''}`, html: `<i></i><span>${r.name}</span>`, iconSize: [0, 0] }) }).addTo(map);
@@ -377,8 +370,7 @@ function buildMap(host) {
   PT.trackLayer = null;
   const map = PT.map = L.map(host, { zoomSnap: 0.1, minZoom: 2.5, maxZoom: 8, maxBounds: bounds.pad(0.05), zoomControl: false, attributionControl: true });
   L.control.zoom({ position: 'topright' }).addTo(map);
-  const esri = (kind, o) => L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${kind}/MapServer/tile/{z}/{y}/{x}`, { maxZoom: 8, ...o });
-  esri('World_Light_Gray_Base', { attribution: 'Tiles &copy; Esri', className: 'pat-tiles' }).addTo(map);
+  baseTiles(map, { relief: true, maxNativeZoom: 8, maxZoom: 8 });
   PT.fit = (kind) => map.fitBounds(EXTENTS[kind] ? L.latLngBounds(EXTENTS[kind]) : bounds, { padding: [2, 2], animate: false });
   PT.fit(PT.extent);
   PT.fullBounds = bounds.pad(0.05); PT.hiBounds = L.latLngBounds([HI.lat_min, HI.lon_min], [HI.lat_max, HI.lon_max]);

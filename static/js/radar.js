@@ -38,14 +38,9 @@ function radarBuild(m) {
       h('button', { class: 'btn', id: 'r-now', type: 'button' }, 'Now')));
   clear($('#body')).append(wrap);
   rmap = L.map('radar-map', { zoomSnap: 0.25, maxBounds: L.latLngBounds(m.bounds).pad(0.1) });
-  // the same background as the Pattern page: light gray Esri base with state borders drawn over the radar
-  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 8, maxZoom: 10, attribution: 'Tiles &copy; Esri' }).addTo(rmap);
-  rmap.createPane('geo'); rmap.getPane('geo').style.zIndex = 402; rmap.getPane('geo').style.pointerEvents = 'none';
-  for (const f of ['states.json', 'provinces.json', 'mexico.json']) {
-    fetch(`/static/vendor/geo/${f}`).then((r) => r.json()).then((gj) => {
-      for (const st of [{ color: cssVar('--halo'), weight: 4.2, opacity: 0.55 }, { color: cssVar('--geo'), weight: 1.4, opacity: 0.85 }]) L.geoJSON(gj, { pane: 'geo', interactive: false, style: { fill: false, ...st } }).addTo(rmap);
-    }).catch(() => {});
-  }
+  // the same quiet base as the other map pages: light gray with faint terrain shading, state lines drawn over the radar
+  baseTiles(rmap, { relief: true, maxNativeZoom: 8, maxZoom: 10 });
+  stateBorders(rmap);
   siteLayer = L.layerGroup().addTo(rmap);
   radarScope(false);
   overlay = L.imageOverlay(m.frames[m.now_index].url, m.bounds, { opacity: 0.8, interactive: false }).addTo(rmap);

@@ -52,7 +52,7 @@ async function terrainIds() {
 // one count per day, one series, bars from zero (trails and lifts differ ~8x, so each gets its own chart, never two y-scales)
 function drawOpenByDay(host, days, kind, label) {
   const N = days.length, W = Math.max(260, host.clientWidth), IH2 = 140, mr = 8, iw = W - ML - mr, bw = iw / N;
-  const ymax = niceMax(Math.max(1, ...days.map((d) => d[kind][0])) * 1.1), total = days[N - 1][kind][1];   // scaled to what was open: early season is a few runs of ~170
+  const ymax = niceMax(Math.max(1, ...days.map((d) => d[kind][0])) * 1.1), total = ([...days].reverse().find((d) => d[kind][1]) || { [kind]: [0, 0] })[kind][1];   // a day with only night polls has no lift count: take the newest day that has one; scaled to what was open: early season is a few runs of ~170
   const y = (v) => MT + IH2 - (v / ymax) * IH2;
   const svg = s('svg', { viewBox: `0 0 ${W} ${MT + IH2 + 22}`, role: 'img', 'aria-label': `${label} by day` });
   yGrid(svg, ML, iw, y, ticksFor(ymax, 3), (v) => String(Math.round(v)));
@@ -66,7 +66,7 @@ function drawOpenByDay(host, days, kind, label) {
   const hit = s('rect', { x: ML, y: MT, width: iw, height: IH2, fill: 'transparent' });
   hit.addEventListener('pointermove', (e) => {
     const bb = svg.getBoundingClientRect(), i = Math.max(0, Math.min(N - 1, Math.floor((((e.clientX - bb.left) / bb.width) * W - ML) / bw))), d = days[i];
-    showTip(e.clientX, e.clientY, wdMd(d.day), [[label, `${d[kind][0]} of ${d[kind][1]}`], ['Status checks', String(d.polls)]]);
+    showTip(e.clientX, e.clientY, wdMd(d.day), [[label, d[kind][1] ? `${d[kind][0]} of ${d[kind][1]}` : 'no daytime check'], ['Status checks', String(d.polls)]]);
   });
   hit.addEventListener('pointerleave', hideTip);
   svg.append(hit);
@@ -96,7 +96,52 @@ async function drawTerrainTab(host, name) {
       : h('p', { class: 'small muted' }, 'Shown once two days have been stored.'),
     h('details', { class: 'small', style: 'margin-top:12px' }, h('summary', {}, 'Table'),
       h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Day'), h('th', {}, 'Runs open'), h('th', {}, 'Lifts open'), h('th', {}, 'Status checks'))),
-        h('tbody', {}, ...hist.days.slice().reverse().map((d) => h('tr', {}, h('td', {}, wdMd(d.day)), h('td', {}, `${d.trail[0]} of ${d.trail[1]}`), h('td', {}, `${d.lift[0]} of ${d.lift[1]}`), h('td', {}, String(d.polls)))))))));
+        h('tbody', {}, ...hist.days.slice().reverse().map((d) => h('tr', {}, h('td', {}, wdMd(d.day)), h('td', {}, `${d.trail[0]} of ${d.trail[1]}`), h('td', {}, d.lift[1] ? `${d.lift[0]} of ${d.lift[1]}` : '–'), h('td', {}, String(d.polls)))))))));
+}
+
+// ---------- resort switcher: the title is a button that opens the list of resorts, so you can jump straight to another one ----------
+let RSW_OFF = null;                                        // removes the last switcher's document listeners (the page re-renders often)
+function resortSwitcher(h1, pool) {
+  const tab = getParam('tab'), href = (id) => `/resort/${id}${tab ? '?tab=' + encodeURIComponent(tab) : ''}`, stateOf = (r) => r.state || 'CO';
+  const btn = h('button', { type: 'button', class: 'rsw-btn', 'aria-expanded': 'false', 'aria-controls': 'rsw-pop', 'aria-label': `${h1.textContent}: choose another resort` }, h1.textContent);
+  const find = h('input', { type: 'search', class: 'rsw-find', placeholder: 'Find a resort', 'aria-label': 'Find a resort', autocomplete: 'off' });
+  const body = h('div');
+  const pop = h('div', { class: 'rsw-pop', id: 'rsw-pop', hidden: true }, find, body);
+  let medians = null;
+  const draw = () => {
+    const q = find.value.trim().toLowerCase(), list = pool.filter((r) => !q || r.name.toLowerCase().includes(q));
+    clear(body);
+    if (!list.length) { body.append(h('div', { class: 'rsw-none' }, 'No resort matches')); return; }
+    for (const st of Object.keys(STATE_NAME).filter((k) => list.some((r) => stateOf(r) === k))) {
+      body.append(h('div', { class: 'rsw-grp' }, STATE_NAME[st]));
+      for (const r of list.filter((x) => stateOf(x) === st).sort((a, b) => a.name.localeCompare(b.name))) {
+        body.append(h('a', { class: 'rsw-item', href: href(r.id), 'aria-current': r.id === RID ? 'true' : false }, r.name, medians && medians[r.id] != null ? h('small', {}, `${inch(medians[r.id])} median`) : null));
+      }
+    }
+  };
+  const close = () => { pop.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+  const open = () => {
+    pop.hidden = false; btn.setAttribute('aria-expanded', 'true'); find.value = ''; draw();
+    const cur = pop.querySelector('[aria-current="true"]'); if (cur) cur.scrollIntoView({ block: 'center' });
+    if (!matchMedia('(pointer: coarse)').matches) find.focus();
+    if (!medians) api('/api/outlook', P()).then((o) => { medians = Object.fromEntries(Object.entries(o.resorts).map(([id, v]) => [id, v.total.p50])); if (!pop.hidden) draw(); }).catch(() => {});
+  };
+  btn.addEventListener('click', () => (pop.hidden ? open() : close()));
+  find.addEventListener('input', draw);
+  pop.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const items = [find, ...pop.querySelectorAll('.rsw-item')], i = items.indexOf(document.activeElement), n = items[Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
+    if (n) { n.focus(); e.preventDefault(); }
+  });
+  const away = (e) => { if (!pop.hidden && !wrap.contains(e.target)) close(); };
+  const esc = (e) => { if (e.key === 'Escape' && !pop.hidden) { close(); btn.focus(); } };
+  if (RSW_OFF) RSW_OFF();
+  document.addEventListener('click', away); document.addEventListener('keydown', esc);
+  RSW_OFF = () => { document.removeEventListener('click', away); document.removeEventListener('keydown', esc); };
+  h1.replaceChildren(btn);
+  const wrap = h('div', { class: 'rsw' });
+  h1.replaceWith(wrap);
+  wrap.append(h1, pop);
 }
 
 start({
@@ -117,6 +162,7 @@ start({
     setTitle(r.name, `${LEVEL_LABEL[S.level]} ${ft.toLocaleString()} ft`);
     const t = $('#ttl');
     t.prepend(h('a', { class: 'btn', href: '/resorts', 'aria-label': 'All resorts' }, icon('left'), 'Resorts'));
+    resortSwitcher(t.querySelector('h1'), pool);
     t.append(ids.length < 2 ? null : h('span', { class: 'pager' }, h('a', { class: 'btn icon', href: `/resort/${prev.id}`, 'aria-label': `Previous: ${prev.name}` }, icon('left')), h('a', { class: 'btn icon', href: `/resort/${next.id}`, 'aria-label': `Next: ${next.name}` }, icon('right'))));
     const body = clear($('#body'));
     const d50 = ch.available && ch.delta ? ch.delta.p50 : null;
@@ -152,5 +198,4 @@ start({
     else await drawChanges(host, r.name);
   },
 });
-let rz = null;
-addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (PAGE && PAGE.ready) render(); }, 200); });
+onWidthChange(() => { if (PAGE && PAGE.ready) render(); });

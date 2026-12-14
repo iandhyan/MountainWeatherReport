@@ -1,8 +1,7 @@
 'use strict';
-/* Outlook: snowfall accumulating half day by half day over a USGS topographic basemap (left) and the resort ranking (right). */
+/* Outlook: snowfall accumulating half day by half day over a plain light gray base (left) and the resort ranking (right). */
 
 const resortHref = (id) => `/resort/${id}`;
-const TOPO = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}';
 let omap = null, omapView = null;
 const ANIM = { j: -1, playing: false, timer: null };    // -1 = not chosen yet: the map rests on the last step. Position survives a metric or settings change.
 const STEP_MS = 650;
@@ -13,12 +12,13 @@ function metricLabel() {
 }
 
 // Weather-map color bands: a fixed set of break points, one color per band, nothing drawn below the first.
-const BANDS_IN = [0.1, 1, 2, 4, 6, 8, 12, 16, 20, 24, 30, 36, 48];
-const BANDS_P = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+const BANDS_IN = [0.1, 1, 2, 4, 6, 8, 12, 18, 24];
+const BANDS_P = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
 const bandsFor = () => (isProb() ? BANDS_P : BANDS_IN);
 const bandOf = (v, edges) => { let k = -1; for (let i = 0; i < edges.length; i++) if (v >= edges[i]) k = i; return k; };
-// Forecast-map convention: clear, then green, blue, purple, red as totals climb. Thirteen steps; the percentage view samples them.
-const WEATHER = ['#d9f2d3', '#b5e5ad', '#7fd37a', '#3cbd57', '#20b2a0', '#1ea0d6', '#2b7bd9', '#3c4fd0', '#6b3fc8', '#a233b8', '#d1308f', '#e5262e', '#a80f1d'];
+// The snow-forecast convention (NWS, Pivotal): light blue, blue, violet, magenta, pink as totals climb. One color per band in both views.
+// Tuned for the dark base: the first band is a clear sky blue (not near-white) and every step stays distinct from the gray.
+const WEATHER = ['#8ec9f0', '#5fb0ee', '#3c93e8', '#3a6fe0', '#5a52da', '#8a48d0', '#b845bf', '#e0489f', '#ff7fb0'];
 const bandRgb = (k, n) => hexToRgb(WEATHER[n >= WEATHER.length ? k : Math.round((k * (WEATHER.length - 1)) / Math.max(1, n - 1))]);
 const edgeLabel = (e) => (isProb() ? `${Math.round(e * 100)}%` : String(e));
 function bandText(v) {
@@ -62,8 +62,7 @@ function heatDataUrl(g, values, alphaIn, edges) {
     for (let c = 0; c < OW; c++) {
       const i = r * OW + c, k = kArr[i];
       if (k < 0) continue;
-      const o = i * 4, line = (c + 1 < OW && kArr[i + 1] >= 0 && kArr[i + 1] !== k) || (r + 1 < OH && kArr[i + OW] >= 0 && kArr[i + OW] !== k);
-      const rgb = line ? colors[k].map((x) => x * 0.55) : colors[k];
+      const o = i * 4, rgb = colors[k];
       img.data[o] = rgb[0]; img.data[o + 1] = rgb[1]; img.data[o + 2] = rgb[2]; img.data[o + 3] = Math.round(aArr[i] * 255);
     }
   }
@@ -100,14 +99,15 @@ function drawMap(host, frs) {
   if (omap) { try { omap.remove(); } catch { /* already detached */ } omap = null; }
   omap = L.map(host, { zoomSnap: 0.25, minZoom: layers.length > 1 ? 4 : 5, maxZoom: 12, maxBounds: bounds.pad(0.4), attributionControl: true, zoomControl: false });
   L.control.zoom({ position: 'topright' }).addTo(omap);
-  L.tileLayer(TOPO, { maxZoom: 14, attribution: 'USGS The National Map', className: 'topo-tiles' }).addTo(omap);
+  baseTiles(omap, { relief: true, maxNativeZoom: 10, maxZoom: 12 });
+  stateBorders(omap);
   if (omapView) omap.setView(omapView.c, omapView.z); else omap.fitBounds(pointsBounds(), { padding: [6, 6] });
   L.control.scale({ metric: true, imperial: false, position: 'bottomleft' }).addTo(omap);
 
   // frames are painted when first needed and kept
   const valuesAt = (l, j) => { if (!l.vals.has(j)) l.vals.set(j, l.packed.frame(j)); return l.vals.get(j); };
   const urlAt = (l, j) => { if (!l.urls.has(j)) l.urls.set(j, heatDataUrl(l.g, valuesAt(l, j), l.packed.alpha, edges)); return l.urls.get(j); };
-  for (const l of layers) l.overlay = L.imageOverlay(urlAt(l, ANIM.j), l.bounds, { opacity: 0.86, interactive: false }).addTo(omap);
+  for (const l of layers) l.overlay = L.imageOverlay(urlAt(l, ANIM.j), l.bounds, { opacity: 0.82, interactive: false }).addTo(omap);
 
   // readout (top left): the day and AM / PM the map is accumulated through
   const tkDay = h('span', { class: 'tk-day' }), tkHalf = h('span', { class: 'tk-half' });
@@ -222,12 +222,17 @@ function drawRank(host, outlook) {
   }
 }
 
-// The server's headline names the best of every resort; this one names the best of the chosen ones.
-function scopedHeadline(outlook) {
+// The page's first thing: the chosen resort with the most snow in the window, as one big number.
+function heroEl(outlook) {
   const rs = Object.entries(outlook.resorts).filter(([id]) => inScope(id));
   if (!rs.length) return null;
   const [id, r] = rs.reduce((a, b) => ((b[1].total.p50 || 0) > (a[1].total.p50 || 0) ? b : a)), [d1, d2] = outlook.window, span = d1 === d2 ? mdShort(d1) : `${mdShort(d1)} to ${mdShort(d2)}`;
-  return `${rs.length > 1 ? 'Highest median' : 'Median'}: ${resortName(id)}, ${f1(r.total.p50)}″ over ${span} (10–90%: ${f1(r.total.p10)} to ${f1(r.total.p90)}″)`;
+  return h('a', { class: 'hero', href: resortHref(id), 'aria-label': `${rs.length > 1 ? 'Highest median' : 'Median'}: ${resortName(id)}, ${f1(r.total.p50)} inches over ${span}` },
+    h('span', { class: 'hero-v' }, f1(r.total.p50), h('i', {}, '″')),
+    h('span', { class: 'hero-t' },
+      h('span', { class: 'hero-k' }, `${rs.length > 1 ? 'Most snow in the window' : 'Median snowfall'}, ${span}`),
+      h('span', { class: 'hero-n' }, resortName(id)),
+      h('span', { class: 'hero-r' }, `10–90% range ${f1(r.total.p10)} to ${f1(r.total.p90)}″`)));
 }
 
 start({
@@ -241,8 +246,9 @@ start({
     const [outlook, ...got] = await Promise.all([api('/api/outlook', p), ...areas.map((region) => api('/api/frames', { ...p, metric: S.metric, region }).catch((e) => { if (/HTTP 404/.test(e.message)) return null; throw e; }))]);
     const frames = got.filter(Boolean);
     if (stale(my)) return;
-    setTitle('Outlook', scopedHeadline(outlook));
+    setTitle('Outlook');
     const body = clear($('#body'));
+    body.append(...[heroEl(outlook)].filter(Boolean));
     const mapHost = h('div', { class: 'map', id: 'map', role: 'img', 'aria-label': 'Animated map of accumulated forecast snowfall around the Rockies resorts' });
     const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Map metric' }, ...[['median', 'Median'], ['mean', 'Mean'], ['p_total_ge', `P(≥ ${S.TT}${IN})`]].map(([v, t]) =>
       h('button', { type: 'button', 'aria-pressed': String(S.metric === v), onclick: () => { S.metric = v; changed(); } }, t)));
@@ -254,5 +260,4 @@ start({
     else mapHost.replaceWith(h('p', { class: 'small muted' }, 'No map yet: the forecast for these resorts has not been stored.'));
   },
 });
-let rz = null;
-addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (PAGE && PAGE.ready) render(); }, 200); });
+onWidthChange(() => { if (PAGE && PAGE.ready) render(); });

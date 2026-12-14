@@ -20,7 +20,7 @@ start({
       return;
     }
     const rows = Object.entries(dod.by_loc).filter(([id]) => inScope(id)).sort((a, b) => b[1].delta.p50 - a[1].delta.p50);
-    const tbl = h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Resort'), h('th', {}, 'Now'), h('th', {}, '24 h earlier'), h('th', {}, 'Change'), h('th', {}, `P(≥ ${S.TT}${IN})`), h('th', {}, 'Median by run'))));
+    const tbl = h('table', { class: 'changes' }, h('thead', {}, h('tr', {}, h('th', {}, 'Resort'), h('th', {}, 'Now'), h('th', {}, '24 h earlier'), h('th', {}, 'Change'), h('th', {}, `P(≥ ${S.TT}${IN})`), h('th', {}, 'Median by run'))));
     const tb = h('tbody');
     for (const [id, c] of rows) {
       const sp = data.spark[id] || [];

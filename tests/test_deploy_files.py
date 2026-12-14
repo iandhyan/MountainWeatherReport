@@ -111,7 +111,7 @@ def test_compose_runs_the_full_target_with_persistent_volumes():
 
 # ---------- self-hosted assets ----------
 PAGES = sorted((ROOT / "static" / "pages").glob("*.html"))
-TILE_HOSTS = ("server.arcgisonline.com", "basemap.nationalmap.gov")
+TILE_HOSTS = ("server.arcgisonline.com",)
 
 
 def test_no_page_asks_google_for_fonts_and_every_page_loads_the_local_ones():
@@ -120,7 +120,7 @@ def test_no_page_asks_google_for_fonts_and_every_page_loads_the_local_ones():
         t = p.read_text(encoding="utf-8")
         assert "fonts.googleapis.com" not in t and "fonts.gstatic.com" not in t, p.name
         assert '<link rel="stylesheet" href="/static/css/fonts.css">' in t, p.name
-        assert t.count('rel="preload"') == 2 and "archivo-latin.woff2" in t and "archivo-narrow-latin.woff2" in t
+        assert t.count('rel="preload"') == 2 and "sourceserif-latin.woff2" in t and "publicsans-latin.woff2" in t
 
 
 def test_font_css_points_at_real_woff2_files_and_the_license_ships_with_them():
@@ -131,9 +131,10 @@ def test_font_css_points_at_real_woff2_files_and_the_license_ships_with_them():
         data = (ROOT / "static" / u).read_bytes()
         assert data[:4] == b"wOF2" and 5_000 < len(data) < 80_000, u
     assert css.count("@font-face") == 4 and css.count("font-display: swap") == 4
-    assert "Archivo Narrow" in css and "Open Font License" in css
+    assert "Source Serif 4" in css and "Public Sans" in css and "Open Font License" in css
     lic = read("static", "vendor", "fonts", "OFL.txt")
-    assert "SIL OPEN FONT LICENSE Version 1.1" in lic and "Archivo Project Authors" in lic
+    assert "SIL OPEN FONT LICENSE Version 1.1" in lic
+    assert "Source Serif Project Authors" in lic and "Public Sans Project Authors" in lic
 
 
 def test_the_only_outside_hosts_the_front_end_contacts_are_the_map_tile_servers():
@@ -145,13 +146,24 @@ def test_the_only_outside_hosts_the_front_end_contacts_are_the_map_tile_servers(
     assert hosts - {"www.w3.org"} <= set(TILE_HOSTS), hosts
 
 
-def test_the_map_pages_credit_their_tile_providers():
-    assert "USGS The National Map" in read("static", "js", "outlook.js")
-    for f in ("pattern.js", "radar.js"):
-        assert "Tiles &copy; Esri" in read("static", "js", f)
+def test_the_map_pages_share_one_credited_base_map():
+    assert "Tiles &copy; Esri" in read("static", "js", "shell.js")                   # the one place a base layer is built
+    for f in ("outlook.js", "pattern.js", "radar.js"):
+        src = read("static", "js", f)
+        assert "baseTiles(" in src, f                                                # no page builds its own tile layer
+        assert "tileLayer(" not in src and "nationalmap.gov" not in src, f
+
+
+def test_the_outlook_snow_palette_has_one_color_per_band_in_both_views():
+    src = read("static", "js", "outlook.js")
+    n_in = len(re.search(r"BANDS_IN = \[([^\]]*)\]", src).group(1).split(","))
+    n_p = len(re.search(r"BANDS_P = \[([^\]]*)\]", src).group(1).split(","))
+    colors = re.search(r"WEATHER = \[([^\]]*)\]", src).group(1).split(",")
+    assert n_in == n_p == len(colors) == 9
+    assert all(re.fullmatch(r"\s*'#[0-9a-f]{6}'\s*", c) for c in colors)
 
 
 def test_woff2_is_served_with_the_right_type_on_every_platform():
     import mimetypes
     import app                                                           # noqa: F401  (registers the type on import)
-    assert mimetypes.guess_type("archivo-latin.woff2")[0] == "font/woff2"
+    assert mimetypes.guess_type("publicsans-latin.woff2")[0] == "font/woff2"

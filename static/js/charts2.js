@@ -71,13 +71,12 @@ function drawModels(host, data) {
   const groups = (data.groups || []).map((g) => ({ name: g.label, short: g.label, members: g.members, total: g.total, p_total_ge: g.p_total_ge, init_utc: null, group: true, note: g.models.join(' + ') }));
   const rows = [...data.models, ...groups, { name: 'All models', short: 'All', members: data.all.members, total: data.all.total, p_total_ge: data.all.p_total_ge, init_utc: null, all: true }];
   const max = niceMax(Math.max(...rows.map((r) => r.total.p90 || 0)));
-  const cols = 'grid-template-columns:minmax(110px,1.2fr) minmax(90px,2fr) 56px 58px 96px';
-  clear(host).append(h('div', { class: 'rank-head', style: cols }, h('span', {}, 'Model'), h('span', {}, '10–90% range'), h('span', {}, 'Median'), h('span', {}, `≥${S.TT}${IN}`), h('span', {}, 'Run')));
+  clear(host).append(h('div', { class: 'rank-head models' }, h('span', {}, 'Model'), h('span', {}, '10–90% range'), h('span', {}, 'Median'), h('span', {}, `≥${S.TT}${IN}`), h('span', {}, 'Run')));
   for (const r of rows) {
     const t = r.total, none = t.p50 == null, L = ((t.p10 || 0) / max) * 100, W = (((t.p90 || 0) - (t.p10 || 0)) / max) * 100, M = ((t.p50 || 0) / max) * 100;
     const tag = r.ai ? 'AI' : '';
     host.append(h('div', {
-      class: 'rank-row', style: cols + (r.all || r.group ? ';background:var(--band)' : ''),
+      class: 'rank-row models', style: r.all || r.group ? 'background:var(--band)' : '',
       onpointermove: (e) => showTip(e.clientX, e.clientY, r.name, none ? [['Window', `Data ends after day ${r.covers_days || 0}`]] : [['Median', inch(t.p50)], ['Mean', inch(t.mean)], ['10–90% range', `${f1(t.p10)} to ${inch(t.p90)}`], [`P(total ≥ ${S.TT}${IN})`, pct(r.p_total_ge)], ['Members', String(r.members)]]),
       onpointerleave: hideTip,
     },

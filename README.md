@@ -95,8 +95,8 @@ All data is free and needs no key, but each source has terms you should read bef
 - **Open-Meteo** ensemble API: free for non-commercial use within fair-use limits. A commercial site needs their paid plan. Set `SNOW_CONTACT`.
 - **NOAA** HRRR, GFS and GEFS on AWS Open Data, and the NOAA PSL climatology: public data.
 - **NRCS SNOTEL**: public data. The station assignment and daily fetch were checked against the live service in November 2026.
-- **Map tiles** (browser side): Esri and USGS The National Map, credited on every map; check their terms for heavy or commercial use.
-- **Archivo** and **Archivo Narrow** fonts (SIL Open Font License) and **Leaflet** (BSD-2) are bundled under `static/vendor`.
+- **Map tiles** (browser side): Esri, credited on every map; check their terms for heavy or commercial use.
+- **Source Serif 4** and **Public Sans** fonts (SIL Open Font License) and **Leaflet** (BSD-2) are bundled under `static/vendor`.
 
 ## Made for Colorado
 

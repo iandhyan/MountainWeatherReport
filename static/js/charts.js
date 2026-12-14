@@ -272,6 +272,7 @@ function sparkline(vals, w = 120, hh = 34, color = 'var(--amt)') {
   if (ok.length < 2) return svg;
   const max = Math.max(...ok, 0.1), n = v.length;
   const pts = v.map((x, i) => (x == null ? null : `${(i / (n - 1)) * (w - 4) + 2},${hh - 3 - (x / max) * (hh - 8)}`)).filter(Boolean);
+  svg.append(s('polygon', { points: `${pts.join(' ')} ${w - 2},${hh} 2,${hh}`, fill: color, opacity: 0.14, stroke: 'none' }));
   svg.append(s('polyline', { points: pts.join(' '), fill: 'none', stroke: color, 'stroke-width': 1.75, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' }));
   return svg;
 }
