@@ -1,0 +1,13 @@
+{
+ "_note": "Telluride Ski Resort (Epic Pass partner). Status is read from the lift table and run list on Telluride's own snow-report page (app/terrain_feeds/telluride_status.py). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [
+  37.895,
+  -107.88,
+  37.955,
+  -107.77
+ ],
+ "feed": {
+  "kind": "telluride_status",
+  "url": "https://tellurideskiresort.com/snow-report/"
+ }
+}

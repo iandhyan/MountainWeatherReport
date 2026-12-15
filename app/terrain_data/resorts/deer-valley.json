@@ -1,0 +1,13 @@
+{
+ "_note": "Deer Valley Resort (Alterra), including Deer Valley East Village / Jordanelle. Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [
+  40.59,
+  -111.53,
+  40.68,
+  -111.38
+ ],
+ "feed": {
+  "kind": "mtnpowder",
+  "path": "deer-valley"
+ }
+}

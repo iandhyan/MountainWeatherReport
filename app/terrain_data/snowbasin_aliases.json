@@ -1,0 +1,17 @@
+{
+ "_note": "resort-feed name -> OpenStreetMap name. Only clear cases: lifts OSM names in full (Quad, Express Gondola), and Lower/Mid/Upper sections of runs OSM draws as one line.",
+ "Needles Gondola": "Needles Express Gondola",
+ "Strawberry Gondola": "Strawberry Express Gondola",
+ "John Paul Express": "John Paul Express Quad",
+ "Littlecat Express": "Little Cat Express Quad",
+ "Wildcat Express": "Wildcat",
+ "25th St.": "25th Street",
+ "Upper Bear Springs": "Bear Springs",
+ "Lower Bear Springs": "Bear Springs",
+ "Lower Elk Ridge": "Elk Ridge",
+ "Mid Elk Ridge": "Elk Ridge",
+ "Upper Elk Ridge": "Elk Ridge",
+ "Mid Main Street": "Main Street",
+ "Upper Main Street": "Main Street",
+ "Lower Moose Mound": "Moose Mound"
+}

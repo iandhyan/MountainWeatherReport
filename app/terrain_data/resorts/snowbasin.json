@@ -1,0 +1,13 @@
+{
+ "_note": "Snowbasin Resort. Status is read from the tables on Snowbasin's own mountain-report page (app/terrain_feeds/snowbasin_status.py). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [
+  41.17,
+  -111.90,
+  41.26,
+  -111.82
+ ],
+ "feed": {
+  "kind": "snowbasin_status",
+  "url": "https://www.snowbasin.com/the-mountain/mountain-report/"
+ }
+}

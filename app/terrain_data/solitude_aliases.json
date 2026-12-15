@@ -1,0 +1,16 @@
+{
+ "_note": "resort-feed name -> OpenStreetMap name. Only clear cases: the feed lists Lower and Upper sections of runs that OSM draws as one line, and a terrain park OSM spells with a hyphen.",
+ "Grumble Lower": "Grumble",
+ "Grumble Upper": "Grumble",
+ "Inspiration Lower": "Inspiration",
+ "Inspiration Upper": "Inspiration",
+ "Rumble Lower": "Rumble",
+ "Rumble Upper": "Rumble",
+ "Serenity Lower": "Serenity/F.I.S.",
+ "Serenity Upper": "Serenity/F.I.S.",
+ "Stumble Lower": "Stumble",
+ "Stumble Upper": "Stumble",
+ "Sundancer Lower": "Sundancer",
+ "Sundancer Upper": "Sundancer",
+ "Upper Tude Dudes Terrain Park": "Tude-Dudes"
+}

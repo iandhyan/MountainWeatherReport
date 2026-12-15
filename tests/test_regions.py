@@ -124,8 +124,9 @@ def test_a_california_frame_is_drawn_on_the_california_grid_and_stays_inside_it(
 
 
 def test_the_rockies_grid_is_unchanged_by_the_regions():
+    # reaches Telluride (37.93 N) since it joined the resort list: lat_min 38.25 -> 37.65 and 230 -> 246 rows, the same ~3.7 km cells
     g = geo.idw_frames([(39.6, -106.3)], np.array([[1.0]]))
-    assert (g["nx"], g["ny"]) == (170, 230) and g["lon_min"] == -112.25 and g["lat_max"] == 45.85
+    assert (g["nx"], g["ny"]) == (170, 246) and g["lon_min"] == -112.25 and g["lat_max"] == 45.85 and g["lat_min"] == 37.65
 
 
 def test_california_resorts_look_up_snotel_stations_in_california(tmp_path):

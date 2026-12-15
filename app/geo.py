@@ -11,11 +11,11 @@ import numpy as np
 # One blend grid per area, because California is too far from the Rockies for one grid to cover both at this resolution.
 # Each reaches RADIUS_KM past its outermost resorts (tests/test_regions.py checks it). Cells are about 3.7 km in every grid.
 REGIONS = {
-    "rockies": {"lat_min": 38.25, "lat_max": 45.85, "lon_min": -112.25, "lon_max": -104.75},
+    "rockies": {"lat_min": 37.65, "lat_max": 45.85, "lon_min": -112.25, "lon_max": -104.75},
     "california": {"lat_min": 33.75, "lat_max": 39.75, "lon_min": -121.0, "lon_max": -116.25},
 }
 BOUNDS = REGIONS["rockies"]
-GRID = {"rockies": (170, 230), "california": (113, 180)}      # (nx, ny)
+GRID = {"rockies": (170, 246), "california": (113, 180)}      # (nx, ny)
 NX, NY = GRID["rockies"]
 SIGMA_KM = 12.0
 RADIUS_KM = 35.0

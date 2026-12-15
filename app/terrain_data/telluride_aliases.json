@@ -1,0 +1,8 @@
+{
+ "_note": "resort-feed name -> OpenStreetMap name. Only clear cases: a section or a lift-to-lift stretch of a run that OSM draws as one line. (The adapter already folds 'Name - Upper/Middle/Lower' into 'Name'.)",
+ "Lower Bail Out": "Bail Out",
+ "Mine Shaft (below Bail Out)": "Mine Shaft",
+ "Lower Ophir Loop": "Ophir Loop",
+ "See Forever (Lift 14 to Lift 6)": "See Forever",
+ "See Forever (Lift 6 to Lift 7)": "See Forever"
+}

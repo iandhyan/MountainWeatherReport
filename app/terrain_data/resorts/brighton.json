@@ -1,0 +1,17 @@
+{
+ "_note": "Brighton Resort. Status comes from the ReportPal feed Brighton's own conditions page loads (app/terrain_feeds/reportpal.py). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [
+  40.578,
+  -111.605,
+  40.612,
+  -111.56
+ ],
+ "feed": {
+  "kind": "reportpal",
+  "url": "https://www.brightonresort.com/api/reportpal",
+  "params": {
+   "resortName": "br",
+   "useReportPal": "true"
+  }
+ }
+}

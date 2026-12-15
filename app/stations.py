@@ -18,8 +18,8 @@ REGION_BY_RESORT = {
     "winter-park": "co-north", "eldora": "co-north", "steamboat": "co-north",
     "copper": "co-central", "arapahoe-basin": "co-central", "loveland": "co-central", "vail": "co-central",
     "breckenridge": "co-central", "keystone": "co-central", "aspen": "co-central",
-    "crested-butte": "co-south",
-    "jackson-hole": "wy", "alta": "ut", "deer-valley": "ut", "brighton": "ut", "big-sky": "mt",
+    "crested-butte": "co-south", "telluride": "co-south",
+    "jackson-hole": "wy", "alta": "ut", "deer-valley": "ut", "brighton": "ut", "snowbird": "ut", "solitude": "ut", "snowbasin": "ut", "big-sky": "mt",
     "palisades-tahoe": "ca", "northstar": "ca", "heavenly": "ca", "kirkwood": "ca", "mammoth": "ca", "big-bear": "ca",
 }
 REGION_NAMES = {"co-north": "Colorado north", "co-central": "Colorado central", "co-south": "Colorado south",

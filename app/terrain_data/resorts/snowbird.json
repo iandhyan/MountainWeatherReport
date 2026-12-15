@@ -1,0 +1,13 @@
+{
+ "_note": "Snowbird (POWDR-style site API, api.snowbird.com). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [
+  40.55,
+  -111.70,
+  40.61,
+  -111.62
+ ],
+ "feed": {
+  "kind": "powdr",
+  "api": "https://api.snowbird.com/api/v1"
+ }
+}

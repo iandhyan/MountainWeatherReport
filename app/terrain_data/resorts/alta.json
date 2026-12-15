@@ -1,0 +1,13 @@
+{
+ "_note": "Alta Ski Area. Status is read from the data embedded in Alta's own lift-and-terrain page (app/terrain_feeds/alta_status.py). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [
+  40.56,
+  -111.67,
+  40.61,
+  -111.60
+ ],
+ "feed": {
+  "kind": "alta_status",
+  "url": "https://www.alta.com/lift-terrain-status"
+ }
+}

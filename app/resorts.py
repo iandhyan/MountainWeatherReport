@@ -19,12 +19,16 @@ RESORTS = [
     {"id": "keystone", "name": "Keystone", "lat": 39.605, "lon": -105.943, "elev_m": 3292},
     {"id": "aspen", "name": "Aspen", "lat": 39.186, "lon": -106.818, "elev_m": 3018},
     {"id": "crested-butte", "name": "Crested Butte", "lat": 38.899, "lon": -106.965, "elev_m": 3292},
+    {"id": "telluride", "name": "Telluride", "lat": 37.934, "lon": -107.834, "elev_m": 3260},
     {"id": "steamboat", "name": "Steamboat", "lat": 40.457, "lon": -106.805, "elev_m": 2652},
     # Beyond Colorado. Coordinates, mid-mountain elevations and base / summit heights are approximate, from memory.
     {"id": "jackson-hole", "name": "Jackson Hole", "lat": 43.588, "lon": -110.828, "elev_m": 2560, "state": "WY"},
     {"id": "alta", "name": "Alta", "lat": 40.588, "lon": -111.639, "elev_m": 2896, "state": "UT"},
     {"id": "deer-valley", "name": "Deer Valley", "lat": 40.637, "lon": -111.478, "elev_m": 2438, "state": "UT"},
     {"id": "brighton", "name": "Brighton", "lat": 40.598, "lon": -111.583, "elev_m": 2926, "state": "UT"},
+    {"id": "snowbird", "name": "Snowbird", "lat": 40.581, "lon": -111.656, "elev_m": 2865, "state": "UT"},
+    {"id": "solitude", "name": "Solitude", "lat": 40.620, "lon": -111.592, "elev_m": 2800, "state": "UT"},
+    {"id": "snowbasin", "name": "Snowbasin", "lat": 41.216, "lon": -111.857, "elev_m": 2400, "state": "UT"},
     {"id": "big-sky", "name": "Big Sky", "lat": 45.286, "lon": -111.402, "elev_m": 2835, "state": "MT"},
     # California: Lake Tahoe, the eastern Sierra and the San Bernardino Mountains. Same caveat: coordinates, mid-mountain elevations and heights are approximate, from memory.
     {"id": "palisades-tahoe", "name": "Palisades Tahoe", "lat": 39.197, "lon": -120.236, "elev_m": 2350, "state": "CA"},
@@ -54,8 +58,8 @@ POINTS = [
 BASE_SUMMIT_FT = {
     "winter-park": (9000, 12060), "copper": (9712, 12313), "arapahoe-basin": (10780, 13050), "loveland": (10800, 13010),
     "eldora": (9200, 10600), "vail": (8120, 11570), "breckenridge": (9600, 12998), "keystone": (9280, 12408),
-    "aspen": (7945, 11212), "crested-butte": (9375, 12162), "steamboat": (6900, 10568),
-    "jackson-hole": (6311, 10450), "alta": (8530, 10550), "deer-valley": (6570, 9570), "brighton": (8755, 10500), "big-sky": (7500, 11166),
+    "aspen": (7945, 11212), "crested-butte": (9375, 12162), "telluride": (8725, 12570), "steamboat": (6900, 10568),
+    "jackson-hole": (6311, 10450), "alta": (8530, 10550), "deer-valley": (6570, 9570), "brighton": (8755, 10500), "snowbird": (7760, 11000), "solitude": (7988, 10488), "snowbasin": (6400, 9350), "big-sky": (7500, 11166),
     "palisades-tahoe": (6200, 9050), "northstar": (6330, 8610), "heavenly": (6540, 10067), "kirkwood": (7800, 9800),
     "mammoth": (8900, 11053), "big-bear": (6900, 8805),
 }

@@ -46,6 +46,13 @@ class Client:
 
     def get_json(self, url: str, params: dict | None, kind: str, label: str):
         """kind: 'meta' or 'forecast' (what the request log counts)."""
+        return self._get(url, params, kind, label).json()
+
+    def get_text(self, url: str, params: dict | None, kind: str, label: str) -> str:
+        """The same call for a page that is not JSON (a resort's own status page, whose data is embedded in its HTML)."""
+        return self._get(url, params, kind, label).text
+
+    def _get(self, url: str, params: dict | None, kind: str, label: str):
         if self.offline:
             raise FetchError("offline mode")
         if self.cooldown_s():
@@ -75,7 +82,7 @@ class Client:
                     except (KeyError, ValueError):
                         self.rl_remaining = None
                 self.archive.log(kind, label, 200)
-                return r.json()
+                return r
             if r.status_code == 429:
                 try:
                     retry = float(r.headers.get("Retry-After", 60))
