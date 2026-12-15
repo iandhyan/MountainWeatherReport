@@ -1,0 +1,146 @@
+{
+ "_note": "Feed rows that are one SECTION of a run the map draws under a single name. Each row lights exactly the map pieces listed: 'ways' are OpenStreetMap way ids (relief map), 'labels' are label ids in <id>_labels.json (published map). A run OSM draws as one line is first cut at the vertices in 'cuts' (scripts/build_terrain_geo.py --cuts-only <id>); its pieces are way id*10+1, 2, ... from the way's start, which runs downhill, so piece 1 is the Upper section. Boundaries are judgement: a junction or lift crossing near where the run splits (see each 'why'); move one by changing its vertex index. Found with scripts/section_audit.py.",
+ "Born Free - Upper": {
+  "ways": [
+   95401207
+  ]
+ },
+ "Born Free - Upper Middle": {
+  "ways": [
+   1564018111
+  ]
+ },
+ "Born Free - Lower Middle": {
+  "ways": [
+   95401574
+  ]
+ },
+ "Born Free - Lower": {
+  "ways": [
+   190601954,
+   95401573,
+   208190101
+  ]
+ },
+ "Columbine - Upper": {
+  "ways": [
+   1345259404
+  ]
+ },
+ "Columbine - Lower": {
+  "ways": [
+   1580260039
+  ]
+ },
+ "Cub's Way - Upper": {
+  "ways": [
+   190601955
+  ]
+ },
+ "Cub's Way - Lower": {
+  "ways": [
+   985196609,
+   1562631252,
+   1562631254
+  ]
+ },
+ "Gitalong Road - Upper": {
+  "ways": [
+   1562631227,
+   191548852,
+   1587073124
+  ]
+ },
+ "Gitalong Road - Middle": {
+  "ways": [
+   1562631256,
+   1587575119,
+   17047626
+  ]
+ },
+ "Gitalong Road - Lower": {
+  "ways": [
+   17042017
+  ]
+ },
+ "Ledges - Upper": {
+  "ways": [
+   190613827
+  ]
+ },
+ "Ledges - Lower": {
+  "ways": [
+   190613830
+  ]
+ },
+ "Riva Ridge - Upper": {
+  "ways": [
+   186005970
+  ]
+ },
+ "Riva Ridge - Middle": {
+  "ways": [
+   97563542
+  ]
+ },
+ "Riva Ridge - Lower": {
+  "ways": [
+   97563540
+  ]
+ },
+ "Lindsey's - Upper": {
+  "ways": [
+   1587575118
+  ]
+ },
+ "Lindsey's - Middle": {
+  "ways": [
+   1379219971
+  ]
+ },
+ "Lindsey's - Lower": {
+  "ways": [
+   1379219972
+  ]
+ },
+ "Lionshead Catwalk - Upper": {
+  "ways": [
+   1915941121
+  ]
+ },
+ "Lionshead Catwalk - Lower": {
+  "ways": [
+   1915941122
+  ]
+ },
+ "Flap Jack - Upper": {
+  "ways": [
+   3298756941
+  ]
+ },
+ "Flap Jack - Lower": {
+  "ways": [
+   3298756942
+  ]
+ },
+ "cuts": {
+  "137921997": {
+   "at": [
+    12
+   ],
+   "why": "Gitalong Road joins at 76% of this piece (Middle above, Lower below)"
+  },
+  "191594112": {
+   "at": [
+    12
+   ],
+   "why": "Vail Village Catwalk merges in, 60% of the way"
+  },
+  "329875694": {
+   "at": [
+    19
+   ],
+   "why": "Boomer, Sourdough and Tin Pants meet: the hub nearest halfway"
+  }
+ }
+}

@@ -1,0 +1,76 @@
+{
+ "_note": "Feed rows that are one SECTION of a run the map draws under a single name. Each row lights exactly the map pieces listed: 'ways' are OpenStreetMap way ids (relief map), 'labels' are label ids in <id>_labels.json (published map). A run OSM draws as one line is first cut at the vertices in 'cuts' (scripts/build_terrain_geo.py --cuts-only <id>); its pieces are way id*10+1, 2, ... from the way's start, which runs downhill, so piece 1 is the Upper section. Boundaries are judgement: a junction or lift crossing near where the run splits (see each 'why'); move one by changing its vertex index. Found with scripts/section_audit.py.",
+ "Carbenite (Upper)": {
+  "ways": [
+   13336111651
+  ]
+ },
+ "Carbenite (Lower)": {
+  "ways": [
+   13336111652
+  ]
+ },
+ "Homeward Bound (Upper)": {
+  "ways": [
+   2616117711
+  ]
+ },
+ "Homeward Bound (Mid)": {
+  "ways": [
+   2616117712
+  ]
+ },
+ "Homeward Bound (Lower)": {
+  "ways": [
+   2616117713
+  ]
+ },
+ "Northern Light (Upper)": {
+  "ways": [
+   13834735381
+  ]
+ },
+ "Northern Light (Lower)": {
+  "ways": [
+   13834735382
+  ]
+ },
+ "Ontario (Upper)": {
+  "ways": [
+   1079358014,
+   2616117671
+  ]
+ },
+ "Ontario (Lower)": {
+  "ways": [
+   2616117672
+  ]
+ },
+ "cuts": {
+  "1333611165": {
+   "at": [
+    15
+   ],
+   "why": "East Village Gondola II crosses, just past halfway"
+  },
+  "261611771": {
+   "at": [
+    70,
+    138
+   ],
+   "why": "Northern Light/Clipper junction about a third of the way, Sunset Glade about three quarters"
+  },
+  "1383473538": {
+   "at": [
+    9
+   ],
+   "why": "Golden Age joins, about 60% of the way"
+  },
+  "261611767": {
+   "at": [
+    42
+   ],
+   "why": "Clipper, Golden Age and Trump meet: the biggest junction before halfway (this piece is the lower 90% of Ontario)"
+  }
+ }
+}

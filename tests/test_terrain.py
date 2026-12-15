@@ -79,8 +79,8 @@ VW_ROWS = [item("Village Way - Bowl", "closed"), item("Village Way - Switchyard"
 
 
 def test_sections_of_one_run_each_light_their_own_pieces():
-    sec = {terrain.norm("Village Way - Bowl"): frozenset({10}), terrain.norm("Village Way - Switchyard"): frozenset({11}),
-           terrain.norm("Village Way - Mountain Road"): frozenset({12, 13})}
+    sec = {terrain.skey("Village Way - Bowl"): frozenset({10}), terrain.skey("Village Way - Switchyard"): frozenset({11}),
+           terrain.skey("Village Way - Mountain Road"): frozenset({12, 13})}
     v = terrain.build_view("x", VW_ROWS, VW_GEO, sections=sec)
     by = {f["id"]: f for f in v["features"]}
     assert [by[i]["status"] for i in (10, 11, 12, 13)] == ["closed", "scheduled", "open", "open"]
@@ -97,9 +97,93 @@ def test_without_sections_the_pieces_of_one_name_all_take_the_most_open_row():
 
 
 def test_a_section_row_the_feed_drops_leaves_its_pieces_unknown():
-    sec = {terrain.norm("Village Way - Bowl"): frozenset({10}), terrain.norm("Village Way - Tunnel"): frozenset({11})}
+    sec = {terrain.skey("Village Way - Bowl"): frozenset({10}), terrain.skey("Village Way - Tunnel"): frozenset({11})}
     v = terrain.build_view("x", [item("Village Way - Bowl", "open")], VW_GEO, sections=sec)
     assert {f["id"]: f["status"] for f in v["features"]}[11] == "unknown"
+
+
+def test_section_rows_whose_names_differ_only_in_a_parenthesis_stay_apart():
+    # norm() strips "(U)" / "(L)", so these two rows are one key there; sections key on the feed's own name
+    assert terrain.norm("Bouncer (U)") == terrain.norm("Bouncer (L)")
+    assert terrain.skey("Bouncer (U)") != terrain.skey("Bouncer (L)") and terrain.skey("  Bouncer   (U) ") == terrain.skey("bouncer (u)")
+    geo = {"type": "FeatureCollection", "features": [feat(1, "Bouncer"), feat(2, "Bouncer")]}
+    sec = {terrain.skey("Bouncer (U)"): frozenset({1}), terrain.skey("Bouncer (L)"): frozenset({2})}
+    v = terrain.build_view("x", [item("Bouncer (U)", "closed"), item("Bouncer (L)", "open")], geo, sections=sec)
+    assert {f["id"]: f["status"] for f in v["features"]} == {1: "closed", 2: "open"}
+    v = terrain.build_view("x", [item("Bouncer (U)", "closed"), item("Bouncer (L)", "open")], geo)
+    assert {f["id"]: f["status"] for f in v["features"]} == {1: "open", 2: "open"}     # without sections: the most open row wins
+
+
+def test_a_row_with_no_labels_listed_is_matched_by_name_on_the_published_map(tmp_path, monkeypatch):
+    # Copper prints "Bouncer" once for both sections: its rows have `ways` but no `labels`, so the label must not go blank
+    sec = terrain.load_sections("copper")
+    assert terrain.skey("Bouncer (U)") in sec["ways"] and terrain.skey("Bouncer (U)") not in sec["labels"]
+    a = Archive(tmp_path / "a.db")
+    terrain.store(a, "copper", [item("Bouncer (U)", "closed"), item("Bouncer (L)", "open")], now=1.0)
+    lab = terrain.label_view(a, "copper")
+    bouncer = [l["id"] for l in lab["labels"] if l["text"] == "Bouncer"]
+    assert bouncer and all({f["id"]: f["status"] for f in lab["features"]}[i] == "open" for i in bouncer)
+
+
+def _line(i, name, coords):
+    return {"type": "Feature", "properties": {"id": i, "name": name, "kind": "trail", "difficulty": "easy"},
+            "geometry": {"type": "LineString", "coordinates": coords}}
+
+
+def test_apply_cuts_splits_a_line_at_the_vertex_and_is_idempotent():
+    coords = [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0]]
+    geo = {"type": "FeatureCollection", "features": [_line(7, "Run", coords), _line(8, "Other", [[0, 1], [1, 1]])]}
+    cut = terrain.apply_cuts(geo, {"7": {"at": [2]}})
+    by = {f["properties"]["id"]: f for f in cut["features"]}
+    assert set(by) == {71, 72, 8} and by[8] == geo["features"][1]
+    assert by[71]["geometry"]["coordinates"] == coords[:3] and by[72]["geometry"]["coordinates"] == coords[2:]    # they share the cut vertex
+    assert by[71]["properties"]["name"] == "Run" and by[72]["properties"]["difficulty"] == "easy"
+    assert terrain.apply_cuts(cut, {"7": {"at": [2]}}) == cut                                                     # a second run changes nothing
+    three = {f["properties"]["id"] for f in terrain.apply_cuts(geo, {"7": {"at": [3, 1]}})["features"]}
+    assert three == {71, 72, 73, 8}
+    assert geo["features"][0]["geometry"]["coordinates"] == coords                                                # the input is not edited
+
+
+def test_apply_cuts_refuses_a_cut_at_an_end_or_an_id_that_is_taken():
+    geo = {"type": "FeatureCollection", "features": [_line(7, "Run", [[0, 0], [1, 0], [2, 0]])]}
+    for bad in ([0], [2], [5], []):
+        with pytest.raises(ValueError):
+            terrain.apply_cuts(geo, {"7": {"at": bad}})
+    clash = {"type": "FeatureCollection", "features": [_line(7, "Run", [[0, 0], [1, 0], [2, 0]]), _line(71, "Taken", [[5, 5], [6, 6]])]}
+    with pytest.raises(ValueError):
+        terrain.apply_cuts(clash, {"7": {"at": [1]}})
+
+
+def test_a_null_alias_keeps_a_row_from_matching_a_different_run_by_spelling():
+    geo = {"type": "FeatureCollection", "features": [feat(1, "East Face")]}
+    assert terrain.build_view("x", [item("West Face", "closed")], geo)["features"][0]["matched"] == "fuzzy"       # the mistake
+    v = terrain.build_view("x", [item("West Face", "closed")], geo, aliases={terrain.norm("West Face"): None})
+    assert v["features"][0]["status"] == "unknown" and v["unmatched"] == ["West Face"]
+    v = terrain.build_view("x", [item("East Face", "open")], geo, aliases={terrain.norm("East Face"): None})      # an exact name still wins
+    assert v["features"][0]["status"] == "open"
+
+
+def test_the_committed_geometry_already_holds_every_cut(rid=None):
+    for rid in terrain.RESORT_IDS:
+        geo = terrain.load_geo(rid)
+        assert terrain.apply_cuts(geo, terrain.load_cuts(rid)) == geo, f"{rid}: run scripts/build_terrain_geo.py --cuts-only {rid}"
+        ids = {f["properties"]["id"] for f in geo["features"]}
+        for way, cut in terrain.load_cuts(rid).items():
+            assert cut.get("why"), f"{rid}: say why way {way} is cut where it is"
+            assert {int(way) * 10 + k for k in range(1, len(cut["at"]) + 2)} <= ids and int(way) not in ids
+
+
+def test_a_cut_run_lights_each_part_from_its_own_row(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    terrain.store(a, "copper", [item("Andy's Encore (U)", "open"), item("Andy's Encore (L)", "closed"),
+                                item("Carefree (U)", "closed"), item("Carefree (L)", "open")], now=1.0)
+    v = terrain.view(a, "copper")
+    st = {f["id"]: f["status"] for f in v["features"]}
+    assert (st[871036171], st[871036172]) == ("open", "closed")
+    assert (st[888461649], st[268365919]) == ("closed", "open")                      # Carefree (L) is OSM's own "Lower Carefree" way
+    lab = terrain.label_view(a, "copper")
+    ls = {f["id"]: f["status"] for f in lab["features"]}
+    assert (ls[58], ls[96]) == ("open", "closed") and (ls[104], ls[121]) == ("closed", "open")
 
 
 def test_clean_items_drops_junk_and_defaults_unknown_status_to_closed():
@@ -613,8 +697,9 @@ def test_resort_settings_are_complete(rid):
 def test_winter_parks_village_way_sections_are_all_set_up():
     sec = terrain.load_sections("winter-park")
     rows = ["Bowl", "Switchyard", "Switchyard to Mountain Road", "Mountain Road", "Parkway Bypass", "Tunnel to Parkway"]
-    assert {terrain.norm(f"Village Way - {r}") for r in rows} == set(sec["ways"]) == set(sec["labels"])
-    assert all(sec["ways"][terrain.norm(f"Village Way - {r}")] and sec["labels"][terrain.norm(f"Village Way - {r}")] for r in rows)
+    vw = {terrain.skey(f"Village Way - {r}") for r in rows}
+    assert vw <= set(sec["ways"]) and vw <= set(sec["labels"])
+    assert all(sec["ways"][terrain.skey(f"Village Way - {r}")] and sec["labels"][terrain.skey(f"Village Way - {r}")] for r in rows)
     # and the sections no longer share one alias target, which would make the most open one win again
     assert terrain.norm("Village Way") not in terrain.load_aliases("winter-park").values()
 

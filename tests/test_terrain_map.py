@@ -43,7 +43,10 @@ def test_labels_file_is_well_formed(rid):
 def test_every_label_lights_up_when_the_feed_says_so(tmp_path, rid):
     labels = terrain.load_labels(rid)["labels"]
     a = Archive(tmp_path / "a.db")
-    terrain.store(a, rid, [item(l["text"], "open", l["kind"]) for l in labels], now=7.0)
+    # a section row ("March Hare Upper") lights the labels its sections file lists, so the feed needs those rows too
+    rows = [item(l["text"], "open", l["kind"]) for l in labels] + [
+        item(n, "open") for n, spec in terrain._sections_doc(rid).items() if not n.startswith("_") and n != "cuts" and spec.get("labels")]
+    terrain.store(a, rid, rows, now=7.0)
     v = terrain.label_view(a, rid)
     assert v["available"] is True and v["fetched"] == 7.0
     assert all(f["status"] == "open" and f["matched"] != "none" for f in v["features"])

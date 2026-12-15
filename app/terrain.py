@@ -78,31 +78,77 @@ def norm(name: str) -> str:
 
 @lru_cache(maxsize=8)
 def load_aliases(rid: str) -> dict[str, str]:
-    """feed name -> map name, both normalised. Missing file = no aliases."""
+    """feed name -> map name, both normalised. Missing file = no aliases. A target of null says the row is a different run that
+    the map does not draw: `build_view` then skips the fuzzy pass for it (so "West Face" cannot light "East Face") and lists it
+    as not on the map."""
     p = ALIAS_DIR / f"{rid}_aliases.json"
     if not p.exists():
         return {}
     raw = json.loads(p.read_text(encoding="utf-8"))
-    return {norm(k): norm(v) for k, v in raw.items() if not k.startswith("_")}
+    return {norm(k): (norm(v) if v else None) for k, v in raw.items() if not k.startswith("_")}
+
+
+def skey(name: str) -> str:
+    """A feed row's name for `sections`: lowercase with whitespace folded, and nothing else. NOT `norm`, which strips "(U)", "(L)",
+    "(Upper)" and "(Mid)" and so would make "Bouncer (U)" and "Bouncer (L)" one key."""
+    return " ".join(str(name or "").lower().split())
+
+
+@lru_cache(maxsize=8)
+def _sections_doc(rid: str) -> dict:
+    p = ALIAS_DIR / f"{rid}_sections.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
 
 
 @lru_cache(maxsize=8)
 def load_sections(rid: str) -> dict[str, dict[str, frozenset]]:
-    """{"ways": {feed name: map feature ids}, "labels": {...}}, feed names normalised. Missing file = no sections.
+    """{"ways": {feed name: map feature ids}, "labels": {...}}, feed names folded with `skey`. Missing file = no sections.
 
     For a feed row that is ONE SECTION of a run the map draws under a single name (Winter Park's "Village Way - Bowl",
     "Village Way - Switchyard" ...): name matching cannot tell the pieces apart, so the file lists which pieces each row lights.
-    `ways` are ids in the resort's geojson (relief map), `labels` are ids in its labels file (published map)."""
-    p = ALIAS_DIR / f"{rid}_sections.json"
+    `ways` are ids in the resort's geojson (relief map; a run OSM draws as one line is first cut into pieces, see `load_cuts`),
+    `labels` are ids in its labels file (published map)."""
     out: dict[str, dict[str, frozenset]] = {"ways": {}, "labels": {}}
-    if not p.exists():
-        return out
-    for name, spec in json.loads(p.read_text(encoding="utf-8")).items():
-        if name.startswith("_"):
+    for name, spec in _sections_doc(rid).items():
+        if name.startswith("_") or name == "cuts":
             continue
         for part in out:
-            out[part][norm(name)] = frozenset(spec.get(part, ()))
+            if spec.get(part):              # a row with no `labels` (one printed name for both sections) is matched by name there
+                out[part][skey(name)] = frozenset(spec[part])
     return out
+
+
+def load_cuts(rid: str) -> dict[str, dict]:
+    """{"<OSM way id>": {"at": [vertex index, ...], "why": "..."}}: the runs OSM draws as one line that the feed lists in
+    sections, and where the line is to be cut (a junction where the sections logically part)."""
+    return dict(_sections_doc(rid).get("cuts") or {})
+
+
+def apply_cuts(geo: dict, cuts: dict[str, dict]) -> dict:
+    """A copy of `geo` with each way named in `cuts` split at the given vertex indices into pieces that share the cut vertex.
+    A piece's id is way id * 10 + 1, 2, ... in the way's own direction (the sections file names them). Idempotent: a way
+    that is already cut (its id is gone and its pieces are there) is left alone. Raises if a piece id would collide with
+    another feature's id, or a vertex index is not inside the line."""
+    wanted = {int(k): v for k, v in cuts.items()}
+    have = {f["properties"]["id"] for f in geo.get("features", [])}
+    out = []
+    for f in geo.get("features", []):
+        wid = f["properties"]["id"]
+        if wid not in wanted:
+            out.append(f)
+            continue
+        coords = f["geometry"]["coordinates"]
+        at = sorted(set(wanted[wid]["at"]))
+        if f["geometry"]["type"] != "LineString" or not at or at[0] <= 0 or at[-1] >= len(coords) - 1:
+            raise ValueError(f"cut of way {wid}: vertices {at} are not inside a line of {len(coords)} vertices")
+        bounds = [0, *at, len(coords) - 1]
+        for k, (a, b) in enumerate(zip(bounds, bounds[1:]), 1):
+            pid = wid * 10 + k
+            if pid in have:
+                raise ValueError(f"cut of way {wid}: piece id {pid} is already a feature")
+            out.append({**f, "properties": {**f["properties"], "id": pid},
+                        "geometry": {"type": "LineString", "coordinates": coords[a:b + 1]}})
+    return {**geo, "features": out}
 
 
 @lru_cache(maxsize=8)
@@ -120,7 +166,7 @@ def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] |
     Returns {"features": [{"id", "status", "matched"}...], "unmatched": [item names], "counts": {...}}.
     A map feature with no status keeps status "unknown" (drawn faint); several map ways can share one name (a trail drawn
     in pieces) and all take that name's status.
-    `sections` (normalised feed name -> feature ids, see `load_sections`) takes a row to exactly those features, whatever
+    `sections` (feed name folded with `skey` -> feature ids, see `load_sections`) takes a row to exactly those features, whatever
     they are called: a run the feed lists in sections that the map draws as one name. Such a row never goes through
     name matching, so it is never "unmatched" and never merges with its sibling rows."""
     aliases = aliases or {}
@@ -128,13 +174,12 @@ def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] |
     by_key: dict[tuple[str, str], list[dict]] = {}
     claimed: dict = {}                               # feature id -> the section row that owns it
     for it in items:
-        key = norm(it["name"])
-        if key in sections:
-            for fid in sections[key]:
+        if skey(it["name"]) in sections:
+            for fid in sections[skey(it["name"])]:
                 if fid not in claimed or _rank(it["status"]) < _rank(claimed[fid]["status"]):
                     claimed[fid] = it
             continue
-        by_key.setdefault((it["kind"], key), []).append(it)
+        by_key.setdefault((it["kind"], norm(it["name"])), []).append(it)
 
     # map names per kind, for alias targets and the fuzzy pass
     feats = geo.get("features", [])
@@ -161,7 +206,8 @@ def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] |
             if close:
                 target, how = close[0], "alias"
             else:
-                close = difflib.get_close_matches(key, names[kind], n=1, cutoff=FUZZY_CUTOFF)
+                # a null alias says "a different run, not drawn": no guessing by spelling
+                close = [] if (key in aliases and aliases[key] is None) else difflib.get_close_matches(key, names[kind], n=1, cutoff=FUZZY_CUTOFF)
                 if close:
                     target, how = close[0], "fuzzy"
         if target is None:

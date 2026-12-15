@@ -1,0 +1,81 @@
+{
+ "_note": "Feed rows that are one SECTION of a run the map draws under a single name. Each row lights exactly the map pieces listed: 'ways' are OpenStreetMap way ids (relief map), 'labels' are label ids in <id>_labels.json (published map). A run OSM draws as one line is first cut at the vertices in 'cuts' (scripts/build_terrain_geo.py --cuts-only <id>); its pieces are way id*10+1, 2, ... from the way's start, which runs downhill, so piece 1 is the Upper section. Boundaries are judgement: a junction or lift crossing near where the run splits (see each 'why'); move one by changing its vertex index. Found with scripts/section_audit.py.",
+ "Andy's Encore (U)": {
+  "ways": [
+   871036171
+  ],
+  "labels": [
+   58
+  ]
+ },
+ "Andy's Encore (L)": {
+  "ways": [
+   871036172
+  ],
+  "labels": [
+   96
+  ]
+ },
+ "Bouncer (U)": {
+  "ways": [
+   1469776201
+  ]
+ },
+ "Bouncer (L)": {
+  "ways": [
+   1469776202
+  ]
+ },
+ "Roundabout (U)": {
+  "ways": [
+   1469916491
+  ],
+  "labels": [
+   76
+  ]
+ },
+ "Roundabout (L)": {
+  "ways": [
+   1469916492
+  ],
+  "labels": [
+   147
+  ]
+ },
+ "Carefree (U)": {
+  "ways": [
+   888461649
+  ],
+  "labels": [
+   104
+  ]
+ },
+ "Carefree (L)": {
+  "ways": [
+   268365919
+  ],
+  "labels": [
+   121
+  ]
+ },
+ "cuts": {
+  "87103617": {
+   "at": [
+    11
+   ],
+   "why": "West Encore branches off, halfway down"
+  },
+  "146977620": {
+   "at": [
+    22
+   ],
+   "why": "Skid Road crosses; the only junction on the run"
+  },
+  "146991649": {
+   "at": [
+    19
+   ],
+   "why": "the Lumberjack lift crosses, a little past halfway"
+  }
+ }
+}

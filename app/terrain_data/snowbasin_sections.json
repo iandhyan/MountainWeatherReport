@@ -1,0 +1,21 @@
+{
+ "_note": "Feed rows that are one SECTION of a run the map draws under a single name. Each row lights exactly the map pieces listed: 'ways' are OpenStreetMap way ids (relief map), 'labels' are label ids in <id>_labels.json (published map). A run OSM draws as one line is first cut at the vertices in 'cuts' (scripts/build_terrain_geo.py --cuts-only <id>); its pieces are way id*10+1, 2, ... from the way's start, which runs downhill, so piece 1 is the Upper section. Boundaries are judgement: a junction or lift crossing near where the run splits (see each 'why'); move one by changing its vertex index. Found with scripts/section_audit.py.",
+ "Upper Bear Springs": {
+  "ways": [
+   7709470421
+  ]
+ },
+ "Lower Bear Springs": {
+  "ways": [
+   7709470422
+  ]
+ },
+ "cuts": {
+  "770947042": {
+   "at": [
+    12
+   ],
+   "why": "Trappers Trail crosses, 42% of the way, the junction nearest halfway"
+  }
+ }
+}
