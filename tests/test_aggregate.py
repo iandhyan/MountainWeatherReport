@@ -89,7 +89,14 @@ def test_the_map_frames_from_the_half_day_arrays_match_the_hourly_sums(arch):
     ref = assemble({m: arch.get_run(m, f"{m}-k2") for m in CORE}, {}, full=True)
     a = answers.frames(svc.dataset, "median", 1, ref.horizon, 12.0, 1.3, "run", "top", None, "rockies")
     b = answers.frames(ref, "median", 1, ref.horizon, 12.0, 1.3, "run", "top", None, "rockies")
-    assert a["steps"] == b["steps"] and a["frames"] == b["frames"] and a["values"] == b["values"]
+    # Half-day sums and hourly sums add the same numbers in another order (float32 vs float64), so a value that lands on a rounding
+    # boundary can differ by one step: 0.0001 inch in `values`, 1/255 in a frame byte. Anything bigger is a real difference.
+    import base64
+    assert a["steps"] == b["steps"] and a["values"].keys() == b["values"].keys()
+    for k in a["values"]:
+        assert np.allclose(a["values"][k], b["values"][k], rtol=0, atol=1.5e-4), k
+    fa, fb = (np.frombuffer(base64.b64decode(x["frames"]), dtype=np.uint8).astype(int) for x in (a, b))
+    assert fa.shape == fb.shape and np.abs(fa - fb).max() <= 1 and (fa != fb).mean() < 1e-3
 
 
 def test_the_audit_is_stored_with_its_runs_and_served_from_the_store(arch):

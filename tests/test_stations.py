@@ -27,7 +27,7 @@ def test_every_resort_has_a_station_and_a_region():
     # re-picks every resort's stations and would break the continuity of the scores already stored
     # The resorts added with the Ikon/Epic terrain batch (Dec 2026) have no stations of their own either, for the same reason; four of
     # them sit among stations that other resorts already have (Snowbird by Alta, Solitude by Brighton, Snowbasin and Telluride alone).
-    no_stations_yet = {"snowbird", "solitude", "snowbasin", "telluride"}
+    no_stations_yet = {"snowbird", "solitude", "snowbasin", "telluride", "aspen-highlands", "buttermilk", "snowmass", "beaver-creek", "park-city"}
     assert have == {i for i, r in BY_ID.items() if r["state"] != "CA"} - no_stations_yet
     assert set(S.REGION_BY_RESORT) == set(BY_ID) and set(S.REGION_BY_RESORT.values()) <= set(S.REGION_NAMES)
 

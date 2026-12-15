@@ -841,7 +841,7 @@ def terrain_list():
     """Resorts that have a terrain map, and which of them also have the resort's own published map. Static; reads nothing."""
     return {"resorts": [{"id": i, "name": BY_ID[i]["name"], "lat": BY_ID[i]["lat"], "lon": BY_ID[i]["lon"],
                          "published_map": bool(settings.terrain_maps and terrain.load_labels(i)),
-                         "bearing": terrain.map_bearing(i)}
+                         "bearing": terrain.map_bearing(i), "lifts_only": terrain.lifts_only(i)}
                         for i in terrain.RESORT_IDS if i in BY_ID]}
 
 

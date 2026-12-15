@@ -1,0 +1,13 @@
+{
+ "_note": "Park City (Vail Resorts: Epic Pass). Vail Resorts' own sites refuse automated reads, so status comes from the community Ski Run Scraper dataset on GitHub (app/terrain_feeds/skirun_dataset.py): runs once a day, lifts about every 15 minutes. Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [
+  40.615,
+  -111.6,
+  40.7,
+  -111.49
+ ],
+ "feed": {
+  "kind": "skirun_dataset",
+  "resort": "parkcity"
+ }
+}

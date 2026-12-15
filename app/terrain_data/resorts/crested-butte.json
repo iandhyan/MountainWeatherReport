@@ -1,0 +1,13 @@
+{
+ "_note": "Crested Butte (Vail Resorts: Epic Pass). Vail Resorts' own sites refuse automated reads, so status comes from the community Ski Run Scraper dataset on GitHub (app/terrain_feeds/skirun_dataset.py): runs once a day, lifts about every 15 minutes. Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [
+  38.86,
+  -107.01,
+  38.94,
+  -106.92
+ ],
+ "feed": {
+  "kind": "skirun_dataset",
+  "resort": "crestedbutte"
+ }
+}

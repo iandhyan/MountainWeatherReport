@@ -43,9 +43,10 @@ async function drawSnowLineTab(host) {
 }
 
 // ---------- Terrain (only resorts on the Terrain page): the map in a frame, open runs and lifts by day, and what changed ----------
+let TERRAIN_LO = new Set();                                // those of them whose feed has lifts and no runs (Aspen Snowmass)
 let TERRAIN_IDS = null;                                    // ids from /api/terrain (static on the server, asked once per page)
 async function terrainIds() {
-  if (!TERRAIN_IDS) { try { TERRAIN_IDS = new Set((await api('/api/terrain')).resorts.map((r) => r.id)); } catch { TERRAIN_IDS = new Set(); } }
+  if (!TERRAIN_IDS) { try { const list = (await api('/api/terrain')).resorts; TERRAIN_IDS = new Set(list.map((r) => r.id)); TERRAIN_LO = new Set(list.filter((r) => r.lifts_only).map((r) => r.id)); } catch { TERRAIN_IDS = new Set(); } }
   return TERRAIN_IDS;
 }
 
@@ -83,11 +84,12 @@ async function drawTerrainTab(host, name) {
     host.append(h('p', { class: 'small muted', style: 'margin-top:12px' }, 'Day-by-day history starts with the first stored status check.'));
     return;
   }
+  const lo = TERRAIN_LO.has(RID);                          // lifts only: no run has a status, so no runs chart, column or list
   const a = h('div'), b = h('div');
   host.append(h('h3', { style: 'margin:18px 0 4px' }, 'Open by day'),
-    h('p', { class: 'small muted', style: 'margin-bottom:8px' }, 'A run or lift counts as open on a day if any status check that day found it open.'),
-    h('div', { class: 'cols2' }, a, b));
-  drawOpenByDay(a, hist.days, 'trail', 'Open runs');
+    h('p', { class: 'small muted', style: 'margin-bottom:8px' }, `A ${lo ? 'lift' : 'run or lift'} counts as open on a day if any status check that day found it open.${lo ? ' Aspen Snowmass publishes lift status only, not run status.' : ''}`),
+    lo ? b : h('div', { class: 'cols2' }, a, b));
+  if (!lo) drawOpenByDay(a, hist.days, 'trail', 'Open runs');
   drawOpenByDay(b, hist.days, 'lift', 'Open lifts');
   const names = (list) => (list.length ? list.map((x) => x.name + (x.kind === 'lift' ? ' (lift)' : '')).join(', ') : 'None');
   host.append(h('h3', { style: 'margin:18px 0 6px' }, hist.previous ? `${wdMd(hist.latest)} compared with ${wdMd(hist.previous)}` : 'Since the day before'),
@@ -95,8 +97,8 @@ async function drawTerrainTab(host, name) {
       ? kvRows([['Opened', names(hist.opened)], ['Closed', names(hist.closed)]])
       : h('p', { class: 'small muted' }, 'Shown once two days have been stored.'),
     h('details', { class: 'small', style: 'margin-top:12px' }, h('summary', {}, 'Table'),
-      h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Day'), h('th', {}, 'Runs open'), h('th', {}, 'Lifts open'), h('th', {}, 'Status checks'))),
-        h('tbody', {}, ...hist.days.slice().reverse().map((d) => h('tr', {}, h('td', {}, wdMd(d.day)), h('td', {}, `${d.trail[0]} of ${d.trail[1]}`), h('td', {}, d.lift[1] ? `${d.lift[0]} of ${d.lift[1]}` : '–'), h('td', {}, String(d.polls)))))))));
+      h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Day'), lo ? null : h('th', {}, 'Runs open'), h('th', {}, 'Lifts open'), h('th', {}, 'Status checks'))),
+        h('tbody', {}, ...hist.days.slice().reverse().map((d) => h('tr', {}, h('td', {}, wdMd(d.day)), lo ? null : h('td', {}, `${d.trail[0]} of ${d.trail[1]}`), h('td', {}, d.lift[1] ? `${d.lift[0]} of ${d.lift[1]}` : '–'), h('td', {}, String(d.polls)))))))));
 }
 
 // ---------- resort switcher: the title is a button that opens the list of resorts, so you can jump straight to another one ----------

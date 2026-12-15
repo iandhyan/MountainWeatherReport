@@ -56,7 +56,8 @@ RESORT_IDS = tuple(sorted(p.stem for p in CONFIG_DIR.glob("*.json")))
 @lru_cache(maxsize=64)
 def load_config(rid: str) -> dict:
     """{"bbox": [s, w, n, e], "feed": {"kind": ..., ...}, "map": {url, width, map_x1, credit, page} (optional),
-    "tz": IANA time zone of the resort (optional, default America/Denver)}"""
+    "tz": IANA time zone of the resort (optional, default America/Denver),
+    "lifts_only": true when the resort's feed lists lifts and no runs (optional; the page then says run status is not published)}"""
     return json.loads((CONFIG_DIR / f"{rid}.json").read_text(encoding="utf-8"))
 
 _WORDS_DROPPED = {"trail", "run", "the", "ski", "way", "lift"}
@@ -206,6 +207,11 @@ def load(archive, rid: str) -> dict | None:
 TZ = "America/Denver"                    # a resort's default; its settings file may name another with "tz"
 
 
+def lifts_only(rid: str) -> bool:
+    """The resort's feed has lifts and no runs (Aspen Snowmass): the runs on its map have no status to show."""
+    return bool(load_config(rid).get("lifts_only")) if rid in RESORT_IDS else False
+
+
 def resort_tz(rid: str) -> str:
     try:
         return str(load_config(rid).get("tz") or TZ)
@@ -308,7 +314,7 @@ def view(archive, rid: str) -> dict | None:
     except Exception:                                # a database blip must not take the map down: draw it without status
         doc = None
     r = BY_ID[rid]
-    head = {"resort": {"id": rid, "name": r["name"], "lat": r["lat"], "lon": r["lon"]}}
+    head = {"resort": {"id": rid, "name": r["name"], "lat": r["lat"], "lon": r["lon"]}, "lifts_only": lifts_only(rid)}
     if not doc:                                      # no status stored yet: the map still draws, every line "unknown"
         j = build_view(rid, [], geo)
         return {**head, "available": False, "fetched": None, **j}

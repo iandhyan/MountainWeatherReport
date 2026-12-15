@@ -54,7 +54,7 @@ def test_label_view_without_status_draws_nothing_lit_and_unknown_resort_is_none(
     a = Archive(tmp_path / "a.db")
     v = terrain.label_view(a, "copper")
     assert v["available"] is False and v["fetched"] is None and all(f["status"] == "unknown" for f in v["features"])
-    assert terrain.label_view(a, "aspen") is None
+    assert terrain.label_view(a, "loveland") is None
 
 
 def test_label_view_unmatched_names_and_kind_rule(tmp_path):
@@ -87,7 +87,7 @@ def test_map_image_prefers_the_local_folder_then_the_bucket(tmp_path, monkeypatc
     import app.blobstore as bs
     monkeypatch.setitem(bs.LOCAL_DIRS, "maps", tmp_path)
     name = terrain.load_labels("copper")["map"]["file"]
-    assert terrain.map_image(S(), "copper") is None and terrain.map_image(S(), "aspen") is None
+    assert terrain.map_image(S(), "copper") is None and terrain.map_image(S(), "loveland") is None
     (tmp_path / name).write_bytes(b"\xff\xd8local")
     assert terrain.map_image(S(), "copper") == b"\xff\xd8local"
     (tmp_path / name).unlink()
@@ -140,13 +140,13 @@ def test_routes(web):
     assert r.status_code == 200
     j = r.json()
     assert j["available"] is False and len(j["labels"]) > 100 and j["map"]["credit"]
-    assert cl.get("/api/terrain/aspen/labels").status_code == 404
+    assert cl.get("/api/terrain/loveland/labels").status_code == 404
     assert cl.get("/api/terrain/copper/map").status_code == 404           # no image rendered yet
     (maps / j["map"]["file"]).write_bytes(b"\xff\xd8\xff\xe0fake-jpeg")
     r = cl.get("/api/terrain/copper/map")
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content.startswith(b"\xff\xd8")
     assert "max-age" in r.headers["cache-control"]
-    assert cl.get("/api/terrain/aspen/map").status_code == 404
+    assert cl.get("/api/terrain/loveland/map").status_code == 404
 
 
 def test_history_route(web):
@@ -156,7 +156,7 @@ def test_history_route(web):
     terrain.record_day(main.archive, "eldora", [{"kind": "lift", "name": "Alpenglow", "status": "open"}], now=1765040400.0)
     j = cl.get("/api/terrain/eldora/history", params={"days": 7}).json()
     assert j["days"] == [{"day": "2025-12-06", "trail": [0, 0], "lift": [1, 1], "polls": 1}]
-    assert cl.get("/api/terrain/aspen/history").status_code == 404
+    assert cl.get("/api/terrain/loveland/history").status_code == 404
     assert cl.get("/api/terrain/eldora/history", params={"days": 0}).status_code == 422
 
 

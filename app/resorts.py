@@ -17,7 +17,11 @@ RESORTS = [
     {"id": "vail", "name": "Vail", "lat": 39.606, "lon": -106.355, "elev_m": 3140},
     {"id": "breckenridge", "name": "Breckenridge", "lat": 39.480, "lon": -106.067, "elev_m": 3353},
     {"id": "keystone", "name": "Keystone", "lat": 39.605, "lon": -105.943, "elev_m": 3292},
-    {"id": "aspen", "name": "Aspen", "lat": 39.186, "lon": -106.818, "elev_m": 3018},
+    {"id": "beaver-creek", "name": "Beaver Creek", "lat": 39.604, "lon": -106.516, "elev_m": 2960},
+    {"id": "aspen", "name": "Aspen Mountain", "lat": 39.186, "lon": -106.818, "elev_m": 3018},
+    {"id": "aspen-highlands", "name": "Aspen Highlands", "lat": 39.170, "lon": -106.862, "elev_m": 3000},
+    {"id": "buttermilk", "name": "Buttermilk", "lat": 39.209, "lon": -106.862, "elev_m": 2710},
+    {"id": "snowmass", "name": "Snowmass", "lat": 39.213, "lon": -106.938, "elev_m": 3140},
     {"id": "crested-butte", "name": "Crested Butte", "lat": 38.899, "lon": -106.965, "elev_m": 3292},
     {"id": "telluride", "name": "Telluride", "lat": 37.934, "lon": -107.834, "elev_m": 3260},
     {"id": "steamboat", "name": "Steamboat", "lat": 40.457, "lon": -106.805, "elev_m": 2652},
@@ -25,6 +29,7 @@ RESORTS = [
     {"id": "jackson-hole", "name": "Jackson Hole", "lat": 43.588, "lon": -110.828, "elev_m": 2560, "state": "WY"},
     {"id": "alta", "name": "Alta", "lat": 40.588, "lon": -111.639, "elev_m": 2896, "state": "UT"},
     {"id": "deer-valley", "name": "Deer Valley", "lat": 40.637, "lon": -111.478, "elev_m": 2438, "state": "UT"},
+    {"id": "park-city", "name": "Park City", "lat": 40.651, "lon": -111.508, "elev_m": 2570, "state": "UT"},
     {"id": "brighton", "name": "Brighton", "lat": 40.598, "lon": -111.583, "elev_m": 2926, "state": "UT"},
     {"id": "snowbird", "name": "Snowbird", "lat": 40.581, "lon": -111.656, "elev_m": 2865, "state": "UT"},
     {"id": "solitude", "name": "Solitude", "lat": 40.620, "lon": -111.592, "elev_m": 2800, "state": "UT"},
@@ -57,8 +62,8 @@ POINTS = [
 # base / mid / summit snow totals. "Mid" is elev_m, the elevation the forecast is requested at.
 BASE_SUMMIT_FT = {
     "winter-park": (9000, 12060), "copper": (9712, 12313), "arapahoe-basin": (10780, 13050), "loveland": (10800, 13010),
-    "eldora": (9200, 10600), "vail": (8120, 11570), "breckenridge": (9600, 12998), "keystone": (9280, 12408),
-    "aspen": (7945, 11212), "crested-butte": (9375, 12162), "telluride": (8725, 12570), "steamboat": (6900, 10568),
+    "eldora": (9200, 10600), "vail": (8120, 11570), "breckenridge": (9600, 12998), "keystone": (9280, 12408), "beaver-creek": (8100, 11440), "park-city": (6900, 10026),
+    "aspen": (7945, 11212), "aspen-highlands": (8040, 11675), "buttermilk": (7870, 9900), "snowmass": (8104, 12510), "crested-butte": (9375, 12162), "telluride": (8725, 12570), "steamboat": (6900, 10568),
     "jackson-hole": (6311, 10450), "alta": (8530, 10550), "deer-valley": (6570, 9570), "brighton": (8755, 10500), "snowbird": (7760, 11000), "solitude": (7988, 10488), "snowbasin": (6400, 9350), "big-sky": (7500, 11166),
     "palisades-tahoe": (6200, 9050), "northstar": (6330, 8610), "heavenly": (6540, 10067), "kirkwood": (7800, 9800),
     "mammoth": (8900, 11053), "big-bear": (6900, 8805),
@@ -68,14 +73,14 @@ for _r in RESORTS:
     _r["base_m"], _r["top_m"] = round(_b / M_TO_FT), round(_t / M_TO_FT)
 
 # Model-grid points: one per 0.25 degree forecast cell in the mountain areas that matter, placed at the cell centre so the
-# value is that cell's own forecast. 25 of them bring the total to 40 forecast points; the map blends the rest.
+# value is that cell's own forecast. ("Raggeds", 39.25 N 107.0 W, and "Holy Cross", 39.5 N 106.5 W, were dropped when Snowmass and Beaver Creek joined the resorts: each sits in that cell, and the resort now gives that cell's forecast.) The map blends the rest.
 GRID = [
     ("Hahns Peak", 40.75, -106.75), ("Walden", 40.5, -106.25), ("Cameron Pass", 40.5, -105.75), ("Gore Range north", 40.25, -106.5),
     ("Williams Fork", 40.25, -106.25), ("Estes Park", 40.25, -105.5), ("Yampa valley", 40.0, -106.75), ("Kremmling", 40.0, -106.5),
     ("Byers Peak", 40.0, -106.25), ("Fraser", 40.0, -105.75), ("Eagle", 39.75, -106.75), ("Gore Range south", 39.75, -106.5),
-    ("Green Mountain", 39.75, -106.25), ("Georgetown", 39.75, -105.5), ("Holy Cross", 39.5, -106.5), ("Basalt", 39.5, -106.75),
+    ("Green Mountain", 39.75, -106.25), ("Georgetown", 39.75, -105.5), ("Basalt", 39.5, -106.75),
     ("Evergreen", 39.5, -105.5), ("Mount Elbert", 39.25, -106.5), ("Fairplay", 39.25, -106.0), ("South Park", 39.25, -105.75),
-    ("Raggeds", 39.25, -107.0), ("Sawatch south", 39.0, -106.5), ("Collegiate Peaks", 39.0, -106.25), ("Maroon Bells", 39.0, -106.75),
+    ("Sawatch south", 39.0, -106.5), ("Collegiate Peaks", 39.0, -106.25), ("Maroon Bells", 39.0, -106.75),
     ("Gunnison", 38.75, -107.0),
 ]
 for _name, _lat, _lon in GRID:

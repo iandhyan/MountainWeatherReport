@@ -1,0 +1,13 @@
+{
+ "_note": "Keystone (Vail Resorts: Epic Pass). Vail Resorts' own sites refuse automated reads, so status comes from the community Ski Run Scraper dataset on GitHub (app/terrain_feeds/skirun_dataset.py): runs once a day, lifts about every 15 minutes. Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [
+  39.55,
+  -105.99,
+  39.65,
+  -105.9
+ ],
+ "feed": {
+  "kind": "skirun_dataset",
+  "resort": "keystone"
+ }
+}

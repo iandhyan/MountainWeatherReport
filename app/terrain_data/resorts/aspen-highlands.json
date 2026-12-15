@@ -1,0 +1,14 @@
+{
+ "_note": "Aspen Highlands (Aspen Snowmass, Ikon Pass). LIFTS ONLY: Aspen's lift-status feed lists lifts and no runs (app/terrain_feeds/aspen_lifts.py), so the page shows lift status and draws the runs faint. Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [
+  39.145,
+  -106.89,
+  39.1795,
+  -106.853
+ ],
+ "lifts_only": true,
+ "feed": {
+  "kind": "aspen_lifts",
+  "mountain": "AspenHighlands"
+ }
+}

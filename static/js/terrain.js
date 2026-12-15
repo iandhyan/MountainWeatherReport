@@ -22,6 +22,8 @@ const LIT = new Set(['open', 'hold', 'scheduled']);     // statuses that get lit
 const diffOf = (p, st) => (st && DIFF_COLOR[st.difficulty] ? st.difficulty : null) || DIFF[p.difficulty] || 'blue';
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const entry = () => TLIST.resorts.find((r) => r.id === TID);
+// a resort whose feed lists lifts and no runs (Aspen Snowmass): its runs stay faint and unnamed, and the page says why
+const tlo = () => !!(TLIST && entry() && entry().lifts_only);
 
 // ---------- topo view ----------
 function tstyle(p, st) {
@@ -44,6 +46,7 @@ function tstyle(p, st) {
 
 function tshown(p, st) {
   if (p.kind === 'lift') return !TF.openOnly || (st && st.status === 'open');
+  if (tlo()) return !TF.openOnly;                      // no run has a status: the difficulty and grooming filters mean nothing
   if (!TF.diff.has(diffOf(p, st))) return false;
   if (TF.openOnly && !(st && st.status === 'open')) return false;
   if (TF.groomed && !(st && st.groomed)) return false;
@@ -56,6 +59,7 @@ const fetchedAgo = (ts) => (ts ? ago(Math.max(0, Date.now() / 1000 - ts)) : 'not
 // what the hover box says about a line (both topo views)
 function thtml(p, st) {
   const label = p.name || (p.kind === 'lift' ? 'Lift' : 'Trail');
+  if (p.kind === 'trail' && tlo()) return `<b>${esc(label)}</b> · run status not published`;
   const stat = st && st.status !== 'unknown' ? (STAT_TEXT[st.status] || st.status) : 'status not matched';
   return `<b>${esc(label)}</b> · ${stat}${p.kind === 'trail' ? ` · ${DIFF_LABEL[diffOf(p, st)]}` : ''}${tnoteHtml(st)}`;
 }
@@ -265,7 +269,7 @@ function tlabelsLayout() {
     const cands = [];
     for (const l of TLAB) {
       const st = stById.get(l.p.id);
-      if (!tshown(l.p, st) || (l.p.kind !== 'lift' && z < 13)) continue;
+      if (!tshown(l.p, st) || (l.p.kind !== 'lift' && (z < 13 || tlo()))) continue;
       cands.push({ l, st, r: rank(l, st) });
     }
     cands.sort((a, b) => a.r - b.r || b.l.len - a.l.len);
@@ -377,7 +381,8 @@ function tpanel() {
   const mode = (m, text) => h('button', { type: 'button', class: 'btn' + (TMODE === m ? ' on' : ''), 'aria-pressed': String(TMODE === m), onclick: () => TMODE !== m && tload(TID, m) }, text);
   // The header is all that shows while the panel is folded (the default on a phone, where the open panel hid most of the map):
   // the resort and one line of counts. The body is everything else.
-  const open = tpanelOpen(), sum = V.available ? `${c.trail.open}/${c.trail.total} runs · ${c.lift.open}/${c.lift.total} lifts open` : 'no live status';
+  const lo = tlo();
+  const open = tpanelOpen(), sum = V.available ? `${lo ? '' : `${c.trail.open}/${c.trail.total} runs · `}${c.lift.open}/${c.lift.total} lifts open` : 'no live status';
   const toggle = h('button', { type: 'button', class: 'tp-toggle', 'aria-expanded': String(open), 'aria-controls': 'tp-body', 'aria-label': 'Map options and key' },
     h('span', { class: 'tp-name' }, entry().name), h('span', { class: 'tp-sum' }, sum), h('span', { class: 'tp-caret', 'aria-hidden': 'true' }));
   const bodyEl = h('div', { class: 'tp-body', id: 'tp-body', hidden: !open });
@@ -391,23 +396,24 @@ function tpanel() {
     TEMBED ? null : h('h1', {}, 'Terrain'), TEMBED ? null : sel,
     entry().published_map ? h('div', { class: 'tmode', role: 'group', 'aria-label': 'Map' }, mode('published', 'Published map'), mode('topo', 'Relief map')) : null,
     V.available
-      ? h('div', { class: 'small', role: 'status' }, `${c.trail.open} of ${c.trail.total} trails open · ${c.lift.open} of ${c.lift.total} lifts open${c.lift.scheduled ? ` · ${c.lift.scheduled} lift${c.lift.scheduled === 1 ? '' : 's'} scheduled` : ''}${c.trail.scheduled ? ` · ${c.trail.scheduled} trail${c.trail.scheduled === 1 ? '' : 's'} scheduled` : ''} · status ${fetchedAgo(V.fetched)}`)
+      ? h('div', { class: 'small', role: 'status' }, `${lo ? '' : `${c.trail.open} of ${c.trail.total} trails open · `}${c.lift.open} of ${c.lift.total} lifts open${c.lift.scheduled ? ` · ${c.lift.scheduled} lift${c.lift.scheduled === 1 ? '' : 's'} scheduled` : ''}${!lo && c.trail.scheduled ? ` · ${c.trail.scheduled} trail${c.trail.scheduled === 1 ? '' : 's'} scheduled` : ''} · status ${fetchedAgo(V.fetched)}`)
       : h('div', { class: 'small', role: 'status' }, 'No live status stored for this resort yet: the map is shown as published, nothing is lit up.'),
+    lo ? h('div', { class: 'small tlo' }, 'Lifts only: this resort publishes lift status but not run status, so its runs are drawn faint and are not named.') : null,
     pub ? null : h('div', { class: 'small' }, T3ON
       ? 'Right-click and drag (two fingers on a phone) to turn and tilt. It opens turned like the resort\'s trail map; the compass button resets it.'
       : 'Right-click and drag to turn the map. It opens turned like the resort\'s trail map; the compass button resets it.'),
     h('div', { class: 'tfilters' },
       pub ? null : chk('Names', TNAMES, (v) => { TNAMES = v; try { localStorage.setItem('snow.terrain.names', v ? '1' : '0'); } catch { /* private mode */ } tlabelsLayout(); }),
       pub ? null : chk('Open only', TF.openOnly, (v) => { TF.openOnly = v; tdraw(); }),
-      chk('Groomed only', TF.groomed, (v) => { TF.groomed = v; tdraw(); }),
-      ...Object.keys(DIFF_LABEL).map((k) => chk(DIFF_LABEL[k], TF.diff.has(k), (v) => { v ? TF.diff.add(k) : TF.diff.delete(k); tdraw(); }))),
+      lo ? null : chk('Groomed only', TF.groomed, (v) => { TF.groomed = v; tdraw(); }),
+      ...(lo ? [] : Object.keys(DIFF_LABEL).map((k) => chk(DIFF_LABEL[k], TF.diff.has(k), (v) => { v ? TF.diff.add(k) : TF.diff.delete(k); tdraw(); })))),
     h('div', { class: 'tkey small' },
-      h('span', {}, h('i', { class: 'sw', style: `background:${DIFF_COLOR.green}` }), pub ? ' open run (outline = difficulty)' : ' open (colour = difficulty)'),
-      h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${CLOSED}` }), pub ? ' closed: dimmed' : ' closed'),
+      lo ? null : h('span', {}, h('i', { class: 'sw', style: `background:${DIFF_COLOR.green}` }), pub ? ' open run (outline = difficulty)' : ' open (colour = difficulty)'),
+      lo ? null : h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${CLOSED}` }), pub ? ' closed: dimmed' : ' closed'),
       h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${SCHED}` }), ' scheduled to open'),
       h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${WAIT}` }), ' on hold'),
       h('span', {}, h('i', { class: 'sw', style: `background:${LIFT}` }), pub ? ' open lift' : ' lift (open solid, closed dashed)'),
-      h('span', {}, h('b', { class: 'tbang' }, '!'), pub ? ' a note from the resort: hover or tap the name' : ' a note from the resort: hover the line')),
+      lo ? null : h('span', {}, h('b', { class: 'tbang' }, '!'), pub ? ' a note from the resort: hover or tap the name' : ' a note from the resort: hover the line')),
     un.length ? h('details', { class: 'small' }, h('summary', {}, `${un.length} on the resort's list but not ${pub ? 'found on the map image' : 'matched to the map'}`), h('div', {}, un.join(', '))) : null,
     pub
       ? h('div', { class: 'small attrib' }, 'Status from the resort\'s own report and may lag. ', h('a', { href: TPUB.lab.map.page, target: '_blank', rel: 'noopener' }, TPUB.lab.map.credit), ' (official PDF on their site); names located on it by this site.')

@@ -100,7 +100,7 @@ def test_geometry_files_are_usable(rid):
     assert gj and gj["features"]
     trails = [f for f in gj["features"] if f["properties"]["kind"] == "trail"]
     lifts = [f for f in gj["features"] if f["properties"]["kind"] == "lift"]
-    assert len(trails) > 25 and len(lifts) > 4
+    assert len(trails) > 25 and len(lifts) > (3 if terrain.lifts_only(rid) else 4)    # Highlands: 4 lifts on OSM
     # unnamed ones are short connectors: judged by length, because Deer Valley's OSM has many tiny unnamed ways (22% of the ways, 4% of the length)
     def km(f):
         c = f["geometry"]["coordinates"]
@@ -134,7 +134,7 @@ def test_view_with_and_without_stored_status(tmp_path):
     v = terrain.view(a, "winter-park")
     assert v["available"] is True and v["fetched"] == 5.0
     assert any(f["status"] == "open" for f in v["features"])
-    assert terrain.view(a, "aspen") is None            # a resort without a terrain map
+    assert terrain.view(a, "loveland") is None             # a resort without a terrain map
     json.dumps(v)                                       # serialisable as served
 
 
@@ -344,7 +344,7 @@ def test_an_unchanged_poll_still_records_the_day(tmp_path, monkeypatch):
 
 def test_history_lists_days_and_what_opened_or_closed(tmp_path):
     a = Archive(tmp_path / "a.db")
-    assert terrain.history(a, "aspen") is None
+    assert terrain.history(a, "loveland") is None
     empty = terrain.history(a, "copper")
     assert empty["days"] == [] and empty["latest"] is None
     terrain.record_day(a, "copper", [item("Super Bee", "open", "lift"), item("Hoodoo", "closed"), item("Bouncer", "open")], now=DEC6_10AM)
@@ -707,3 +707,32 @@ def test_a_resorts_day_follows_its_own_time_zone(tmp_path, monkeypatch):
     now = utc(2026, 1, 15, 15)                         # still the 15th in Denver, already the 16th in Auckland
     assert terrain.day_of(now) == "2026-01-15" and terrain.day_of(now, "Pacific/Auckland") == "2026-01-16"
     assert terrain.record_day(a, "winter-park", [item("Sleepers")], now=now) == "2026-01-16"
+
+
+# ---------------------------------------------------------------- lifts-only resorts (Aspen Snowmass: the feed has lifts and no runs)
+LIFTS_ONLY = {"aspen", "aspen-highlands", "buttermilk", "snowmass"}
+
+
+def test_aspen_snowmass_is_lifts_only_and_nobody_else_is():
+    assert {r for r in terrain.RESORT_IDS if terrain.lifts_only(r)} == LIFTS_ONLY
+    assert not terrain.lifts_only("not-a-resort")
+    for rid in LIFTS_ONLY:
+        assert terrain.load_config(rid)["feed"]["kind"] == "aspen_lifts" and "map" not in terrain.load_config(rid)
+
+
+def test_the_view_says_lifts_only_and_counts_no_runs(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    assert terrain.view(a, "snowmass")["lifts_only"] is True and terrain.view(a, "winter-park")["lifts_only"] is False
+    terrain.store(a, "snowmass", [{"kind": "lift", "name": "Big Burn", "status": "open", "difficulty": None, "groomed": None}], now=5.0)
+    v = terrain.view(a, "snowmass")
+    assert v["lifts_only"] is True and v["counts"]["trail"]["total"] == 0 and v["counts"]["lift"]["open"] == 1
+    geo = {f["properties"]["id"]: f["properties"] for f in terrain.load_geo("snowmass")["features"]}
+    assert all(f["status"] == "unknown" for f in v["features"] if geo[f["id"]]["kind"] == "trail")      # no run has a status
+
+
+def test_the_page_tells_a_lifts_only_resort_apart():
+    t = (ROOT / "static" / "js" / "terrain.js").read_text(encoding="utf-8")
+    assert "const tlo = () =>" in t and "run status not published" in t and "Lifts only:" in t
+    assert "(z < 13 || tlo())" in t                                             # no run names on a map whose runs have no status
+    r = (ROOT / "static" / "js" / "resort.js").read_text(encoding="utf-8")
+    assert "TERRAIN_LO.has(RID)" in r and "lifts_only" in r

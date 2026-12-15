@@ -1,0 +1,12 @@
+{
+ "_note": "resort-feed name -> OpenStreetMap name. The dataset lists a run's Lower/Middle/Upper sections separately where OpenStreetMap draws one line (the most open section shows), and spells lift names with numbers or marketing words OpenStreetMap leaves off.",
+ "Beginner Area - Aspen Conveyor": "Aspen Carpet",
+ "Beginner Area - Pine Conveyor": "Pine Carpet",
+ "Beginner Area - Spruce Conveyor": "Spruce Conveyor",
+ "High Lift T-Bar": "The High Lift",
+ "North Face Lift T-Bar": "North Face Lift",
+ "Spruce Carpet": "Spruce Conveyor",
+ "Upper Keystone": "Keystone",
+ "Upper Roller Coaster": "Roller Coaster",
+ "Upper Third Bowl": "Third Bowl"
+}
