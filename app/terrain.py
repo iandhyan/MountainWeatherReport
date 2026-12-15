@@ -185,10 +185,20 @@ def store(archive, rid: str, items: list[dict], now: float | None = None, live: 
         kept = [i for i in old.get("items", []) if i.get("kind") == "lift"]
         if kept:                              # none stored yet: the feed's lifts are the best there is
             items = [i for i in items if i["kind"] == "trail"] + kept
+    now = now if now is not None else time.time()
     if old and old.get("items") == items:
+        # Nothing changed, but the poll DID happen: the page's "status X ago" must say when the feed was last read, not when it
+        # last changed (a resort overnight reads the same for 17 hours and looked abandoned). Rewritten at most every 10 minutes.
+        if now - float(old.get("checked") or old.get("fetched") or 0) >= 600:
+            archive.kv_set(kv_key(rid), {**old, "checked": now})
         return "have"
-    archive.kv_set(kv_key(rid), {"v": 1, "fetched": now if now is not None else time.time(), "items": items})
+    archive.kv_set(kv_key(rid), {"v": 1, "fetched": now, "checked": now, "items": items})
     return "stored"
+
+
+def confirmed(doc: dict) -> float:
+    """When the stored status was last confirmed by a good poll (`fetched` is when it last changed)."""
+    return max(float(doc.get("checked") or 0), float(doc["fetched"]))
 
 
 def _read(archive, key: str):
@@ -210,6 +220,14 @@ TZ = "America/Denver"                    # a resort's default; its settings file
 def lifts_only(rid: str) -> bool:
     """The resort's feed has lifts and no runs (Aspen Snowmass): the runs on its map have no status to show."""
     return bool(load_config(rid).get("lifts_only")) if rid in RESORT_IDS else False
+
+
+def daily_runs(rid: str) -> bool:
+    """The resort's RUN status is one snapshot a day (the community dataset behind the Vail Resorts' six); its lifts are fresher."""
+    try:
+        return load_config(rid).get("feed", {}).get("kind") == "skirun_dataset" if rid in RESORT_IDS else False
+    except Exception:
+        return False
 
 
 def resort_tz(rid: str) -> str:
@@ -314,12 +332,13 @@ def view(archive, rid: str) -> dict | None:
     except Exception:                                # a database blip must not take the map down: draw it without status
         doc = None
     r = BY_ID[rid]
-    head = {"resort": {"id": rid, "name": r["name"], "lat": r["lat"], "lon": r["lon"]}, "lifts_only": lifts_only(rid)}
+    head = {"resort": {"id": rid, "name": r["name"], "lat": r["lat"], "lon": r["lon"]}, "lifts_only": lifts_only(rid),
+            "daily_runs": daily_runs(rid)}
     if not doc:                                      # no status stored yet: the map still draws, every line "unknown"
         j = build_view(rid, [], geo)
-        return {**head, "available": False, "fetched": None, **j}
+        return {**head, "available": False, "fetched": None, "changed": None, **j}
     j = build_view(rid, doc["items"], geo, load_aliases(rid))
-    return {**head, "available": True, "fetched": doc["fetched"], **j}
+    return {**head, "available": True, "fetched": confirmed(doc), "changed": doc["fetched"], **j}
 
 
 # ---------- the resort's own published trail map: names printed on the image, found by scripts/build_trail_map.py ----------
@@ -349,7 +368,7 @@ def label_view(archive, rid: str) -> dict | None:
     except Exception:                                # a database blip must not take the map down: draw it without status
         stored = None
     j = build_view(rid, stored["items"] if stored else [], geo, load_aliases(rid))
-    return {"map": doc["map"], "labels": doc["labels"], "available": bool(stored), "fetched": stored["fetched"] if stored else None, **j}
+    return {"map": doc["map"], "labels": doc["labels"], "available": bool(stored), "fetched": confirmed(stored) if stored else None, **j}
 
 
 def map_image(settings, rid: str) -> bytes | None:

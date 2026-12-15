@@ -32,7 +32,8 @@ def test_no_dangerous_trigger_and_least_privilege_token(path):
     assert "workflow_run" not in d["on"]
     perms = d.get("permissions")
     assert perms, "set permissions explicitly: the default token is broader than any of these jobs need"
-    allowed = {"contents": "read"} if path.name != "keepalive.yml" else {"actions": "write"}
+    allowed = {"keepalive.yml": {"actions": "write"},
+               "terrain.yml": {"contents": "read", "actions": "write"}}.get(path.name, {"contents": "read"})   # terrain starts its own next run
     assert perms == allowed
 
 
@@ -61,7 +62,7 @@ def test_data_jobs_cannot_overlap_and_cannot_run_forever(name):
     d = load(name)
     assert d["concurrency"]["cancel-in-progress"] is False and d["concurrency"]["group"]
     for j in d["jobs"].values():
-        assert 0 < j["timeout-minutes"] <= 30
+        assert 0 < j["timeout-minutes"] <= (350 if name == "terrain.yml" else 30)     # terrain stays up through the ski day (below)
 
 
 def test_pattern_job_gets_no_database_credentials():
@@ -134,8 +135,8 @@ def test_cron_cadence():
     terrain four times a day. Doubling the entries was tried and does not make GitHub deliver more."""
     cron = lambda n: load(n)["on"]["schedule"][0]["cron"]
     assert len(ingest_passes()) == 4
-    assert cron("pattern.yml") == "40 6,18 * * *" and cron("terrain.yml") == "17 16,18,20,22 * * *"
-    assert len(load("pattern.yml")["on"]["schedule"]) == len(load("terrain.yml")["on"]["schedule"]) == 1
+    assert cron("pattern.yml") == "40 6,18 * * *"
+    assert len(load("pattern.yml")["on"]["schedule"]) == 1                          # terrain: starters, see the test below
     assert cron("keepalive.yml").split()[2:] == ["1", "*", "*"]                      # monthly
 
 
@@ -202,3 +203,25 @@ def test_requirements_cover_what_the_data_jobs_import():
     req = (ROOT / "requirements.txt").read_text(encoding="utf-8") + (ROOT / "requirements-web.txt").read_text(encoding="utf-8")
     for pkg in ("eccodes", "cfgrib", "xarray", "pillow", "h5py", "psycopg", "scipy", "numpy", "requests"):
         assert re.search(rf"^{pkg}", req, re.I | re.M), f"{pkg} missing from the requirements the data jobs install"
+
+
+def test_terrain_run_stays_up_through_the_ski_day_and_hands_over_before_the_job_limit():
+    """GitHub drops and delays `schedule` runs (this repo's terrain got 3 of 13 in four days), so the cron entries are only starters: one
+    run that lands at any hour polls at every :05 of the day and starts the next run itself before a hosted job's 6 h limit."""
+    from app import terrain_hold
+    d = load("terrain.yml")
+    j = d["jobs"]["terrain"]
+    assert terrain_hold.MAX_MIN < j["timeout-minutes"] < 360, "the loop must stop itself before the job is killed"
+    text = (WF / "terrain.yml").read_text(encoding="utf-8")
+    assert "--only terrain --hold" in text
+    assert not any("--lenient" in s["run"] for s in j["steps"] if "run" in s)       # a broken feed must turn the run red
+    run_steps = [s for s in j["steps"] if "run" in s]
+    hand = [s for s in run_steps if "gh workflow run terrain.yml" in s["run"]]
+    assert len(hand) == 1 and hand[0]["if"] == "always()", "a failed pass must still hand the day on"
+    assert hand[0]["env"]["GH_TOKEN"] == "${{ github.token }}" and "secrets." not in hand[0]["run"]
+    assert j["env"]["SNOW_EGRESS_PASS_CAP_MB"] == "60"
+    # several starters through the morning, each at a fixed minute away from :00/:30 (GitHub's busiest), all UTC hours before the window
+    crons = [e["cron"].split() for e in d["on"]["schedule"]]
+    assert len(crons) >= 2 and all(m.isdigit() and int(m) not in (0, 30) for m, *_ in crons)
+    hours = sorted(int(h) for _, hs, *_ in crons for h in hs.split(","))
+    assert hours[0] <= 8 and len(hours) >= 6

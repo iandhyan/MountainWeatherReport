@@ -262,11 +262,11 @@ def read_line() -> str:
     return line + (f"; {', '.join(caps)}" if caps else "")
 
 
-def markdown_summary(results: list[dict], code: int, secs: float) -> str:
+def markdown_summary(results: list[dict], code: int, secs: float, label: str = "") -> str:
     icon = {"error": "[x]", "limited": "[wait]", "stored": "[ok]"}
     rows = NL.join(f"| {r['step']} | {icon.get(r['status'], '')} {r['status']} | {r['secs']}s | "
                      f"{r['detail'].replace('|', '/')[:200]} |" for r in results)
-    return (f"### Ingest: {'failed' if code else 'ok'} in {secs:.0f}s" + NL + NL +
+    return (f"### Ingest{label}: {'failed' if code else 'ok'} in {secs:.0f}s" + NL + NL +
             "| step | status | time | detail |" + NL + "|---|---|---|---|" + NL + rows + NL +
             f"{NL}Read from Supabase: {read_line()}{NL}")
 
@@ -281,6 +281,46 @@ def parse_steps(args) -> tuple[str, ...]:
     return FAST if args.fast else STEPS
 
 
+def hold_run(args, steps, settings, make_parts=None, now=time.time, sleep=time.sleep) -> int:
+    """`--hold`: poll the terrain feeds at every :05 of the ski day from this one run (app/terrain_hold.py). Every pass gets its own
+    archive: a database connection that sat idle for most of an hour may have been closed by the pooler. A pass that fails (the
+    database down, a broken feed) never ends the loop; any failed pass turns the job red at the end."""
+    from . import terrain_hold
+    make_parts = make_parts or (lambda: Parts(settings))
+
+    def one_pass(n: int) -> int:
+        t0, parts = now(), None
+        try:
+            parts = make_parts()
+            results = run(steps, parts, force_radar=args.force_radar)
+        except Exception as e:                            # e.g. no database connection: this pass is lost, the next may work
+            results = [{"step": s, "status": "error", "detail": f"{type(e).__name__}: {str(e)[:150]}", "secs": 0.0} for s in steps]
+        finally:
+            if parts is not None:
+                try:
+                    parts.close()
+                except Exception:
+                    pass
+        code = exit_code(results, args.lenient)
+        for r in results:
+            print(f"pass {n}  {r['step']}  {r['status']}  {r['secs']:.1f}s  {r['detail']}")
+        print(f"pass {n}: read from Supabase so far: {read_line()}")
+        if args.summary:
+            try:
+                with open(args.summary, "a", encoding="utf-8") as f:
+                    f.write(markdown_summary(results, code, now() - t0, label=f" (pass {n}, {time.strftime('%H:%M', time.gmtime(now()))} UTC)"))
+            except OSError as e:
+                print(f"could not write the summary: {e}", file=sys.stderr)
+        return code
+
+    codes, why = terrain_hold.hold(one_pass, now, sleep, max_s=args.hold_max_min * 60)
+    print(f"hold: {len(codes)} pass(es), stopped: {why}")
+    if args.handover_file:                                # the workflow's last step starts the next run only when marks remain today
+        with open(args.handover_file, "w", encoding="utf-8") as f:
+            f.write("1" if why == "max-time" else "0")
+    return 1 if any(codes) else 0
+
+
 def main(argv=None, settings=None, parts: Parts | None = None) -> int:
     settings = settings or default_settings
     ap = argparse.ArgumentParser(prog="python -m app.ingest_once", description="One ingest pass, then exit.")
@@ -289,11 +329,18 @@ def main(argv=None, settings=None, parts: Parts | None = None) -> int:
     ap.add_argument("--lenient", action="store_true", help="only forecast / housekeeping failures fail the job")
     ap.add_argument("--summary", metavar="FILE", help="append a markdown results table to this file")
     ap.add_argument("--force-radar", action="store_true", help="rebuild the radar frame list even if the runs are unchanged")
+    ap.add_argument("--hold", action="store_true", help="terrain only: stay up and poll at :05 past every hour of the ski day (app/terrain_hold.py)")
+    ap.add_argument("--hold-max-min", type=float, default=330, help="--hold: stop after this many minutes (a hosted job is killed at 360)")
+    ap.add_argument("--handover-file", metavar="FILE", help="--hold: write 1 here when the day is not over (the workflow then starts the next run), else 0")
     args = ap.parse_args(argv)
     if settings.role == "web" or settings.offline:
         print("ingest_once: refusing to run with SNOW_ROLE=web or SNOW_OFFLINE=1 (it exists to fetch data)", file=sys.stderr)
         return 2
     steps = parse_steps(args)
+    if args.hold:
+        if steps != ("terrain",):
+            raise SystemExit("--hold is for the terrain job only: use --only terrain")
+        return hold_run(args, steps, settings)
     parts = parts or Parts(settings)
     t0 = time.time()
     try:

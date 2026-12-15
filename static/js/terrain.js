@@ -55,6 +55,9 @@ function tshown(p, st) {
 
 // `ago(seconds)` comes from shell.js (a second top-level `ago` here would be a SyntaxError: the scripts share one scope)
 const fetchedAgo = (ts) => (ts ? ago(Math.max(0, Date.now() / 1000 - ts)) : 'not yet fetched');
+// "checked 12 min ago" is the last good poll; the last CHANGE is added only when it is over an hour older (a resort that reads the same
+// overnight is not stale), and the Vail Resorts' six say their run status is a daily snapshot
+const statusAge = (v) => `status checked ${fetchedAgo(v.fetched)}${v.changed && v.fetched && v.fetched - v.changed > 3600 ? ` · last change ${fetchedAgo(v.changed)}` : ''}${v.daily_runs ? ' · runs: daily snapshot' : ''}`;
 
 // what the hover box says about a line (both topo views)
 function thtml(p, st) {
@@ -396,7 +399,7 @@ function tpanel() {
     TEMBED ? null : h('h1', {}, 'Terrain'), TEMBED ? null : sel,
     entry().published_map ? h('div', { class: 'tmode', role: 'group', 'aria-label': 'Map' }, mode('published', 'Published map'), mode('topo', 'Relief map')) : null,
     V.available
-      ? h('div', { class: 'small', role: 'status' }, `${lo ? '' : `${c.trail.open} of ${c.trail.total} trails open · `}${c.lift.open} of ${c.lift.total} lifts open${c.lift.scheduled ? ` · ${c.lift.scheduled} lift${c.lift.scheduled === 1 ? '' : 's'} scheduled` : ''}${!lo && c.trail.scheduled ? ` · ${c.trail.scheduled} trail${c.trail.scheduled === 1 ? '' : 's'} scheduled` : ''} · status ${fetchedAgo(V.fetched)}`)
+      ? h('div', { class: 'small', role: 'status' }, `${lo ? '' : `${c.trail.open} of ${c.trail.total} trails open · `}${c.lift.open} of ${c.lift.total} lifts open${c.lift.scheduled ? ` · ${c.lift.scheduled} lift${c.lift.scheduled === 1 ? '' : 's'} scheduled` : ''}${!lo && c.trail.scheduled ? ` · ${c.trail.scheduled} trail${c.trail.scheduled === 1 ? '' : 's'} scheduled` : ''} · ${statusAge(V)}`)
       : h('div', { class: 'small', role: 'status' }, 'No live status stored for this resort yet: the map is shown as published, nothing is lit up.'),
     lo ? h('div', { class: 'small tlo' }, 'Lifts only: this resort publishes lift status but not run status, so its runs are drawn faint and are not named.') : null,
     pub ? null : h('div', { class: 'small' }, T3ON

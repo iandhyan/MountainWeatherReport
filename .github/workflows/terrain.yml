@@ -3,22 +3,27 @@ name: terrain
 # the run's title in the Actions list and API names the cron entry that fired it, so a late or missing run can be measured
 run-name: ${{ github.workflow }} ${{ github.event_name }} ${{ github.event.schedule }}
 
-# Which trails and lifts are open at the Terrain page's resorts (app/terrain.py). Four polls a day, UTC 16:17, 18:17, 20:17 and 22:17:
-# 09:17 to 15:17 Mountain time in winter, an hour later in summer. Every run polls every resort at whatever hour it actually
-# starts: GitHub's scheduler delays and drops scheduled runs (this repo's schedules have got a fraction of their runs, hours late,
-# when other repos got theirs within minutes), so nothing here depends on a run landing at a given time. Trails take the new
-# status at any hour; lifts only while they can be running (09:00-16:00 on the resort's own clock, `terrain.lifts_live`), because
-# overnight every lift reads "closed" and the stored lift status is kept instead.
+# Which trails and lifts are open at the Terrain page's resorts (app/terrain.py).
+#
+# GitHub's scheduler cannot be trusted with "a run at 09:17": its docs say a scheduled run can be delayed under load and dropped, and
+# this repo's `terrain` got 3 of 13 due runs in four days, none near its cron times (hours late, or dropped). So the poll times do not
+# belong to the scheduler. ONE run that lands at any hour STAYS UP and polls every resort at :05 past each hour from 08:05 to 16:05
+# Mountain time (app/terrain_hold.py; the clock is the resort's own, so daylight saving needs no edit), then, a hosted job being killed
+# at 6 h, starts the next run itself (`gh workflow run`, which the built-in token is allowed to do) while marks remain. The cron entries
+# below are only STARTERS: any one of them landing, even hours late, starts the day's chain. Trails take the new status at any hour;
+# lifts only while they can be running (09:00-16:00 local, `terrain.lifts_live`).
 #
 # Same switch as ingest.yml: it runs only where the repository variable SNOW_INGEST_ENABLED is 'true'. It writes a few KB to the
 # database (kv rows) with the same SNOW_DB_URL secret as ingest.yml and needs no R2 token.
 on:
   schedule:
-    - cron: "17 16,18,20,22 * * *"
+    - cron: "23 6,8,10,12,14,16 * * *"      # starters: the morning chances to begin the day's chain (off the busy :00/:30)
+    - cron: "17 18,20,22 * * *"             # the old polls: a late start of the day still polls once and carries on while the window lasts
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: write          # only to start the next run of THIS workflow (the hand-over step)
 
 concurrency:
   group: terrain
@@ -28,14 +33,14 @@ jobs:
   terrain:
     if: vars.SNOW_INGEST_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 350       # the loop stops itself at 330 (app/terrain_hold.py MAX_MIN); a hosted job is killed at 360
     env:
       SNOW_ROLE: ingest
       SNOW_DB_URL: ${{ secrets.SNOW_DB_URL }}
       SNOW_DB_SCHEMA: snow
       SNOW_CONTACT: ${{ vars.SNOW_CONTACT }}
-      # a poll reads about 10 KB per resort; the cap only stops a bug from reading a run's worth
-      SNOW_EGRESS_PASS_CAP_MB: "5"
+      # a pass reads about 30 KB per resort (about 6 MB over a day of nine passes); the cap only stops a bug from reading a run's worth
+      SNOW_EGRESS_PASS_CAP_MB: "60"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,4 +51,13 @@ jobs:
       - run: pip install -r requirements.txt
       # No --lenient: this job exists for terrain, so a feed that broke should show as a failed run (the summary names the resort)
       - name: Terrain
-        run: python -m app.ingest_once --only terrain --summary "$GITHUB_STEP_SUMMARY"
+        run: python -m app.ingest_once --only terrain --hold --handover-file "$RUNNER_TEMP/handover" --summary "$GITHUB_STEP_SUMMARY"
+      # Marks remain today and this run is at its time limit: start the next one (it begins with a poll of its own). `always()` so a
+      # failed pass still hands on. Never when the loop ended because the day is over, or when it crashed early (no file: no loop of
+      # failing runs). The new run waits for this one to finish (concurrency), seconds from now.
+      - name: Hand over
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(cat "$RUNNER_TEMP/handover" 2>/dev/null)" = "1" ]; then gh workflow run terrain.yml --ref "$GITHUB_REF_NAME"; fi

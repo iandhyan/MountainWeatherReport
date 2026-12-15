@@ -85,6 +85,12 @@ def test_store_writes_only_on_change_and_update_never_replaces_good_data_with_no
     assert terrain.store(a, "winter-park", items, now=1.0) == "stored"
     assert terrain.store(a, "winter-park", items, now=2.0) == "have"
     assert terrain.load(a, "winter-park")["fetched"] == 1.0
+    # a poll that finds nothing new still counts as a check, but only once in ten minutes (no write on every poll)
+    assert terrain.store(a, "winter-park", items, now=700.0) == "have"
+    d = terrain.load(a, "winter-park")
+    assert d["fetched"] == 1.0 and d["checked"] == 700.0 and terrain.confirmed(d) == 700.0
+    terrain.store(a, "winter-park", items, now=800.0)
+    assert terrain.load(a, "winter-park")["checked"] == 700.0
     terrain.PROVIDERS["t-empty"] = lambda client: []
     try:
         assert terrain.update(a, None, "t-empty") == "empty"
