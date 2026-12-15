@@ -73,6 +73,35 @@ def test_duplicate_rows_for_one_name_show_the_most_open():
     assert {f["id"]: f["status"] for f in v["features"]}[1] == "open"
 
 
+VW_GEO = {"type": "FeatureCollection", "features": [
+    feat(10, "Village Way"), feat(11, "Village Way"), feat(12, "Village Way"), feat(13, "Village Way"), feat(14, "To Village Way")]}
+VW_ROWS = [item("Village Way - Bowl", "closed"), item("Village Way - Switchyard", "scheduled"), item("Village Way - Mountain Road", "open")]
+
+
+def test_sections_of_one_run_each_light_their_own_pieces():
+    sec = {terrain.norm("Village Way - Bowl"): frozenset({10}), terrain.norm("Village Way - Switchyard"): frozenset({11}),
+           terrain.norm("Village Way - Mountain Road"): frozenset({12, 13})}
+    v = terrain.build_view("x", VW_ROWS, VW_GEO, sections=sec)
+    by = {f["id"]: f for f in v["features"]}
+    assert [by[i]["status"] for i in (10, 11, 12, 13)] == ["closed", "scheduled", "open", "open"]
+    assert by[12]["matched"] == "section" and by[14]["status"] == "unknown"      # a piece nobody listed stays unknown
+    assert v["unmatched"] == []                                                 # a section row is never "not on the map"
+    assert v["counts"]["trail"] == {"open": 1, "scheduled": 1, "total": 3}      # counts still come from the feed's own rows
+
+
+def test_without_sections_the_pieces_of_one_name_all_take_the_most_open_row():
+    # the behaviour sections replace: any open section lit every Village Way line
+    al = {terrain.norm(i["name"]): terrain.norm("Village Way") for i in VW_ROWS}
+    v = terrain.build_view("x", VW_ROWS, VW_GEO, aliases=al)
+    assert {f["id"]: f["status"] for f in v["features"]}[10] == "open"
+
+
+def test_a_section_row_the_feed_drops_leaves_its_pieces_unknown():
+    sec = {terrain.norm("Village Way - Bowl"): frozenset({10}), terrain.norm("Village Way - Tunnel"): frozenset({11})}
+    v = terrain.build_view("x", [item("Village Way - Bowl", "open")], VW_GEO, sections=sec)
+    assert {f["id"]: f["status"] for f in v["features"]}[11] == "unknown"
+
+
 def test_clean_items_drops_junk_and_defaults_unknown_status_to_closed():
     out = terrain.clean_items([{"kind": "trail", "name": " A ", "status": "OPEN"}, {"kind": "trail", "name": ""},
                                {"kind": "chair", "name": "B"}, {"kind": "lift", "name": "C", "status": "weird"}])
@@ -569,6 +598,25 @@ def test_resort_settings_are_complete(rid):
         assert m["url"].startswith("https://") and m["page"].startswith("https://") and "(c)" in m["credit"]
         assert 1500 <= m["width"] <= 4000 and 0.3 < m["map_x1"] <= 1.0
         assert terrain.load_labels(rid), f"{rid} has a map set up but no labels file"
+    # a sections file (optional) may only name pieces that exist, and no piece may belong to two rows
+    sec = terrain.load_sections(rid)
+    geo_ids = {f["properties"]["id"] for f in terrain.load_geo(rid)["features"]}
+    label_ids = {l["id"] for l in (terrain.load_labels(rid) or {"labels": []})["labels"]}
+    for part, known in (("ways", geo_ids), ("labels", label_ids)):
+        seen: set = set()
+        for name, ids in sec[part].items():
+            assert ids <= known, f"{rid} sections: {name} names {part} that do not exist: {sorted(ids - known)}"
+            assert not ids & seen, f"{rid} sections: {part} {sorted(ids & seen)} belong to two rows"
+            seen |= ids
+
+
+def test_winter_parks_village_way_sections_are_all_set_up():
+    sec = terrain.load_sections("winter-park")
+    rows = ["Bowl", "Switchyard", "Switchyard to Mountain Road", "Mountain Road", "Parkway Bypass", "Tunnel to Parkway"]
+    assert {terrain.norm(f"Village Way - {r}") for r in rows} == set(sec["ways"]) == set(sec["labels"])
+    assert all(sec["ways"][terrain.norm(f"Village Way - {r}")] and sec["labels"][terrain.norm(f"Village Way - {r}")] for r in rows)
+    # and the sections no longer share one alias target, which would make the most open one win again
+    assert terrain.norm("Village Way") not in terrain.load_aliases("winter-park").values()
 
 
 def test_a_bad_settings_file_only_breaks_its_own_resort(monkeypatch):

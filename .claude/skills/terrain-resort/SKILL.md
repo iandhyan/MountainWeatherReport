@@ -120,6 +120,8 @@ Write `app/terrain_data/<id>_aliases.json`:
 {"_note": "resort-feed name -> OpenStreetMap name. Only clear cases: a renamed trail, or a trail OSM draws as one line.", "Feed Name": "Map Name"}
 ```
 
+**A run the feed lists in sections** (several rows like `Run - Upper`, `Run - Middle`, each with its own status, where OSM and the printed map have one name) cannot be aliased to that one name: the most open row would light the whole run. Write `app/terrain_data/<id>_sections.json` instead: `{"Run - Upper": {"ways": [<OSM way ids>], "labels": [<label ids>]}}` (see `winter-park_sections.json`). Decide the pieces from the area each row sits in and its difficulty in the raw feed, and the order of the names along the run; assign whole ways only, and check the result with `terrain.view` / `terrain.label_view` against a scratch database. Remove those rows' aliases.
+
 Add an alias only when you are sure the two names are the same run or lift: a spelling difference, a "Lower"/"Upper" split, or a
 park drawn on its host run. Leave genuinely absent runs unmatched; the page lists them. Check every fuzzy match too. Aim for at
 least 90% of feed names matched, and every lift.

@@ -87,6 +87,25 @@ def load_aliases(rid: str) -> dict[str, str]:
 
 
 @lru_cache(maxsize=8)
+def load_sections(rid: str) -> dict[str, dict[str, frozenset]]:
+    """{"ways": {feed name: map feature ids}, "labels": {...}}, feed names normalised. Missing file = no sections.
+
+    For a feed row that is ONE SECTION of a run the map draws under a single name (Winter Park's "Village Way - Bowl",
+    "Village Way - Switchyard" ...): name matching cannot tell the pieces apart, so the file lists which pieces each row lights.
+    `ways` are ids in the resort's geojson (relief map), `labels` are ids in its labels file (published map)."""
+    p = ALIAS_DIR / f"{rid}_sections.json"
+    out: dict[str, dict[str, frozenset]] = {"ways": {}, "labels": {}}
+    if not p.exists():
+        return out
+    for name, spec in json.loads(p.read_text(encoding="utf-8")).items():
+        if name.startswith("_"):
+            continue
+        for part in out:
+            out[part][norm(name)] = frozenset(spec.get(part, ()))
+    return out
+
+
+@lru_cache(maxsize=8)
 def load_geo(rid: str) -> dict | None:
     p = GEO_DIR / f"{rid}.geojson"
     if not p.exists():
@@ -94,16 +113,28 @@ def load_geo(rid: str) -> dict | None:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] | None = None) -> dict:
+def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] | None = None,
+               sections: dict[str, frozenset] | None = None) -> dict:
     """Join status `items` to the `geo` features.
 
     Returns {"features": [{"id", "status", "matched"}...], "unmatched": [item names], "counts": {...}}.
     A map feature with no status keeps status "unknown" (drawn faint); several map ways can share one name (a trail drawn
-    in pieces) and all take that name's status."""
+    in pieces) and all take that name's status.
+    `sections` (normalised feed name -> feature ids, see `load_sections`) takes a row to exactly those features, whatever
+    they are called: a run the feed lists in sections that the map draws as one name. Such a row never goes through
+    name matching, so it is never "unmatched" and never merges with its sibling rows."""
     aliases = aliases or {}
+    sections = sections or {}
     by_key: dict[tuple[str, str], list[dict]] = {}
+    claimed: dict = {}                               # feature id -> the section row that owns it
     for it in items:
-        by_key.setdefault((it["kind"], norm(it["name"])), []).append(it)
+        key = norm(it["name"])
+        if key in sections:
+            for fid in sections[key]:
+                if fid not in claimed or _rank(it["status"]) < _rank(claimed[fid]["status"]):
+                    claimed[fid] = it
+            continue
+        by_key.setdefault((it["kind"], key), []).append(it)
 
     # map names per kind, for alias targets and the fuzzy pass
     feats = geo.get("features", [])
@@ -145,7 +176,7 @@ def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] |
     for f in feats:
         p = f["properties"]
         slot = f"{p['kind']}|{norm(p.get('name', ''))}"
-        hit = resolved.get(slot)
+        hit = (claimed[p["id"]], "section") if p["id"] in claimed else resolved.get(slot)
         out.append({"id": p["id"],
                     "status": hit[0]["status"] if hit else "unknown",
                     "matched": hit[1] if hit else "none",
@@ -337,7 +368,7 @@ def view(archive, rid: str) -> dict | None:
     if not doc:                                      # no status stored yet: the map still draws, every line "unknown"
         j = build_view(rid, [], geo)
         return {**head, "available": False, "fetched": None, "changed": None, **j}
-    j = build_view(rid, doc["items"], geo, load_aliases(rid))
+    j = build_view(rid, doc["items"], geo, load_aliases(rid), load_sections(rid)["ways"])
     return {**head, "available": True, "fetched": confirmed(doc), "changed": doc["fetched"], **j}
 
 
@@ -367,7 +398,7 @@ def label_view(archive, rid: str) -> dict | None:
         stored = load(archive, rid)
     except Exception:                                # a database blip must not take the map down: draw it without status
         stored = None
-    j = build_view(rid, stored["items"] if stored else [], geo, load_aliases(rid))
+    j = build_view(rid, stored["items"] if stored else [], geo, load_aliases(rid), load_sections(rid)["labels"])
     return {"map": doc["map"], "labels": doc["labels"], "available": bool(stored), "fetched": confirmed(stored) if stored else None, **j}
 
 

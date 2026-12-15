@@ -1,0 +1,9 @@
+{
+ "_note": "Feed rows that are one SECTION of a run the map draws under a single name. Each row lights exactly the map pieces listed here: 'ways' are OpenStreetMap way ids (relief map), 'labels' are label ids in winter-park_labels.json (published map). Read from the resort's list: the area each row sits in (Parsenn Bowl, Mary Jane, Winter Park), its difficulty, and the order of the names along the run. Whole ways only; if a boundary falls inside a way, change it here, never in the geojson (build_terrain_geo.py rewrites that).",
+ "Village Way - Bowl": {"ways": [216511176], "labels": [5]},
+ "Village Way - Switchyard": {"ways": [1344657381, 107391903], "labels": [80]},
+ "Village Way - Switchyard to Mountain Road": {"ways": [1344657380], "labels": [146]},
+ "Village Way - Mountain Road": {"ways": [1587015966, 1587015967], "labels": [173]},
+ "Village Way - Parkway Bypass": {"ways": [107391923], "labels": [168, 199]},
+ "Village Way - Tunnel to Parkway": {"ways": [1581319883, 442937148], "labels": [218]}
+}
