@@ -24,7 +24,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import aggregate, answers, derive, geo, hourly, metrics, rollup, scenarios, stats, terrain, verify
+from . import aggregate, answers, derive, geo, hourly, metrics, rollup, scenarios, snowreport, stats, terrain, verify
 from .archive import open_archive
 from .egress import METER as EGRESS, EgressPaused
 from .blobstore import open_store
@@ -284,6 +284,12 @@ def page_terrain():
 @app.get("/method", include_in_schema=False)
 def page_method():
     return _pg("method.html")
+
+
+@app.get("/robots.txt", include_in_schema=False)
+def robots():
+    """Pages may be indexed; the JSON behind them is not for crawlers (it is rate limited and some of it costs a database read)."""
+    return Response("User-agent: *\nDisallow: /api/\n", media_type="text/plain", headers={"Cache-Control": "public, max-age=86400"})
 
 
 # ---------- data ----------
@@ -864,6 +870,16 @@ def terrain_history(rid: str, days: int = Query(60, ge=1, le=400)):
     if out is None:
         raise HTTPException(404, "no terrain map for this resort")
     return out
+
+
+@app.get("/api/snowreport/{rid}")
+@by_time
+def snow_report(rid: str, days: int = Query(60, ge=1, le=400)):
+    """The snow report the resort itself publishes (new snow in 24 h / 48 h / 7 days, base depth, season total) and the recent days
+    of it. `report` is null for a resort whose feed has none. Reads two small stored documents; fetches nothing."""
+    if rid not in BY_ID:
+        raise HTTPException(404, "unknown resort")
+    return snowreport.view(archive, rid, days)
 
 
 @app.get("/api/terrain/{rid}/labels")

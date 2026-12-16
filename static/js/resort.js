@@ -12,6 +12,39 @@ const GROUPS = [
 // Conditions (the open runs and lifts) exists only for resorts on the Terrain page, and it is that one view with no switch
 const CONDITIONS = { id: 'conditions', label: 'Conditions', views: [['terrain', 'Terrain']] };
 
+// The resort's own snow report (stored by the data job from the resort's feed; `report` is null for a resort whose feed has none).
+// Shown as the resort says it, in whole numbers, with who said it and when. Nothing here is ours or interpreted.
+async function snowReport() {
+  try { return await api('/api/snowreport/' + RID); } catch (e) {
+    if (aborted(e) || e.loading || e.paused) throw e;                   // a missing report is not worth a failed page
+    return null;
+  }
+}
+const AREA_LABEL = { base: 'Base area', mid: 'Mid-mountain', summit: 'Summit' };
+const rin = (v) => (v == null ? '–' : (Number.isInteger(v) ? String(v) : f1(v)) + IN);
+function drawReported(rep, name) {
+  const R = rep && rep.report;
+  if (!R) return null;
+  const head = R.areas[R.headline] || {}, area = AREA_LABEL[R.headline] || '';
+  const fromAll = (k) => (R.all[k] != null ? R.all[k] : head[k]);
+  const whole = R.all.new24_in != null ? 'Whole mountain' : area;
+  const asOf = R.reported ? `Updated ${fmtRun(R.reported)} (${ago(Date.now() / 1000 - R.reported)})` : 'Update time not given';
+  const making = R.snowmaking ? `Snowmaking on${R.making_trails ? `, ${R.making_trails} trails` : ''}` : null;
+  const names = Object.keys(R.areas);
+  const differ = names.length > 1 && names.some((n) => ['base_in', 'new24_in', 'new48_in', 'new7d_in'].some((k) => R.areas[n][k] !== R.areas[names[0]][k]));
+  return h('section', { class: 'reported', 'aria-label': 'Snow reported by the resort' },
+    h('div', { class: 'rep-head' }, h('h2', {}, `Reported by ${name}`), h('span', { class: 'small muted' }, [asOf, making].filter(Boolean).join(' · '))),
+    h('div', { class: 'tiles five' },
+      tile('New snow, 24 h', rin(fromAll('new24_in')), whole),
+      tile('New snow, 48 h', rin(fromAll('new48_in')), whole),
+      tile('New snow, 7 days', rin(fromAll('new7d_in')), whole),
+      tile('Base depth', rin(head.base_in), [area, R.conditions].filter(Boolean).join(' · ')),
+      tile('Season total', rin(R.season_in), 'This season')),
+    differ ? h('details', { class: 'small' }, h('summary', {}, 'By area'),
+      h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ...['Area', 'Base depth', '24 h', '48 h', '7 days'].map((t) => h('th', {}, t)))),
+        h('tbody', {}, ...names.map((n) => h('tr', {}, h('td', {}, AREA_LABEL[n]), ...['base_in', 'new24_in', 'new48_in', 'new7d_in'].map((k) => h('td', {}, rin(R.areas[n][k]))))))))) : null);
+}
+
 function tile(k, v, sub, extra) {
   return h('div', { class: 'tile' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), h('div', { class: 's' }, sub, extra ? ' ' : null, extra || null));
 }
@@ -149,7 +182,7 @@ function resortSwitcher(h1, pool) {
 start({
   nav: 'resorts', windowTools: true, skeleton: 'tiles',
   async render(my) {
-    const data = await api('/api/resort/' + RID, P());
+    const [data, rep] = await Promise.all([api('/api/resort/' + RID, P()), snowReport()]);
     if (stale(my)) return;
     const o = data.summary, r = data.resort, ch = data.change;
     const tids = await terrainIds();
@@ -168,6 +201,8 @@ start({
     t.append(ids.length < 2 ? null : h('span', { class: 'pager' }, h('a', { class: 'btn icon', href: `/resort/${prev.id}`, 'aria-label': `Previous: ${prev.name}` }, icon('left')), h('a', { class: 'btn icon', href: `/resort/${next.id}`, 'aria-label': `Next: ${next.name}` }, icon('right'))));
     const body = clear($('#body'));
     const d50 = ch.available && ch.delta ? ch.delta.p50 : null;
+    const reported = drawReported(rep, r.name);                    // null for a resort whose feed publishes no snow report
+    if (reported) body.append(reported);
     body.append(h('div', { class: 'tiles' },
       tile('Median total', inch(o.total.p50), `10–90%: ${f1(o.total.p10)} to ${inch(o.total.p90)}`, d50 == null ? null : h('span', {}, deltaEl(d50), ' vs 24 h')),
       tile(`P(total ≥ ${S.TT}${IN})`, pct(o.p_total_ge), 'Window total'),

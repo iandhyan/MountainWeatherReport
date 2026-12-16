@@ -137,13 +137,25 @@ def test_font_css_points_at_real_woff2_files_and_the_license_ships_with_them():
     assert "Source Serif Project Authors" in lic and "Public Sans Project Authors" in lic
 
 
+FOOTER_LINKS = {"open-meteo.com", "avalanche.org", "www.weather.gov"}      # credits a visitor can click; nothing is fetched from them
+
+
 def test_the_only_outside_hosts_the_front_end_contacts_are_the_map_tile_servers():
     hosts = set()
+    footer = ""
     for d in ("pages", "css", "js"):
         for f in (ROOT / "static" / d).rglob("*"):
             if f.is_file() and f.suffix in (".html", ".css", ".js"):
-                hosts |= set(re.findall(r"https?://([A-Za-z0-9.-]+)", f.read_text(encoding="utf-8")))
+                text = f.read_text(encoding="utf-8")
+                if f.name == "shell.js":                                         # the footer's anchors are links, not requests
+                    start = text.index("function siteFooter(")
+                    footer = text[start:text.index("\n}\n", start)]
+                    text = text.replace(footer, "")
+                hosts |= set(re.findall(r"https?://([A-Za-z0-9.-]+)", text))
     assert hosts - {"www.w3.org"} <= set(TILE_HOSTS), hosts
+    linked = set(re.findall(r"\ba\('https://([A-Za-z0-9.-]+)", footer))
+    assert linked == FOOTER_LINKS, linked                                         # each one is an anchor (a(...)), never fetch() or src
+    assert set(re.findall(r"https?://([A-Za-z0-9.-]+)", footer)) == FOOTER_LINKS
 
 
 def test_the_map_pages_share_one_credited_base_map():

@@ -376,7 +376,16 @@ async function api(path, params) {
   const r = await fetch(path + (params ? '?' + new URLSearchParams(params) : ''), { signal: path === '/api/status' ? undefined : SIGNAL || undefined });
   window.__perf.push({ path, status: r.status, ms: Math.round(performance.now() - t0), server: r.headers.get('Server-Timing') || '' });
   if (window.__perf.length > 100) window.__perf.shift();
-  if (r.status === 503) throw Object.assign(new Error('loading'), { loading: true });
+  if (r.status === 503) {
+    // 503 means two things: "still building" (wait and ask again) and "the monthly read budget is spent" (waiting does not help:
+    // say so and stop, instead of re-asking forever). The second carries { detail: { paused: true } } and a Retry-After.
+    let body = null;
+    try { body = await r.json(); } catch { /* not JSON: treat as loading */ }
+    if (body && body.detail && body.detail.paused) {
+      throw Object.assign(new Error('paused'), { paused: true, retryAfter: +r.headers.get('Retry-After') || 3600 });
+    }
+    throw Object.assign(new Error('loading'), { loading: true });
+  }
   if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
   return r.json();
 }
@@ -452,10 +461,22 @@ function buildChrome() {
         h('button', { type: 'button', class: 'btn btn-ghost', id: 'check-now', title: 'Waiting for the server', disabled: true, onclick: checkNow }, 'Waiting…'),
         h('span', { class: 'bar-msg', id: 'check-msg', role: 'status', 'aria-live': 'polite' }))),
       h('div', { class: 'busy-bar', 'aria-hidden': 'true' }, h('i'))),
-    h('main', { class: 'view', id: 'view' }));
+    h('main', { class: 'view', id: 'view' }),
+    siteFooter());
   tip = h('div', { id: 'tip', role: 'tooltip' });
   document.body.append(tip);
   updateNavLinks();
+}
+// Credits and the limits of what this is. Open-Meteo asks for attribution and is free for non-commercial use only; the safety line
+// matters more than the credit: a snow total is not an avalanche forecast. Hidden on the full-screen map pages (app.css).
+function siteFooter() {
+  const a = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+  return h('footer', { class: 'site-foot', id: 'site-foot' },
+    h('p', {}, 'An independent forecast summary, not an official forecast. It says nothing about avalanche danger, road conditions or whether a lift is running. ',
+      'For backcountry or travel decisions use ', a('https://avalanche.org', 'your regional avalanche center'), ' and ', a('https://www.weather.gov', 'the National Weather Service'), '.'),
+    h('p', {}, 'Forecast data: ', a('https://open-meteo.com', 'Open-Meteo.com'), ' (ECMWF, NOAA, Environment Canada and Google model output). ',
+      'Gauges: USDA NRCS SNOTEL. Maps: Esri, OpenStreetMap contributors.'),
+    h('p', { id: 'foot-run' }));
 }
 function updateNavLinks() { /* the links carry no settings any more (they come from localStorage), so there is nothing to refresh */ }
 
@@ -473,7 +494,12 @@ async function waitReady() {
     STATUS = st;
     refreshButton();                           // a site that never allows refresh drops the button now, not after the forecast has loaded
     if (st.ready) return;
-    if (st.state === 'error') { showLoading('No forecast data', st.error || 'The first download failed. Retrying every 30 minutes.', 0, true); await sleep(4000); continue; }
+    if (st.state === 'error') {
+      // the all-in-one app retries its own download; the read-only website only reads what the data job stored, so it has nothing to retry
+      const own = st.role !== 'web';
+      showLoading('No forecast data', own ? (st.error || 'The first download failed. Retrying every 30 minutes.') : 'The stored forecast could not be read just now. This page keeps trying.', 0, true);
+      await sleep(4000); continue;
+    }
     const sec = Math.round((Date.now() - t0) / 1000), total = st.progress.total;
     // the server may have been asleep: say so once the wait is long enough to feel like something is wrong
     const note = sec >= 6 ? `Waiting ${sec} s. The first visit after a quiet spell can take up to a minute while the server wakes and reads the forecast.` : null;
@@ -494,14 +520,27 @@ function refreshButton() {
   rb.title = waiting ? 'Waiting for the server to load the forecast' : 'Check for new model runs';
 }
 
+// How old the newest model run is. Runs start every 6 h and post 7-10 h later, so a newest run under 12 h old is normal, 12-24 h
+// means a pass was probably missed (GitHub's scheduler drops some), and over 24 h means the data job has stopped.
+const STALE_WARN_H = 12, STALE_BAD_H = 24;
+function runAge(initUtc, now = Date.now() / 1000) {
+  const hrs = Math.max(0, (now - initUtc) / 3600);
+  const label = hrs < 1 ? '' : hrs < 48 ? `${Math.round(hrs)} h ago` : `${Math.round(hrs / 24)} days ago`;
+  return { hrs, label, level: hrs >= STALE_BAD_H ? 'old' : hrs >= STALE_WARN_H ? 'late' : 'ok' };
+}
 function updateChip() {
   refreshButton();
   const c = $('#runs-chip');
   if (!c || !STATUS || !STATUS.runs) return;
   clear(c);
   const runs = Object.values(STATUS.runs), latest = Math.max(...runs.map((r) => r.init_utc));
-  c.append('Latest run: ', h('b', {}, fmtRun(latest)));
-  c.title = ['Forecast model run times (Mountain time)', ...runs.map((r) => `${r.short}  ${fmtRun(r.init_utc)}`)].join('\n');
+  const age = runAge(latest);
+  c.append('Latest run: ', h('b', {}, fmtRun(latest)), age.label ? h('span', { class: 'age', 'data-level': age.level }, ` · ${age.label}`) : null);
+  c.dataset.level = age.level;
+  const fr = $('#foot-run');                  // the bar's chip is hidden on a phone, so the footer says it too
+  if (fr) { clear(fr).append('Newest model run: ', h('span', { class: 'foot-run', 'data-level': age.level }, `${fmtRun(latest)}${age.label ? ` (${age.label})` : ''}`)); }
+  c.title = ['Forecast model run times (Mountain time)', ...runs.map((r) => `${r.short}  ${fmtRun(r.init_utc)}`),
+    ...(age.level !== 'ok' ? ['', 'Newer runs are normally stored within a few hours of posting. This one is overdue: the data job may have missed a pass.'] : [])].join('\n');
 }
 
 // Look for new forecast runs now. The server only fetches a run it does not already have, so this is cheap when nothing is new.
@@ -551,6 +590,7 @@ function buildToolbar() {
 }
 function setTitle(text, sub) {
   const t = clear($('#ttl'));
+  document.title = `${text} · Rockies snow`;           // the tab, history and a shared link read this, not the heading
   t.append(h('h1', {}, text));
   if (sub) t.append(h('span', { class: 'sub' }, sub));
 }
@@ -629,7 +669,8 @@ async function render() {
   try { await PAGE.render(my); const b = $('#banner'); if (b && my === token) b.remove(); } catch (e) {
     if (aborted(e) || my !== token) return;
     if (e.loading) { await start(PAGE, true); return; }
-    showBanner(e.message);
+    if (e.paused) { showPaused(e); return; }
+    showBanner(e.message, true);
   } finally {
     if (my === token) {
       setBusy(false);
@@ -639,13 +680,28 @@ async function render() {
     }
   }
 }
-function showBanner(msg) {
+// A banner above the page. `retry` adds a button that draws the page again. The raw message stays visible (it helps a bug report)
+// but follows a sentence a visitor can read.
+function showBanner(msg, retry) {
   let b = $('#banner');
   if (!b) { b = h('div', { id: 'banner', class: 'banner', role: 'alert' }); document.body.prepend(b); }
-  b.textContent = 'Request failed: ' + msg;
+  clear(b).append('Something went wrong loading this page. ', h('span', { class: 'muted' }, String(msg || '')));
+  if (retry) b.append(' ', h('button', { type: 'button', class: 'btn', onclick: () => { b.remove(); render(); } }, 'Try again'));
+}
+// The read budget is spent (see app/egress.py): the pages already on screen stay, a new answer has to wait. Say how long, once.
+function showPaused(e) {
+  const mins = Math.max(1, Math.round((e.retryAfter || 3600) / 60));
+  const when = mins >= 90 ? `about ${Math.round(mins / 60)} hours` : mins >= 50 ? 'about an hour' : `about ${mins} minutes`;
+  const text = `Reads from the forecast database are paused to stay inside the free-tier limit. Try again in ${when}.`;
+  if ($('#body') && $('#body').childElementCount) {
+    let b = $('#banner');
+    if (!b) { b = h('div', { id: 'banner', class: 'banner', role: 'alert' }); document.body.prepend(b); }
+    clear(b).append(text);
+  } else showLoading('Reads paused', text, 0, true);
 }
 window.addEventListener('error', (e) => showBanner(e.message));
-window.addEventListener('unhandledrejection', (e) => aborted(e.reason) || (e.reason && e.reason.loading) ? e.preventDefault() : showBanner(String((e.reason && e.reason.message) || e.reason)));
+window.addEventListener('unhandledrejection', (e) => aborted(e.reason) || (e.reason && e.reason.loading) ? e.preventDefault()
+  : e.reason && e.reason.paused ? (e.preventDefault(), showPaused(e.reason)) : showBanner(String((e.reason && e.reason.message) || e.reason)));
 const stale = (my) => my !== token;
 
 // Entry point. page = {nav, windowTools, render(my)}; pages fill #body and call setTitle().
@@ -663,7 +719,7 @@ async function start(page, again) {
   }
   for (;;) {                                 // a "loading" answer (the server is still building, or another machine answered) means wait again
     await waitReady();
-    try { META = await api('/api/meta'); break; } catch (e) { if (!e.loading) throw e; }
+    try { META = await api('/api/meta'); break; } catch (e) { if (e.paused) { showPaused(e); return; } if (!e.loading) throw e; }
   }
   if (page.scope !== false && !scopedResorts().length) { showNoScopeData(); return; }
   S.end = Math.min(S.end || META.horizon, META.horizon);
