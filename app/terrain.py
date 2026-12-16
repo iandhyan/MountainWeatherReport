@@ -38,6 +38,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable
 
+from . import snowreport
+
 HERE = Path(__file__).resolve().parent
 GEO_DIR = HERE.parent / "static" / "data" / "terrain"
 ALIAS_DIR = HERE / "terrain_data"
@@ -578,6 +580,11 @@ def mtnpowder(path: str) -> Adapter:
                     raw = lift.get("StatusEnglish") or lift.get("Status")
                     items.append({"kind": "lift", "name": lift["Name"], "status": status_of(raw), "raw": raw,
                                   "difficulty": None, "groomed": None, "note": raw_note(raw)})
+        for resort in feed["Resorts"]:                # the resort's own snow report rides the same answer (no extra request)
+            report = snowreport.parse(resort.get("SnowReport"))
+            if report:
+                items.append({"kind": "snow_report", "report": report})
+                break
         return items
     return fetch
 
@@ -673,6 +680,8 @@ def poll(archive, client, rid: str, now: float | None = None) -> tuple[str, list
     if adapter is None:
         return "skipped", []
     raw_items = list(adapter(client))
+    reports = [it["report"] for it in raw_items if it.get("kind") == "snow_report"]      # an adapter may add the resort's snow report
+    raw_items = [it for it in raw_items if it.get("kind") != "snow_report"]
     unmapped = sorted({str(it["raw"]) for it in raw_items if it.get("raw") is not None and not classify(it["raw"])[1]})
     items = clean_items(raw_items)
     if not items:
@@ -681,6 +690,8 @@ def poll(archive, client, rid: str, now: float | None = None) -> tuple[str, list
     live = lifts_live(now, resort_tz(rid))
     out = store(archive, rid, items, now, live)
     record_day(archive, rid, items, now, live)    # every good poll, changed or not: each day with a poll gets its document
+    if reports:                                   # after the terrain is safely stored: a snow-report problem never costs the status
+        snowreport.store(archive, rid, reports[0], day_of(now, resort_tz(rid)), now)
     return out, unmapped
 
 
