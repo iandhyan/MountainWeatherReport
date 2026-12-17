@@ -24,6 +24,8 @@
   /* one hue per model, in the order of META.models (IFS, GFS, AIFS, GEM, AIGEFS, WN2); used only by the Models tab's scenario lines */
   --m1: #2a78d6; --m2: #eb6834; --m3: #1baf7a; --m4: #d99100; --m5: #e87ba4; --m6: #008300;
   --when: #A9630A;         /* timing */
+  --new-1: #F2A900;        /* share clips: terrain that opened since yesterday */
+  --new-2: #0C9AA6;        /* share clips: opened earlier, since last Sunday */
   --cell0: #E7ECE7;
   /* snow ramp, light to deep: heat-map cells darken with the amount; lines use r5, area fills r2 */
   --r0: #DCEAF3; --r1: #B5D3E6; --r2: #86B6D3; --r3: #5B98BE; --r4: #3B7BA3; --r5: #25607F; --r6: #14445D;
@@ -627,6 +629,19 @@ body[data-page="terrain"] .toolbar { display: none; }
 body.embed .appbar { display: none; }
 body.embed .terrain-wrap { height: 100vh; height: 100dvh; min-height: 0; }
 body.embed .terrain-panel { left: 8px; top: 8px; max-width: min(300px, calc(100vw - 64px)); }
+/* ?share=1: the 3D map as a frame of a share clip (scripts/make_share.py drives it at 540 px, two device pixels each): no controls, a
+   title, a legend with the counts and the credits drawn over the map so they are in every frame */
+body.share .terrain-panel, body.share .tctl, body.share .thover { display: none; }
+body.share { overflow: hidden; background: #fbfbf9; }
+body.share .tlabel .tl { font-size: 12.5px; }
+.sh-top, .sh-legend, .sh-credit { position: absolute; z-index: 700; pointer-events: none; color: var(--ink); }
+.sh-top { left: 12px; top: 12px; padding: 8px 12px 9px; background: var(--bar); border: 1px solid var(--hair); border-radius: var(--radius); }
+.sh-resort { font: 650 21px/1.1 var(--font-display); }
+.sh-sub { margin-top: 2px; font: 600 11.5px/1.2 var(--font); color: var(--ink-2); letter-spacing: .02em; }
+.sh-legend { left: 12px; bottom: 26px; display: grid; gap: 5px; padding: 8px 12px; background: var(--bar); border: 1px solid var(--hair); border-radius: var(--radius); font: 600 12.5px/1.2 var(--font); }
+.sh-legend .sw { display: inline-block; width: 22px; height: 5px; border-radius: 3px; margin-right: 8px; vertical-align: 2px; }
+.sh-legend .n { font-weight: 700; }
+.sh-credit { left: 12px; right: 12px; bottom: 6px; font: 500 9.5px/1.2 var(--font); color: var(--ink-2); text-shadow: 0 0 3px #fff, 0 0 3px #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* the resort page's Terrain tab */
 .tframe { display: block; width: 100%; height: clamp(420px, 65vh, 760px); border: 1px solid var(--hair); border-radius: var(--radius-lg); background: var(--band); }
 /* topo view: an oversize square map box rotated inside a clipping wrapper (sized and turned by terrain.js) */

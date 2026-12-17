@@ -31,5 +31,8 @@ Thumbs.db
 # resort trail-map images (the resorts' artwork): local scratch, uploaded to the private bucket by hand
 maps_cache/
 
+# share clips and captions made by scripts/make_share.py: review and post by hand, never committed
+share_out/
+
 # the Terrain page's trail geometry is source data, not runtime data
 !static/data/

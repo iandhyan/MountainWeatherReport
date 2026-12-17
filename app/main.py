@@ -872,6 +872,17 @@ def terrain_history(rid: str, days: int = Query(60, ge=1, le=400)):
     return out
 
 
+@app.get("/api/terrain/{rid}/changes")
+@by_time
+def terrain_changes(rid: str):
+    """What opened (and closed) since yesterday and since last Sunday, by name and as map-feature ids: what the share clips draw.
+    Reads the history summary and up to three day documents (about 25 KB, reused for a minute on the web tier); fetches nothing."""
+    out = terrain.window_changes(archive, rid)
+    if out is None:
+        raise HTTPException(404, "no terrain map for this resort")
+    return out
+
+
 @app.get("/api/snowreport/{rid}")
 @by_time
 def snow_report(rid: str, days: int = Query(60, ge=1, le=400)):

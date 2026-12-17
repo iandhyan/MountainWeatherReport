@@ -31,3 +31,4 @@ scripts
 Dockerfile
 docker-compose.yml
 fly.toml
+share_out

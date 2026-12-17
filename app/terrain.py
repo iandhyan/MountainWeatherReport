@@ -400,6 +400,195 @@ def history(archive, rid: str, days: int = 60) -> dict | None:
     return out
 
 
+# ---------- what opened since yesterday and since last Sunday (the share clips, scripts/make_share.py) ----------
+def _day_label(base: str, target: str, word: str) -> str:
+    """"since yesterday" when the base day is the day asked for, otherwise "since Dec 14" (the day we actually have)."""
+    if base == target:
+        return f"since {word}"
+    from datetime import date
+    d = date.fromisoformat(base)
+    return f"since {d.strftime('%b')} {d.day}"
+
+
+def window_days(keys: list[str]) -> dict | None:
+    """Which stored days the two windows compare today with. `keys` = the days that have a document, any order. Today is the newest.
+    Yesterday = the day before today, and last Sunday = the latest Sunday before today (7 days back when today is a Sunday); a day we
+    do not have falls back to the nearest earlier one we do, and the label says which. None when there is no day, or none before today."""
+    from datetime import date, timedelta
+    days = sorted(set(keys))
+    if len(days) < 2:
+        return None
+    today = days[-1]
+    t = date.fromisoformat(today)
+    asks = {"yesterday": ("yesterday", (t - timedelta(days=1)).isoformat()),
+            "sunday": ("Sunday", (t - timedelta(days=(t.weekday() + 1) % 7 or 7)).isoformat())}
+    out = []
+    for key, (word, target) in asks.items():
+        have = [d for d in days[:-1] if d <= target]
+        if have:
+            out.append({"key": key, "base": have[-1], "label": _day_label(have[-1], target, word), "target": target})
+    if len(out) == 2 and out[0]["base"] == out[1]["base"]:      # a Monday: both ask for the same day, so there is one window
+        out = [{**out[0], "merged": True}]
+    return {"today": today, "windows": [{"merged": False, **w} for w in out]}
+
+
+def _day_items(doc: dict | None) -> list[dict]:
+    return [{"kind": k, "name": n, "status": s} for k in ("trail", "lift") for n, s in ((doc or {}).get(k) or {}).items()]
+
+
+def _open_ids(rid: str, items: list[dict], geo: dict) -> set:
+    v = build_view(rid, items, geo, load_aliases(rid), load_sections(rid)["ways"])
+    return {f["id"] for f in v["features"] if f["status"] == "open"}
+
+
+def window_changes(archive, rid: str) -> dict | None:
+    """What /api/terrain/<id>/changes serves: for "since yesterday" and "since last Sunday" (see `window_days`), the runs and lifts
+    that are open on the newest day and were not open on the earlier one (`opened`, by the feed's own names, with the resort's
+    difficulty colour when the live document has it), those that were open and are not now (`closed`), and the ids of the map
+    features that lit up (`ids`: the same name matching as the page, so a run the feed lists in sections lights only its pieces).
+    A day document holds each name's BEST status of its day, so "opened since Sunday" means: not open at any poll on Sunday, open at
+    some poll today. Reads the summary and up to three day documents (about 25 KB, memoised on the web tier). None = unknown resort."""
+    if rid not in RESORT_IDS:
+        return None
+    summary = _read(archive, days_key(rid)) or {"days": {}}
+    plan = window_days(list(summary["days"]))
+    if plan is None:
+        return {"id": rid, "today": max(summary["days"], default=None), "windows": []}
+    want = {plan["today"], *(w["base"] for w in plan["windows"])}
+    docs = (getattr(archive, "kv_get_many_read", None) or archive.kv_get_many)([day_key(rid, d) for d in sorted(want)])
+    today = docs.get(day_key(rid, plan["today"]))
+    if not today:
+        return {"id": rid, "today": plan["today"], "windows": []}
+    live = load(archive, rid) or {}
+    hard = {(i["kind"], i["name"]): i.get("difficulty") for i in live.get("items", [])}
+    geo = load_geo(rid)
+    now_ids = _open_ids(rid, _day_items(today), geo) if geo else set()
+    windows = []
+    for w in plan["windows"]:
+        before = docs.get(day_key(rid, w["base"]))
+        if not before:
+            continue
+        opened, closed = [], []
+        for kind in ("lift", "trail"):
+            for name in sorted(today[kind]):
+                was, now = before[kind].get(name) == "open", today[kind][name] == "open"
+                if now and not was:
+                    opened.append({"kind": kind, "name": name, "difficulty": hard.get((kind, name))})
+                elif was and not now:
+                    closed.append({"kind": kind, "name": name})
+        ids = sorted(now_ids - _open_ids(rid, _day_items(before), geo)) if geo else []
+        windows.append({"key": w["key"], "base": w["base"], "label": w["label"], "merged": w["merged"],
+                        "filled_from": before.get("filled_from"),       # the base day is a copy of this real day (see `fill_gaps`)
+                        "opened": opened, "closed": closed, "ids": ids})
+    return {"id": rid, "today": plan["today"], "windows": windows}
+
+
+# ---------- days the poll missed: a record copied from the nearest real day (manual ingest step `terrain_gaps`) ----------
+# GitHub's scheduler drops runs, so a whole day can have no poll at all and the history has a hole (the chart, "since Sunday"). The
+# owner's rule: a missing day takes the data of the nearest day that WAS polled, the later one on a tie (Saturday <- Friday, Sunday <-
+# Monday). The copy is a real document and summary entry like any other, marked `filled_from` and `polls: 0` (no status check
+# happened that day), so nothing downstream needs a special case.
+FILL_MAX_GAP = 7                          # days in a row: a longer outage stays a visible gap
+
+
+def _days_between(a: str, b: str) -> int:
+    from datetime import date
+    return (date.fromisoformat(b) - date.fromisoformat(a)).days
+
+
+def _day_plus(day: str, n: int) -> str:
+    from datetime import date, timedelta
+    return (date.fromisoformat(day) + timedelta(days=n)).isoformat()
+
+
+def fill_source(day: str, real: list[str]) -> str | None:
+    """The polled day `day` takes its data from: the nearest in `real` (days that have a polled record), the later on a tie."""
+    if not real:
+        return None
+    return min(real, key=lambda r: (abs(_days_between(day, r)), -_days_between(day, r)))
+
+
+def fill_gaps(archive, rid: str) -> dict:
+    """Write the records of days that have none, between the first and the newest polled day of resort `rid` (never past the newest,
+    so a stopped job is not papered over; never a gap longer than FILL_MAX_GAP; never over an existing record). Idempotent. A day
+    whose record exists but whose summary entry is missing (a poll that read the summary before this wrote it can overwrite it) gets
+    just its entry back. Returns {"filled": [(day, source)], "restored": [day], "skipped": [(day, why)]}."""
+    out: dict = {"filled": [], "restored": [], "skipped": []}
+    if rid not in RESORT_IDS:
+        return out
+    summary = archive.kv_get(days_key(rid)) or {"v": 1, "days": {}}
+    days = summary["days"]
+    real = sorted(d for d, e in days.items() if not e.get("filled_from"))
+    if len(real) < 2:
+        return out
+    first, last = real[0], real[-1]
+    missing = [d for d in (_day_plus(first, i) for i in range(_days_between(first, last) + 1)) if d not in days]
+    if not missing:
+        return out
+    docs = archive.kv_get_many([day_key(rid, d) for d in missing])
+    changed = False
+    todo = []
+    for d in missing:                                          # a record without its entry: restore the entry
+        doc = docs.get(day_key(rid, d))
+        if doc and isinstance(doc.get("trail"), dict) and isinstance(doc.get("lift"), dict):
+            days[d] = {"trail": _counts(doc["trail"]), "lift": _counts(doc["lift"]), "polls": int(doc.get("polls") or 0),
+                       **({"filled_from": doc["filled_from"]} if doc.get("filled_from") else {})}
+            if not doc.get("filled_from"):
+                real.append(d)
+            out["restored"].append(d)
+            changed = True
+        else:
+            todo.append(d)
+    real.sort()
+    run: list[str] = []                                        # consecutive missing days: too long a run stays a hole
+    groups: list[list[str]] = []
+    for d in todo:
+        if run and _days_between(run[-1], d) == 1:
+            run.append(d)
+        else:
+            run = [d]
+            groups.append(run)
+    writes: dict = {}
+    for g in groups:
+        if len(g) > FILL_MAX_GAP:
+            out["skipped"].extend((d, f"gap of {len(g)} days") for d in g)
+            continue
+        for d in g:
+            src = fill_source(d, real)
+            sdoc = (archive.kv_get(day_key(rid, src)) if src else None)
+            if not sdoc or not isinstance(sdoc.get("trail"), dict) or not isinstance(sdoc.get("lift"), dict):
+                out["skipped"].append((d, f"no record of {src}"))
+                continue
+            doc = {"v": 1, "day": d, "polls": 0, "first": None, "last": None, "trail": dict(sdoc["trail"]), "lift": dict(sdoc["lift"]),
+                   "filled_from": src}
+            writes[day_key(rid, d)] = doc
+            days[d] = {"trail": _counts(doc["trail"]), "lift": _counts(doc["lift"]), "polls": 0, "filled_from": src}
+            out["filled"].append((d, src))
+            changed = True
+    if changed:
+        writes[days_key(rid)] = summary
+        archive.kv_set_many(writes)
+    return out
+
+
+def fill_all(archive) -> tuple[str, str]:
+    """The ingest step `terrain_gaps`: `fill_gaps` for every resort with a Terrain map. One resort failing never stops the others."""
+    parts, bad, wrote = [], [], 0
+    for rid in RESORT_IDS:
+        try:
+            r = fill_gaps(archive, rid)
+        except Exception as e:                                  # noqa: BLE001  (a database blip on one resort)
+            bad.append(f"{rid}: {type(e).__name__}")
+            continue
+        wrote += len(r["filled"]) + len(r["restored"])
+        bits = [f"{d} <- {s}" for d, s in r["filled"]] + [f"{d} entry restored" for d in r["restored"]] + [f"{d} left ({why})" for d, why in r["skipped"]]
+        if bits:
+            parts.append(f"{rid}: " + ", ".join(bits))
+    if bad:
+        return "error", "; ".join(bad + parts)
+    return ("stored" if wrote else "have"), "; ".join(parts) or "no missing days"
+
+
 def view(archive, rid: str) -> dict | None:
     """What /api/terrain/<id> serves: the join of the stored status and the geometry. None = unknown resort."""
     from .resorts import BY_ID                      # local: keeps this module importable without the resort registry

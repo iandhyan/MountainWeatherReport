@@ -16,6 +16,7 @@ so running this twice in a row does almost nothing the second time):
     aggregate      the default-view answers (outlook, resorts, changes, map) for the newest runs, stored for the site to serve -> archive
     verify         per-model station forecast snapshots + performance scores -> archive
     terrain        open/closed trails and lifts at the Terrain page's resorts  -> archive (own workflow: not in --fast)
+    terrain_gaps   BY HAND ONLY (--only): a day the terrain poll missed gets a record copied from the nearest polled day -> archive
     radar         model radar frames when a newer HRRR/GFS run exists     -> storage
     pattern        a GEFS pressure-pattern cycle                            -> storage
     housekeeping   daily rollups, then prune old runs (SNOW_RETENTION_DAYS) -> archive
@@ -35,6 +36,8 @@ from .config import settings as default_settings
 NL = "\n"
 
 STEPS = ("forecast", "hrrr", "snotel", "derive", "aggregate", "verify", "terrain", "radar", "pattern", "housekeeping")
+# Run by hand only (`--only`): never part of a default or --fast pass.
+MANUAL = ("terrain_gaps",)
 # The weather job. Terrain is left out on purpose: it has its own schedule (terrain.yml) tied to each resort's local clock.
 FAST = ("forecast", "hrrr", "snotel", "derive", "aggregate", "verify", "radar", "housekeeping")
 CRITICAL = ("forecast", "derive", "aggregate", "housekeeping")              # --lenient: other steps may fail without failing the job
@@ -180,6 +183,12 @@ def step_terrain(p: Parts, force: bool = False):
     return terrain.update_all(p.archive, p.terrain_client)
 
 
+def step_terrain_gaps(p: Parts, force: bool = False):
+    """Days the terrain poll missed get a record copied from the nearest polled day (app/terrain.py `fill_gaps`). Manual: `--only terrain_gaps`."""
+    from . import terrain
+    return terrain.fill_all(p.archive)
+
+
 def step_radar(p: Parts, force: bool = False):
     r = p.radar.run_once(force)
     return {"built": "stored", "have": "have"}.get(r, "error"), p.radar.error if r == "error" else (
@@ -201,7 +210,7 @@ def step_housekeeping(p: Parts, force: bool = False):
 
 
 HANDLERS = {"forecast": step_forecast, "hrrr": step_hrrr, "snotel": step_snotel, "derive": step_derive, "aggregate": step_aggregate,
-            "verify": step_verify, "terrain": step_terrain, "radar": step_radar,
+            "verify": step_verify, "terrain": step_terrain, "terrain_gaps": step_terrain_gaps, "radar": step_radar,
             "pattern": step_pattern, "housekeeping": step_housekeeping}
 
 
@@ -274,10 +283,10 @@ def markdown_summary(results: list[dict], code: int, secs: float, label: str = "
 def parse_steps(args) -> tuple[str, ...]:
     if args.only:
         wanted = tuple(s.strip() for s in args.only.split(",") if s.strip())
-        unknown = [s for s in wanted if s not in STEPS]
+        unknown = [s for s in wanted if s not in STEPS + MANUAL]
         if unknown:
-            raise SystemExit(f"unknown step(s): {', '.join(unknown)} (choose from {', '.join(STEPS)})")
-        return tuple(s for s in STEPS if s in wanted)
+            raise SystemExit(f"unknown step(s): {', '.join(unknown)} (choose from {', '.join(STEPS + MANUAL)})")
+        return tuple(s for s in STEPS + MANUAL if s in wanted)
     return FAST if args.fast else STEPS
 
 
@@ -325,7 +334,7 @@ def main(argv=None, settings=None, parts: Parts | None = None) -> int:
     settings = settings or default_settings
     ap = argparse.ArgumentParser(prog="python -m app.ingest_once", description="One ingest pass, then exit.")
     ap.add_argument("--fast", action="store_true", help="the weather job: everything except the pressure-pattern cycle and terrain (its own schedule)")
-    ap.add_argument("--only", help="comma separated steps: " + ", ".join(STEPS))
+    ap.add_argument("--only", help="comma separated steps: " + ", ".join(STEPS) + " (and, by hand only: " + ", ".join(MANUAL) + ")")
     ap.add_argument("--lenient", action="store_true", help="only forecast / housekeeping failures fail the job")
     ap.add_argument("--summary", metavar="FILE", help="append a markdown results table to this file")
     ap.add_argument("--force-radar", action="store_true", help="rebuild the radar frame list even if the runs are unchanged")

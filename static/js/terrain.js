@@ -7,8 +7,12 @@
      MapLibre GL on our own elevation tiles where WebGL works (see "3D topo view"); otherwise by Leaflet, turned and tilted. */
 let TLIST = null, tmap = null, tlayer = null, TGEO = null, TVIEW = null, TID = null, TMODE = 'topo', TPUB = null;
 // ?embed=1: shown inside the resort page's Terrain tab (a frame): no site bar, no resort picker, nothing remembered
-const TEMBED = new URLSearchParams(location.search).get('embed') === '1';
+// ?share=1: one frame source for the share clips (scripts/make_share.py): the 3D map with what opened since yesterday and since last Sunday
+// lit up, no controls, a title and a legend. It is an embed that also remembers nothing; see "Share clips" below.
+const TSHARE = new URLSearchParams(location.search).get('share') === '1';
+const TEMBED = TSHARE || new URLSearchParams(location.search).get('embed') === '1';
 if (TEMBED) document.body.classList.add('embed');
+if (TSHARE) document.body.classList.add('share');
 const TF = { openOnly: false, groomed: false, diff: new Set(['green', 'blue', 'black', 'dbl', 'park']) };
 
 // OSM piste:difficulty -> the North American colour class (the resort's own rating, already one of these classes, wins)
@@ -262,6 +266,7 @@ function tlabelsLayout() {
     if (T3) {
       const c = T3.getContainer();
       W = c.clientWidth; H = c.clientHeight; z = T3.getZoom() + 1;
+      if (TSHARE) z = Math.max(z, 13);                  // a share frame names its few new runs at any zoom
       at = (l) => { const q = T3.project([l.ll.lng, l.ll.lat]); return [q.x, q.y, 1]; };
     } else {
       ({ width: W, height: H } = tview()); z = tmap.getZoom();
@@ -269,19 +274,21 @@ function tlabelsLayout() {
       at = (l) => { const cp = tmap.latLngToContainerPoint(l.ll), [sx, sy, k] = tproj(cp.x - half.x, cp.y - half.y); return [sx + W / 2, sy + H / 2, k]; };
     }
     const rank = (l, st) => (l.p.kind === 'lift' ? 0 : st && st.status === 'open' ? 1 : 2);
-    const cands = [];
+    const cands = [], named = new Set();
     for (const l of TLAB) {
       const st = stById.get(l.p.id);
       if (!tshown(l.p, st) || (l.p.kind !== 'lift' && (z < 13 || tlo()))) continue;
+      if (TSHARE && !TFRESH.has(l.p.id)) continue;       // a share frame names only the terrain that opened
       cands.push({ l, st, r: rank(l, st) });
     }
     cands.sort((a, b) => a.r - b.r || b.l.len - a.l.len);
     for (const { l, st } of cands) {
-      const [x, y, k] = at(l), w = (l.p.name.length * 6.2 + 10 + (st && st.note ? 12 : 0)) * k, hh = 16 * k;   // far names print smaller (Leaflet tilt)
+      if (TSHARE && (kept.length >= TSHARE_NAMES || named.has(l.p.name))) continue;   // a few names, each once (a run is several map pieces)
+      const [x, y, k] = at(l), w = (l.p.name.length * (TSHARE ? 7.2 : 6.2) + 10 + (st && st.note ? 12 : 0)) * k, hh = 16 * k;   // far names print smaller (Leaflet tilt)
       const box = [x - w / 2, y - hh / 2, x + w / 2, y + hh / 2];
       if (box[0] < 0 || box[1] < 0 || box[2] > W || box[3] > H) continue;
       if (kept.some((o) => box[0] < o[2] && o[0] < box[2] && box[1] < o[3] && o[1] < box[3])) continue;
-      kept.push(box); show.add(l);
+      kept.push(box); show.add(l); named.add(l.p.name);
       const status = st ? st.status : 'unknown';
       const cls = l.p.kind === 'lift' ? 'lift' : status === 'open' ? '' : status === 'hold' ? 'wait' : status === 'scheduled' ? 'sched' : status === 'closed' ? 'closed' : 'unk';
       const color = l.p.kind === 'lift' ? LIFT : status === 'open' ? DIFF_COLOR[diffOf(l.p, st)] : '';
@@ -487,7 +494,8 @@ function tdraw3d() {
     const p = f.properties, st = stById.get(p.id);
     if (!tshown(p, st)) continue;
     const d = diffOf(p, st);
-    features.push({ type: 'Feature', geometry: f.geometry, properties: { cls: tcls(p, st), color: DIFF_COLOR[d], dbl: d === 'dbl' ? 1 : 0, html: thtml(p, st) } });
+    const fresh = TSHARE ? TFRESH.get(p.id) || '' : '';       // share clip: 'y' opened since yesterday, 's' earlier since Sunday
+    features.push({ type: 'Feature', geometry: f.geometry, properties: { cls: tcls(p, st), color: DIFF_COLOR[d], dbl: d === 'dbl' ? 1 : 0, html: thtml(p, st), fresh, dim: TSHARE && !fresh ? 1 : 0 } });
   }
   T3.getSource('trails').setData({ type: 'FeatureCollection', features });
   tlabelsLayout();
@@ -501,13 +509,15 @@ function t3ui() {                                        // compass and 2D/3D bu
 
 async function tload3d() {
   T3ON = true;
-  const [geo, view, dem] = await Promise.all([
+  const [geo, view, dem, , chg] = await Promise.all([
     fetch(`/static/data/terrain/${TID}.geojson`).then((r) => r.json()),
     api(`/api/terrain/${TID}`),
     fetch(`/static/data/terrain/dem/${TID}/meta.json`).then((r) => { if (!r.ok) throw new Error('no elevation tiles for this resort'); return r.json(); }),
     tmaplibre(),
+    TSHARE ? api(`/api/terrain/${TID}/changes`) : null,
   ]);
   TGEO = geo; TVIEW = view;
+  if (TSHARE) tshareWindows(chg);
   try { TNAMES = localStorage.getItem('snow.terrain.names') !== '0'; } catch { /* private mode */ }
   const body = clear($('#body'));
   body.append(h('div', { class: 'terrain-wrap' },
@@ -530,7 +540,9 @@ async function tload3d() {
         { id: 'bg', type: 'background', paint: { 'background-color': '#fbfbf9' } },
         { id: 'relief', type: 'raster', source: 'relief', paint: { 'raster-opacity': 0.8, 'raster-contrast': 0.15 } },
         { id: 'shade', type: 'hillshade', source: 'dem2', paint: { 'hillshade-exaggeration': 0.3, 'hillshade-shadow-color': '#38485a', 'hillshade-highlight-color': '#ffffff', 'hillshade-accent-color': '#5a6a7a' } },
-        ...T3LINES.map(([c, paint]) => ({ id: `t3-${c}`, type: 'line', source: 'trails', filter: ['==', ['get', 'cls'], c], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint })),
+        ...T3LINES.map(([c, paint]) => ({ id: `t3-${c}`, type: 'line', source: 'trails', filter: ['==', ['get', 'cls'], c], layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: TSHARE && (c === 'open' || c === 'lift-open') ? { ...paint, 'line-opacity': ['case', ['==', ['get', 'dim'], 1], 0.4, 1] } : paint })),   // share: what did not just open fades
+        ...(TSHARE ? tshareLayers() : []),
         { id: 't3-hit', type: 'line', source: 'trails', paint: { 'line-color': '#000', 'line-width': 12, 'line-opacity': 0.01 } },   // wide, invisible: for hover
       ],
       terrain: { source: 'dem', exaggeration: T3EXAG },
@@ -562,6 +574,88 @@ async function tload3d() {
     thover(T3.isMoving() ? null : ev.features[0].properties.html, ev.originalEvent);
   });
   T3.on('mouseleave', 't3-hit', () => { T3.getCanvas().style.cursor = ''; thover(null); });
+  if (TSHARE) await tshareReady(geo, view);
+}
+
+// ---------- share clips (?share=1) ----------
+/* scripts/make_share.py opens /terrain?resort=<id>&share=1 in a 540 x 540 window (two device pixels per pixel) and turns the camera
+   round the mountain one frame at a time through window.__share.frame(bearing). What is lit comes from /api/terrain/<id>/changes: gold
+   (--new-1) = opened since yesterday, teal (--new-2) = opened earlier, since last Sunday; everything else fades and only the names
+   of what opened are printed. 3D only: with no WebGL the page says why through window.__share.error and the script stops.
+   window.__share = { done, error, info, frame(bearing, { pitch }) }; `done` turns true when the first frame can be taken. */
+const TSHARE_NAMES = 9, TSHARE_PITCH = 58, TSHARE_PAD = { top: 30, bottom: 130, left: 0, right: 0 };   // room for the legend under the mountain
+const TFRESH = new Map();                                // map feature id -> 'y' (since yesterday) | 's' (earlier, since Sunday)
+let TSHCAM = null, TSHCHG = null, TSHROWS = [];
+if (TSHARE) window.__share = { done: false, error: null, info: null, frame: tshareFrame };
+
+const tshN = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const tshSay = (runs, lifts) => [runs ? tshN(runs, 'run') : '', lifts ? tshN(lifts, 'lift') : ''].filter(Boolean).join(' and ') || 'nothing new';
+function tshDate(day) { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); }
+
+function tshareWindows(chg) {
+  TSHCHG = chg;
+  const w = chg.windows || [], y = w.find((x) => x.key === 'yesterday'), s = w.find((x) => x.key === 'sunday');
+  TFRESH.clear();
+  for (const id of s ? s.ids : []) TFRESH.set(id, 's');
+  for (const id of y ? y.ids : []) TFRESH.set(id, 'y');      // opened in both windows: the brighter colour
+  const key = (o) => `${o.kind}|${o.name}`, inY = new Set((y ? y.opened : []).map(key));
+  const count = (list) => [list.filter((o) => o.kind === 'trail').length, list.filter((o) => o.kind === 'lift').length];
+  TSHROWS = [];
+  if (y) TSHROWS.push({ k: 'y', text: `Opened ${y.label}`, n: tshSay(...count(y.opened)), opened: y.opened });
+  if (s && !s.merged) TSHROWS.push({ k: 's', text: `Opened earlier, ${s.label}`, n: tshSay(...count(s.opened.filter((o) => !inY.has(key(o))))), opened: s.opened });
+}
+
+function tshareLayers() {                                // a soft glow under a solid line, drawn above the faded ones
+  const out = [], layout = { 'line-cap': 'round', 'line-join': 'round' };
+  for (const [k, col] of [['s', cssVar('--new-2')], ['y', cssVar('--new-1')]]) {
+    const filter = ['==', ['get', 'fresh'], k];
+    out.push({ id: `t3-halo-${k}`, type: 'line', source: 'trails', filter, layout, paint: { 'line-color': col, 'line-width': 13, 'line-blur': 7, 'line-opacity': 0.6 } },
+      { id: `t3-new-${k}`, type: 'line', source: 'trails', filter, layout, paint: { 'line-color': col, 'line-width': 5 } });
+  }
+  return out;
+}
+
+function tshareFail(err) {
+  console.error(err);
+  window.__share.error = String((err && err.message) || err);
+  const wrap = $('.terrain-wrap') || $('#body');
+  if (wrap) wrap.append(h('div', { class: 'sh-top' }, 'Share frame unavailable: ' + window.__share.error));
+}
+
+async function tshareSettle() {                          // the next frame is ready when the map has its tiles and has stopped moving
+  const raf = () => new Promise((ok) => requestAnimationFrame(ok));
+  T3.triggerRepaint(); await raf(); await raf();
+  for (let i = 0; i < 400 && !(T3.loaded() && !T3.isMoving()); i++) await sleep(25);
+  tlabelsLayout(); await raf(); await raf();
+}
+
+async function tshareFrame(bearing, o = {}) {
+  T3.jumpTo({ center: TSHCAM.center, zoom: o.zoom ?? TSHCAM.zoom, bearing, pitch: o.pitch ?? TSHARE_PITCH, padding: TSHARE_PAD });
+  await tshareSettle();
+  return true;
+}
+
+async function tshareReady(geo, view) {
+  // the camera: the centre of the lines, and a zoom at which the circle round (nearly) all of them fits the square at any bearing
+  const pts = [];
+  for (const f of geo.features) for (const c of f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates) pts.push(c);
+  const lons = pts.map((c) => c[0]), lats = pts.map((c) => c[1]);
+  const cx = (Math.min(...lons) + Math.max(...lons)) / 2, cy = (Math.min(...lats) + Math.max(...lats)) / 2, k = Math.cos(cy * RAD);
+  const dist = pts.map(([x, y]) => Math.hypot((x - cx) * 111320 * k, (y - cy) * 110574)).sort((a, b) => a - b);
+  const R = dist[Math.floor(dist.length * 0.97)] || 3000, box = Math.min(T3.getContainer().clientWidth, T3.getContainer().clientHeight);
+  const zoom = Math.min(15.5, Math.max(11, Math.log2((78271.517 * k * box) / (2.2 * R)) - 0.2));
+  TSHCAM = { center: [cx, cy], zoom };
+  const home = entry().bearing || 0;
+  T3.jumpTo({ center: TSHCAM.center, zoom, bearing: home, pitch: TSHARE_PITCH, padding: TSHARE_PAD });
+  const dot = (k2) => h('i', { class: 'sw', style: `background:${cssVar(k2 === 'y' ? '--new-1' : '--new-2')}` });
+  $('.terrain-wrap').append(
+    h('div', { class: 'sh-top' }, h('div', { class: 'sh-resort' }, view.resort.name), h('div', { class: 'sh-sub' }, `What opened · ${tshDate(TSHCHG.today)}`)),
+    h('div', { class: 'sh-legend' }, ...(TSHROWS.length ? TSHROWS.map((r) => h('div', {}, dot(r.k), r.text, ': ', h('span', { class: 'n' }, r.n))) : [h('div', {}, 'No earlier day to compare with yet')])),
+    h('div', { class: 'sh-credit' }, 'Trails © OpenStreetMap contributors · relief Esri · elevation USGS 3DEP · status from the resort · Rockies snow'));
+  tlabelsLayout();
+  await tshareSettle();
+  window.__share.info = { resort: view.resort.name, id: view.resort.id, bearing: home, today: TSHCHG.today, zoom, pitch: TSHARE_PITCH, rows: TSHROWS.map((r) => ({ k: r.k, text: r.text, n: r.n })) };
+  window.__share.done = true;
 }
 
 // ---------- loading ----------
@@ -625,6 +719,10 @@ async function tload(id, mode) {
   if (tmap) { tmap.remove(); tmap = null; }
   if (T3) { T3.remove(); T3 = null; }
   T3ON = false;
+  if (TSHARE) {                                           // a share frame is the 3D map or nothing: no flat fallback, the script is told why
+    try { if (!twebgl()) throw new Error('WebGL is not available in this browser'); await tload3d(); } catch (err) { tshareFail(err); }
+    return;
+  }
   if (TMODE === 'published') {
     try { await tloadPublished(); return; } catch (err) { console.error('published map unavailable, showing the relief map', err); if (tmap) { tmap.remove(); tmap = null; } TMODE = 'topo'; }
   }
@@ -657,6 +755,6 @@ start({
     id = new URLSearchParams(location.search).get('resort');
     try { if (!TEMBED && !TLIST.resorts.some((r) => r.id === id)) id = localStorage.getItem('snow.terrain'); } catch { /* ignore */ }
     if (!TLIST.resorts.some((r) => r.id === id)) id = TLIST.resorts[0].id;
-    await tload(id);
+    await tload(id, TSHARE ? 'topo' : undefined);
   },
 });

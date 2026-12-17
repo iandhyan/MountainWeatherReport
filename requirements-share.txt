@@ -1,0 +1,3 @@
+# Only for scripts/make_share.py (the share clips). Not part of the website or the data job, so neither image installs it.
+playwright>=1.40          # drives the Edge or Chrome already installed; no browser download is needed with --browser msedge
+imageio-ffmpeg>=0.5       # a bundled ffmpeg binary, so nothing has to be on the PATH
