@@ -74,7 +74,7 @@ start({
   nav: 'method', windowTools: true, scope: false,
   async render(my) {
     const tab = MTABS.some(([k]) => k === getParam('tab')) ? getParam('tab') : 'double';
-    setTitle('Method', winLabel());
+    setTitle('How it works', winLabel());
     const body = clear($('#body'));
     body.append(h('div', { class: 'tabs', role: 'tablist' }, ...MTABS.map(([k, l]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), onclick: () => { setParam('tab', k); render(); } }, l))));
     const host = h('div'); body.append(host);

@@ -6,7 +6,7 @@ start({
     const data = await api('/api/changes', P()), o = await api('/api/outlook', P());
     if (stale(my)) return;
     const dod = data.dod;
-    setTitle('Changes', dod.available ? `${mdShort(dod.window[0])} to ${mdShort(dod.window[1])}. Compared with the ${fmtRun(dod.prev_init)} run (${dod.models.join(' + ')})` : null);
+    setTitle('Forecast changes', dod.available ? `${mdShort(dod.window[0])} to ${mdShort(dod.window[1])}. Compared with the ${fmtRun(dod.prev_init)} run (${dod.models.join(' + ')})` : null);
     const body = clear($('#body'));
     if (!dod.available) {
       const next = STATUS && STATUS.ingest && STATUS.ingest.next_check;

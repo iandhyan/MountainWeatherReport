@@ -7,7 +7,7 @@ const stateOf = (m) => m.state || 'CO';      // the registry leaves the state of
 start({
   nav: 'resorts', windowTools: true, skeleton: 'list',
   async render(my) {
-    const outlook = await api('/api/outlook', P());
+    const [outlook, dg] = await Promise.all([api('/api/outlook', P()), terrainDigest()]);
     if (stale(my)) return;
     setTitle('Resorts', `${scopeText()}. ${winLabel()}`);
     const rows = Object.entries(outlook.resorts).filter(([id]) => inScope(id)).map(([id, r]) => ({ id, r, m: META.resorts.find((x) => x.id === id) }));
@@ -15,8 +15,13 @@ start({
     const order = { snow: bySnow, name: (a, b) => a.m.name.localeCompare(b.m.name), elev: (a, b) => b.m.elev_ft - a.m.elev_ft, state: bySnow }[RSORT];
     rows.sort(order);
 
+    // open terrain from the terrain job's digest, under the name; a resort with a feed shows it, others show only the height
+    const tb = dg ? Object.fromEntries(dg.resorts.map((t) => [t.id, t])) : {}, nowS = Date.now() / 1000;
+    const fresh = new Set(dg ? dg.events.filter((e) => e.on && nowS - e.t < 86400).map((e) => e.id) : []);
+    const terrainText = (t) => (t.lifts_only ? `${plural(t.lift[0], 'lift')} open` : `${t.trail[0]} of ${plural(t.trail[1], 'run')} open`);
     const rowEl = ({ id, r, m }) => h('a', { class: 'rl-row', href: `/resort/${id}` },
-      h('span', { class: 'rl-nm' }, m.name, h('small', {}, `${m.elev_ft.toLocaleString()} ft`)),
+      h('span', { class: 'rl-nm' }, m.name, fresh.has(id) ? h('span', { class: 'rl-new', title: 'Terrain opened in the last 24 hours' }, 'New terrain') : null,
+        h('small', {}, `${m.elev_ft.toLocaleString()} ft`, tb[id] ? h('span', { class: 'rl-t' }, ` · ${terrainText(tb[id])}`) : null)),
       h('span', { class: 'rl-sp' }, sparkline(r.spark.slice(0, META.horizon), 120, 30)),
       h('span', { class: 'rl-v' }, inch(r.total.p50)),
       h('span', { class: 'rl-r' }, `${f1(r.total.p10)} to ${inch(r.total.p90)}`),

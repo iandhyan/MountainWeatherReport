@@ -25,7 +25,7 @@ def test_every_view_is_still_reachable():
     ids = {v for _, views in _groups() for v in re.findall(r"\['(\w+)', '", views)}
     ids.add("terrain")                                                    # the Conditions group, for resorts on the Terrain page
     assert VIEWS <= ids, VIEWS - ids
-    assert "const CONDITIONS = { id: 'conditions', label: 'Conditions', views: [['terrain', 'Terrain']] };" in JS
+    assert "const CONDITIONS = { id: 'conditions', label: 'Open terrain', views: [['terrain', 'Terrain']] };" in JS
     assert "tids.has(RID) ? [...GROUPS, CONDITIONS] : GROUPS" in JS       # only resorts with a map; one view, so no switch
     for v in VIEWS:                                                       # and each one is still drawn
         assert f"tab === '{v}'" in JS or v == "changes", v

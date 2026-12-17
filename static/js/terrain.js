@@ -403,7 +403,7 @@ function tpanel() {
   };
   const put = (...kids) => kids.forEach((k) => k && bodyEl.append(k));                // h() skips null children; append() would print them
   put(
-    TEMBED ? null : h('h1', {}, 'Terrain'), TEMBED ? null : sel,
+    TEMBED ? null : h('h1', {}, 'Open terrain'), TEMBED ? null : sel,
     entry().published_map ? h('div', { class: 'tmode', role: 'group', 'aria-label': 'Map' }, mode('published', 'Published map'), mode('topo', 'Relief map')) : null,
     V.available
       ? h('div', { class: 'small', role: 'status' }, `${lo ? '' : `${c.trail.open} of ${c.trail.total} trails open · `}${c.lift.open} of ${c.lift.total} lifts open${c.lift.scheduled ? ` · ${c.lift.scheduled} lift${c.lift.scheduled === 1 ? '' : 's'} scheduled` : ''}${!lo && c.trail.scheduled ? ` · ${c.trail.scheduled} trail${c.trail.scheduled === 1 ? '' : 's'} scheduled` : ''} · ${statusAge(V)}`)

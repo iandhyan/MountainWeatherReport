@@ -7,10 +7,10 @@ const GROUPS = [
   { id: 'snow', label: 'Snow', views: [['daily', 'Daily'], ['buildup', 'Accumulation'], ['timing', 'Timing']] },
   { id: 'hourly', label: 'Hourly', views: [['hourly', 'Hourly'], ['hrrr', 'HRRR (48 h)']] },
   { id: 'temp', label: 'Temperature', views: [['temp', 'Highs and lows'], ['snowline', 'Snow level']] },
-  { id: 'models', label: 'Models', views: [['models', 'By model'], ['changes', 'Run history']] },
+  { id: 'models', label: 'Models', views: [['models', 'By model'], ['changes', 'Forecast history']] },
 ];
 // Conditions (the open runs and lifts) exists only for resorts on the Terrain page, and it is that one view with no switch
-const CONDITIONS = { id: 'conditions', label: 'Conditions', views: [['terrain', 'Terrain']] };
+const CONDITIONS = { id: 'conditions', label: 'Open terrain', views: [['terrain', 'Terrain']] };
 
 // The resort's own snow report (stored by the data job from the resort's feed; `report` is null for a resort whose feed has none).
 // Shown as the resort says it, in whole numbers, with who said it and when. Nothing here is ours or interpreted.
@@ -43,6 +43,26 @@ function drawReported(rep, name) {
     differ ? h('details', { class: 'small' }, h('summary', {}, 'By area'),
       h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ...['Area', 'Base depth', '24 h', '48 h', '7 days'].map((t) => h('th', {}, t)))),
         h('tbody', {}, ...names.map((n) => h('tr', {}, h('td', {}, AREA_LABEL[n]), ...['base_in', 'new24_in', 'new48_in', 'new7d_in'].map((k) => h('td', {}, rin(R.areas[n][k]))))))))) : null);
+}
+
+// The resort's open terrain at a glance, above the forecast: runs and lifts open now, and what newly opened or closed in the last week.
+// From the terrain job's stored digest (shared with Outlook); null for a resort without a terrain feed or before the job has run.
+const TERRAIN_NEW_DAYS = 7, TERRAIN_NEW_SHOWN = 4;
+function drawTerrainNow(dg, name) {
+  const row = dg && dg.resorts.find((r) => r.id === RID);
+  if (!row) return null;
+  const now = Date.now() / 1000, events = dg.events.filter((e) => e.id === RID && now - e.t < TERRAIN_NEW_DAYS * 86400);
+  const lastUp = events.find((e) => e.on && (e.on.trail || e.on.lift));
+  const lo = !!row.lifts_only;
+  const tiles = [
+    lo ? null : tile('Runs open', `${row.trail[0]} of ${row.trail[1]}`, row.trail[0] ? 'Open now' : 'None open'),
+    tile('Lifts open', `${row.lift[0]} of ${row.lift[1]}`, row.lift[0] ? 'Open now' : 'None open'),
+    tile('Last opened', lastUp ? kindCounts(lastUp.on) : 'Nothing new', lastUp ? `${fmtRun(lastUp.t)} (${ago(now - lastUp.t)})` : `In the last ${TERRAIN_NEW_DAYS} days`)].filter(Boolean);
+  return h('section', { class: 'reported terrain-now', 'aria-label': `Open terrain at ${name}` },
+    h('div', { class: 'rep-head' }, h('h2', {}, 'Open terrain'), h('span', { class: 'small muted' }, `Checked ${ago(now - row.checked)}${lo ? ' · lift status only, the resort publishes no run status' : ''}`),
+      h('a', { class: 'small', href: `/resort/${RID}?tab=terrain` }, 'Map and history')),
+    h('div', { class: 'tiles' + (tiles.length === 2 ? ' two' : '') }, ...tiles),
+    events.length ? h('div', { class: 'to-new' }, h('h3', { class: 'sub-h first' }, 'New terrain'), ...events.slice(0, TERRAIN_NEW_SHOWN).map((e) => terrainEvent(e, false))) : null);
 }
 
 function tile(k, v, sub, extra) {
@@ -182,7 +202,7 @@ function resortSwitcher(h1, pool) {
 start({
   nav: 'resorts', windowTools: true, skeleton: 'tiles',
   async render(my) {
-    const [data, rep] = await Promise.all([api('/api/resort/' + RID, P()), snowReport()]);
+    const [data, rep, dg] = await Promise.all([api('/api/resort/' + RID, P()), snowReport(), terrainDigest()]);
     if (stale(my)) return;
     const o = data.summary, r = data.resort, ch = data.change;
     const tids = await terrainIds();
@@ -203,10 +223,12 @@ start({
     const d50 = ch.available && ch.delta ? ch.delta.p50 : null;
     const reported = drawReported(rep, r.name);                    // null for a resort whose feed publishes no snow report
     if (reported) body.append(reported);
+    const nowOpen = drawTerrainNow(dg, r.name);                  // null for a resort with no terrain feed
+    if (nowOpen) body.append(nowOpen);
     body.append(h('div', { class: 'tiles' },
-      tile('Median total', inch(o.total.p50), `10–90%: ${f1(o.total.p10)} to ${inch(o.total.p90)}`, d50 == null ? null : h('span', {}, deltaEl(d50), ' vs 24 h')),
-      tile(`P(total ≥ ${S.TT}${IN})`, pct(o.p_total_ge), 'Window total'),
-      tile(`P(any day ≥ ${S.T}${IN})`, pct(o.p_any_ge), 'At least one day in window')));
+      tile('Median snowfall', inch(o.total.p50), `10–90%: ${f1(o.total.p10)} to ${inch(o.total.p90)}`, d50 == null ? null : h('span', {}, deltaEl(d50), ' vs 24 h')),
+      tile(`Chance of ${S.TT}${IN} or more`, pct(o.p_total_ge), 'Window total'),
+      tile(`Chance of a ${S.T}${IN}+ day`, pct(o.p_any_ge), 'At least one day in the window')));
     const go = (k) => { setParam('tab', k); render(); };
     const tabs = h('div', { class: 'tabs', role: 'tablist' }, ...groups.map((g) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(g === group), onclick: () => go(g.views[0][0]) }, g.label)));
     const sub = group.views.length < 2 ? null : h('div', { class: 'seg wrap subviews', role: 'group', 'aria-label': `${group.label} view` },

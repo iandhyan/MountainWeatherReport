@@ -214,13 +214,13 @@
       if (stale(my)) return;
       const body = clear($('#body'));
       if (!d.ready) {
-        setTitle('Model performance', 'Collecting data');
+        setTitle('Model accuracy', 'Collecting data');
         body.append(h('div', { class: 'panel' }, h('div', { class: 'empty' }, h('div', { class: 't' }, 'No scores yet'),
           h('p', {}, 'Each model’s forecast for every SNOTEL station is stored as soon as the model run arrives. A forecast can only be scored once its day has been observed, so the first 1-day scores appear about two days after that starts, and the 15-day scores about two weeks after.'),
           kvRows([['Stations with a forecast point', String(d.stations)]]))));
         return;
       }
-      setTitle('Model performance', `Forecasts against SNOTEL gauges${d.through ? ', observed through ' + mdShort(d.through) : ''}`);
+      setTitle('Model accuracy', `Forecasts against SNOTEL gauges${d.through ? ', observed through ' + mdShort(d.through) : ''}`);
       const cell = d.cells[lead];
       body.append(controls(d, lead), h('div', { style: 'height:12px' }), headline(d, lead, cell));
       if (Object.keys(cell.models).length) {

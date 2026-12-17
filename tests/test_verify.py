@@ -374,7 +374,7 @@ def test_the_page_the_route_and_the_nav_exist():
     seg = main.split('@app.get("/api/performance")')[1].split("@app.get(")[0]
     assert "kv_get" in seg and "client" not in seg and "svc" not in seg and "snotel" not in seg          # the website only reads the stored document
     assert (root / "static" / "pages" / "performance.html").is_file() and (root / "static" / "js" / "performance.js").is_file()
-    assert "['performance', '/performance', 'Performance']" in (root / "static" / "js" / "shell.js").read_text(encoding="utf-8")
+    assert "['performance', '/performance', 'Model accuracy']" in (root / "static" / "js" / "shell.js").read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------- the ingest step as a pass runs it

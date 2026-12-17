@@ -8,7 +8,7 @@ const STEP_MS = 650;
 
 const isProb = () => S.metric === 'p_total_ge';
 function metricLabel() {
-  return { median: 'Median total', mean: 'Mean total', p_total_ge: `P(total ≥ ${S.TT}${IN})` }[S.metric];
+  return { median: 'Median total', mean: 'Mean total', p_total_ge: `Chance of ${S.TT}${IN} or more` }[S.metric];
 }
 
 // Weather-map color bands: a fixed set of break points, one color per band, nothing drawn below the first.
@@ -202,7 +202,7 @@ function drawRank(host, outlook) {
   const rs = Object.entries(outlook.resorts).filter(([id]) => inScope(id)).sort((a, b) => b[1].total.p50 - a[1].total.p50);
   const max = niceMax(Math.max(...rs.map(([, r]) => r.total.p90)));
   const ch = outlook.change;
-  clear(host).append(h('div', { class: 'rank-head' }, h('span', {}, 'Resort'), h('span', {}, '10–90% range'), h('span', {}, 'Median'), h('span', { title: `Probability the window total is at least ${S.TT}${IN}` }, `≥${S.TT}${IN}`), h('span', { title: ch.available ? `Change in the median since the run 24 hours earlier (${ch.models.join(' + ')})` : ch.reason }, 'Δ 24 h')));
+  clear(host).append(h('div', { class: 'rank-head' }, h('span', {}, 'Resort'), h('span', {}, '10–90% range'), h('span', {}, 'Median'), h('span', { title: `Probability the window total is at least ${S.TT}${IN}` }, `≥${S.TT}${IN}`), h('span', { title: ch.available ? `Change in the median since the run 24 hours earlier (${ch.models.join(' + ')})` : ch.reason }, 'Change, 24 h')));
   for (const [id, r] of rs) {
     const meta = META.resorts.find((x) => x.id === id);
     const L = (r.total.p10 / max) * 100, W = ((r.total.p90 - r.total.p10) / max) * 100, M = (r.total.p50 / max) * 100;
@@ -210,7 +210,7 @@ function drawRank(host, outlook) {
     const row = h('a', {
       class: 'rank-row', href: resortHref(id),
       'aria-label': `${meta.name}: median ${inch(r.total.p50)}, 10 to 90 percent range ${f1(r.total.p10)} to ${inch(r.total.p90)}, ${pct(r.p_total_ge)} probability of ${S.TT} inches or more`,
-      onpointermove: (e) => showTip(e.clientX, e.clientY, meta.name, [['Median total', inch(r.total.p50)], ['Mean total', inch(r.total.mean)], ['10–90% range', `${f1(r.total.p10)} to ${inch(r.total.p90)}`], [`P(total ≥ ${S.TT}${IN})`, pct(r.p_total_ge)], [`P(any day ≥ ${S.T}${IN})`, pct(r.p_any_ge)]]),
+      onpointermove: (e) => showTip(e.clientX, e.clientY, meta.name, [['Median total', inch(r.total.p50)], ['Mean total', inch(r.total.mean)], ['10–90% range', `${f1(r.total.p10)} to ${inch(r.total.p90)}`], [`Chance of ${S.TT}${IN} or more`, pct(r.p_total_ge)], [`Chance of a ${S.T}${IN}+ day`, pct(r.p_any_ge)]]),
       onpointerleave: hideTip,
     },
     h('span', { class: 'nm' }, meta.name, h('small', {}, `${meta.elev_ft.toLocaleString()} ft${meta.state && meta.state !== 'CO' ? ' · ' + meta.state : ''}`)),
@@ -235,6 +235,36 @@ function heroEl(outlook) {
       h('span', { class: 'hero-r' }, `10–90% range ${f1(r.total.p10)} to ${f1(r.total.p90)}″`)));
 }
 
+// Open terrain: what newly opened (left) and how much is open at each chosen resort (right). From the terrain job's stored digest.
+const NEW_DAYS = 3, ALERTS_SHOWN = 6, ROWS_SHOWN = 8;
+function drawTerrain(dg) {
+  if (!dg) return null;
+  const rows = dg.resorts.filter((r) => inScope(r.id));
+  if (!rows.length) return null;
+  const now = Date.now() / 1000, events = dg.events.filter((e) => inScope(e.id) && now - e.t < NEW_DAYS * 86400);
+  const open = (r) => r.trail[0] + (r.lift[0] ? 0.001 : 0);
+  rows.sort((a, b) => open(b) - open(a) || b.lift[0] - a.lift[0] || a.name.localeCompare(b.name));
+  const opened = rows.filter((r) => r.trail[0] || r.lift[0]), shut = rows.filter((r) => !r.trail[0] && !r.lift[0]);
+  const rowEl = (r) => h('a', { class: 'to-row', href: `/resort/${r.id}?tab=terrain` },
+    h('span', { class: 'to-nm' }, r.name),
+    h('span', { class: 'to-v' }, r.lifts_only ? h('span', { class: 'muted' }, 'lifts only') : h('span', {}, h('b', {}, r.trail[0]), ` of ${r.trail[1]} runs`)),
+    h('span', { class: 'to-v' }, h('b', {}, r.lift[0]), ` of ${r.lift[1]} lifts`));
+  const shown = opened.slice(0, ROWS_SHOWN), rest = [...opened.slice(ROWS_SHOWN), ...shut];
+  const table = h('div', { class: 'to-list' },
+    ...(shown.length ? shown.map(rowEl) : [h('p', { class: 'small muted' }, 'No run or lift is open yet at the chosen resorts.')]),
+    rest.length ? h('details', { class: 'small' }, h('summary', {}, `${shown.length ? 'The other' : 'All'} ${rest.length} ${rest.length === 1 ? 'resort' : 'resorts'}`), ...rest.map(rowEl)) : null);
+  const alerts = h('div', { class: 'to-new' },
+    ...(events.length ? events.slice(0, ALERTS_SHOWN).map((e) => terrainEvent(e, true))
+      : [h('p', { class: 'small muted' }, `No run or lift has opened or closed at the chosen resorts in the last ${NEW_DAYS} days.`)]),
+    events.length > ALERTS_SHOWN ? h('p', { class: 'small muted' }, `${events.length - ALERTS_SHOWN} older changes not shown.`) : null);
+  return h('section', { class: 'panel open-panel', 'aria-label': 'Open terrain' },
+    h('div', { class: 'panel-head' }, h('h2', {}, 'Open terrain'),
+      h('span', { class: 'small' }, dg.updated ? `Checked ${ago(now - dg.updated)}` : null, ' ', h('a', { href: '/terrain' }, 'Trail maps'))),
+    h('div', { class: 'cols2' },
+      h('div', {}, h('h3', { class: 'sub-h first' }, 'New terrain'), alerts),
+      h('div', {}, h('h3', { class: 'sub-h first' }, 'Open now'), table)));
+}
+
 start({
   nav: 'outlook', windowTools: true, skeleton: 'hero',
   onScope() { omapView = null; render(); },                // a new choice zooms the map to it
@@ -243,18 +273,18 @@ start({
     const p = P();
     // one map grid per area the chosen resorts lie on; an area no stored run covers yet (404) is left off rather than failing the page
     const areas = [...new Set(scopedResorts().map((r) => r.region))];
-    const [outlook, ...got] = await Promise.all([api('/api/outlook', p), ...areas.map((region) => api('/api/frames', { ...p, metric: S.metric, region }).catch((e) => { if (/HTTP 404/.test(e.message)) return null; throw e; }))]);
+    const [outlook, dg, ...got] = await Promise.all([api('/api/outlook', p), terrainDigest(), ...areas.map((region) => api('/api/frames', { ...p, metric: S.metric, region }).catch((e) => { if (/HTTP 404/.test(e.message)) return null; throw e; }))]);
     const frames = got.filter(Boolean);
     if (stale(my)) return;
-    setTitle('Outlook');
+    setTitle('Overview');
     const body = clear($('#body'));
-    body.append(...[heroEl(outlook)].filter(Boolean));
+    body.append(...[heroEl(outlook), drawTerrain(dg)].filter(Boolean));
     const mapHost = h('div', { class: 'map', id: 'map', role: 'img', 'aria-label': 'Animated map of accumulated forecast snowfall around the Rockies resorts' });
-    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Map metric' }, ...[['median', 'Median'], ['mean', 'Mean'], ['p_total_ge', `P(≥ ${S.TT}${IN})`]].map(([v, t]) =>
+    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Map metric' }, ...[['median', 'Median'], ['mean', 'Mean'], ['p_total_ge', `Chance of ${S.TT}${IN}+`]].map(([v, t]) =>
       h('button', { type: 'button', 'aria-pressed': String(S.metric === v), onclick: () => { S.metric = v; changed(); } }, t)));
-    const mapPanel = h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Accumulated snowfall'), seg), mapHost);
+    const mapPanel = h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Forecast snowfall map'), seg), mapHost);
     const rankHost = h('div', { id: 'rank' });
-    body.append(h('div', { class: 'grid-hero' }, mapPanel, h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Resort totals'), h('span', { class: 'small' }, `${outlook.resorts[scopedResorts()[0].id].n_members} ensemble members`)), rankHost)));
+    body.append(h('div', { class: 'grid-hero' }, mapPanel, h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Forecast snow by resort'), h('span', { class: 'small' }, `${outlook.resorts[scopedResorts()[0].id].n_members} ensemble members`)), rankHost)));
     drawRank(rankHost, outlook);
     if (frames.length) mapPanel.append(drawMap(mapHost, frames));
     else mapHost.replaceWith(h('p', { class: 'small muted' }, 'No map yet: the forecast for these resorts has not been stored.'));

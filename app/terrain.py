@@ -259,6 +259,12 @@ def kv_key(rid: str) -> str:
 def store(archive, rid: str, items: list[dict], now: float | None = None, live: bool = True) -> str:
     """Write the status document if the items changed. Returns 'stored' or 'have'. With `live` False (lifts cannot be trusted
     now, see `lifts_live`) the lifts already stored are kept and only the trails are taken from `items`."""
+    return _store(archive, rid, items, now, live)[0]
+
+
+def _store(archive, rid: str, items: list[dict], now: float | None, live: bool) -> tuple[str, dict | None, list[dict]]:
+    """`store`, also returning the document that was there before and the items that are stored now (what `poll` needs to say
+    what opened, without a second read of the same document)."""
     old = archive.kv_get(kv_key(rid))
     if not live and old:
         kept = [i for i in old.get("items", []) if i.get("kind") == "lift"]
@@ -270,9 +276,9 @@ def store(archive, rid: str, items: list[dict], now: float | None = None, live: 
         # last changed (a resort overnight reads the same for 17 hours and looked abandoned). Rewritten at most every 10 minutes.
         if now - float(old.get("checked") or old.get("fetched") or 0) >= 600:
             archive.kv_set(kv_key(rid), {**old, "checked": now})
-        return "have"
+        return "have", old, items
     archive.kv_set(kv_key(rid), {"v": 1, "fetched": now, "checked": now, "items": items})
-    return "stored"
+    return "stored", old, items
 
 
 def confirmed(doc: dict) -> float:
@@ -369,6 +375,75 @@ def record_day(archive, rid: str, items: list[dict], now: float | None = None, l
     summary["days"][day] = {"trail": _counts(doc["trail"]), "lift": _counts(doc["lift"]), "polls": doc["polls"]}
     archive.kv_set_many({k1: doc, k2: summary})
     return day
+
+
+# ---------- the digest (Outlook, Resorts, the resort page's strip) and the log of new terrain ----------
+# terrain/summary   {resort id: {"trail": [open, total], "lift": [open, total], "checked": ts}}: one small read for every resort
+# terrain/events    newest first, what a poll found opened or closed since the poll before it. Capped (EVENTS_MAX entries, EVENTS_DAYS
+#                   days, EVENT_NAMES names per list) so it stays a few tens of KB however busy opening week is.
+SUMMARY_KEY = KV_PREFIX + "summary"
+EVENTS_KEY = KV_PREFIX + "events"
+EVENTS_MAX, EVENTS_DAYS, EVENT_NAMES = 80, 7, 8
+
+
+def _best(items: list[dict]) -> dict[str, dict[str, str]]:
+    """{kind: {name: best status}}: a name a feed lists twice (a run in sections) counts once, as its most open section."""
+    out: dict[str, dict[str, str]] = {"trail": {}, "lift": {}}
+    for it in items:
+        seen = out[it["kind"]]
+        if it["name"] not in seen or _rank(it["status"]) < _rank(seen[it["name"]]):
+            seen[it["name"]] = it["status"]
+    return out
+
+
+def changes_between(old_items: list[dict], new_items: list[dict]) -> dict | None:
+    """What a poll found: {"o": {kind: [names]}, "c": {...}, "n": counts, "first": bool}, or None when nothing opened or closed.
+    Only names both documents list are compared (a feed that adds or drops rows is a change of feed, not of snow). `first` says
+    no run was open before this poll; `record_poll` keeps it only if no earlier day of the history had an open run either."""
+    a, b = _best(old_items), _best(new_items)
+    opened = {k: sorted(n for n, st in b[k].items() if st == "open" and n in a[k] and a[k][n] != "open") for k in a}
+    closed = {k: sorted(n for n, st in b[k].items() if st != "open" and a[k].get(n) == "open") for k in a}
+    if not any(opened.values()) and not any(closed.values()):
+        return None
+    cut = lambda d: {k: v[:EVENT_NAMES] for k, v in d.items() if v}         # noqa: E731
+    cnt = lambda d: {k: len(v) for k, v in d.items() if v}                  # noqa: E731
+    return {"o": cut(opened), "c": cut(closed), "on": cnt(opened), "cn": cnt(closed),
+            "first": bool(opened["trail"]) and not any(st == "open" for st in a["trail"].values())}
+
+
+def record_poll(archive, rid: str, old: dict | None, items: list[dict], now: float) -> None:
+    """After a good poll: refresh the resort's line in the digest, and log what opened or closed since the stored document. The
+    first poll of a resort (nothing to compare with) logs nothing, so a new resort never announces its whole map."""
+    best = _best(items)
+    got = archive.kv_get(SUMMARY_KEY) or {"v": 1, "resorts": {}}
+    got["resorts"][rid] = {"trail": _counts(best["trail"]), "lift": _counts(best["lift"]), "checked": now}
+    archive.kv_set(SUMMARY_KEY, got)
+    if not old:
+        return
+    ch = changes_between(old.get("items", []), items)
+    if not ch:
+        return
+    if ch["first"]:                                  # the first open run on record, not just the first one of this morning
+        today = day_of(now, resort_tz(rid))
+        seen = (archive.kv_get(days_key(rid)) or {"days": {}})["days"]
+        ch["first"] = not any(v["trail"][0] for d, v in seen.items() if d < today)
+    doc = archive.kv_get(EVENTS_KEY) or {"v": 1, "events": []}
+    horizon = now - EVENTS_DAYS * 86400
+    doc["events"] = ([{"t": now, "id": rid, **ch}] + [e for e in doc["events"] if e["t"] >= horizon])[:EVENTS_MAX]
+    archive.kv_set(EVENTS_KEY, doc)
+
+
+def digest(archive, days: int = EVENTS_DAYS, now: float | None = None) -> dict:
+    """What /api/terrain/summary serves: every resort's open and total runs and lifts, and the recent log of new terrain (newest
+    first). Two small stored documents; nothing is fetched. A resort with no stored poll yet is simply absent."""
+    from .resorts import BY_ID
+    sm = _read(archive, SUMMARY_KEY) or {"resorts": {}}
+    ev = _read(archive, EVENTS_KEY) or {"events": []}
+    cut = (time.time() if now is None else now) - max(days, 1) * 86400
+    rows = [{"id": rid, "name": BY_ID[rid]["name"], "state": BY_ID[rid].get("state") or "CO", **v, "lifts_only": lifts_only(rid)}
+            for rid, v in sm["resorts"].items() if rid in RESORT_IDS and rid in BY_ID]
+    return {"resorts": rows, "events": [e for e in ev["events"] if e["t"] >= cut and e["id"] in RESORT_IDS],
+            "updated": max((v["checked"] for v in sm["resorts"].values()), default=None)}
 
 
 def history(archive, rid: str, days: int = 60) -> dict | None:
@@ -877,8 +952,12 @@ def poll(archive, client, rid: str, now: float | None = None) -> tuple[str, list
         return "empty", unmapped      # a feed that returns nothing is treated as a failure: never replace good data with it
     now = time.time() if now is None else now
     live = lifts_live(now, resort_tz(rid))
-    out = store(archive, rid, items, now, live)
+    out, old, kept = _store(archive, rid, items, now, live)
     record_day(archive, rid, items, now, live)    # every good poll, changed or not: each day with a poll gets its document
+    try:                                          # the digest and the log are extras: their trouble never costs the status
+        record_poll(archive, rid, old, kept, now)
+    except Exception:
+        pass
     if reports:                                   # after the terrain is safely stored: a snow-report problem never costs the status
         snowreport.store(archive, rid, reports[0], day_of(now, resort_tz(rid)), now)
     return out, unmapped

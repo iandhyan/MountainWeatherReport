@@ -851,6 +851,15 @@ def terrain_list():
                         for i in terrain.RESORT_IDS if i in BY_ID]}
 
 
+@app.get("/api/terrain/summary")
+@by_time
+def terrain_summary(days: int = Query(7, ge=1, le=30)):
+    """Open and total runs and lifts for every resort with a terrain feed, and the log of terrain that newly opened or closed (newest
+    first). Two small stored documents (one read a minute at most on the web tier); fetches nothing. Declared before the
+    `{rid}` route, which would otherwise take "summary" for a resort."""
+    return terrain.digest(archive, days)
+
+
 @app.get("/api/terrain/{rid}")
 @by_time
 def terrain_view(rid: str):

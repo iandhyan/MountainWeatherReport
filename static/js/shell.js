@@ -415,11 +415,44 @@ function skeleton(kind) {
   return h('div', { class: 'sk-wrap', role: 'status', 'aria-label': 'Loading' }, body);
 }
 
+// ---------- terrain digest: open runs and lifts for every resort, and the log of terrain that newly opened ----------
+// One small stored answer (/api/terrain/summary, written by the terrain job). Outlook, Resorts and the resort page all read it, so it
+// costs the server one read for all of them. `null` = the answer is not there (no terrain job yet): every page then simply leaves terrain out.
+async function terrainDigest() {
+  try { return await api('/api/terrain/summary'); } catch (e) {
+    if (aborted(e) || e.loading || e.paused) throw e;                    // a missing digest is not worth a failed page
+    return null;
+  }
+}
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// "3 runs and 1 lift" from {trail: 3, lift: 1}
+function kindCounts(c) {
+  const parts = [c && c.trail ? plural(c.trail, 'run') : null, c && c.lift ? plural(c.lift, 'lift') : null].filter(Boolean);
+  return parts.join(' and ');
+}
+// a few of the names, then how many more: runs first, lifts marked
+function kindNames(names, counts, room) {
+  const runs = (names.trail || []).slice(0, room), lifts = (names.lift || []).slice(0, 2), total = (counts.trail || 0) + (counts.lift || 0);
+  const shown = [...runs, ...lifts.map((n) => `${n} (lift)`)], more = total - shown.length;
+  return shown.join(', ') + (more > 0 ? `, and ${more} more` : '');
+}
+// One entry of the new-terrain log. `withResort`: say which resort (Outlook); the resort page already says.
+function terrainEvent(e, withResort) {
+  const name = resortName(e.id), opened = kindCounts(e.on), closed = kindCounts(e.cn);
+  const when = h('span', { class: 'tev-when' }, fmtRun(e.t), ' · ', ago(Date.now() / 1000 - e.t));
+  return h('a', { class: 'tev', href: `/resort/${e.id}?tab=terrain` },
+    h('span', { class: 'tev-top' }, withResort ? h('b', { class: 'tev-name' }, name) : null,
+      e.first ? h('span', { class: 'tev-badge' }, 'First runs open') : null,
+      when),
+    opened ? h('span', { class: 'tev-line up' }, h('i', { 'aria-hidden': 'true' }, '+'), ` ${opened} opened`, h('span', { class: 'tev-names' }, ': ' + kindNames(e.o, e.on, 3))) : null,
+    closed ? h('span', { class: 'tev-line down' }, h('i', { 'aria-hidden': 'true' }, '–'), ` ${closed} closed`, opened ? null : h('span', { class: 'tev-names' }, ': ' + kindNames(e.c, e.cn, 3))) : null);
+}
+
 // ---------- shell ----------
 // A link is [id, href, label]; a menu is { label, items: [links] }. The id is what a page names in start({ nav }).
-const NAV = [['outlook', '/', 'Outlook'], ['resorts', '/resorts', 'Resorts'], ['terrain', '/terrain', 'Terrain'],
+const NAV = [['outlook', '/', 'Overview'], ['resorts', '/resorts', 'Resorts'], ['terrain', '/terrain', 'Open terrain'],
   { label: 'Weather', items: [['radar', '/radar', 'Radar'], ['pattern', '/pattern', 'Storm tracks']] },
-  { label: 'More', items: [['changes', '/changes', 'Changes'], ['performance', '/performance', 'Performance'], ['method', '/method', 'Method']] }];
+  { label: 'More', items: [['changes', '/changes', 'Forecast changes'], ['performance', '/performance', 'Model accuracy'], ['method', '/method', 'How it works']] }];
 let PAGE = null, renderTimer = null, token = 0;
 
 // A top-bar menu: a button and a short list of links. The button is marked like a link when one of its pages is the current one.

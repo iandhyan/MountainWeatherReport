@@ -188,6 +188,41 @@ body[data-page="radar"] .site-foot, body[data-page="terrain"] .site-foot, body[d
 .tile .s { font-size: var(--fs-3); color: var(--ink-2); margin-top: 4px; font-variant-numeric: tabular-nums; }
 
 /* resort list (Resorts page): one row per resort, like a table of contents */
+/* open terrain (Outlook panel, resort page strip): the log of what newly opened, and a list of what is open now */
+.tiles.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.terrain-now .tile .v { font-size: var(--fs-7); }
+.terrain-now .tile:last-child .v { font-size: var(--fs-6); line-height: 1.25; margin-top: 8px; }
+.terrain-now .to-new { margin: 0 0 6px; }
+
+.open-panel { margin-bottom: 20px; }
+.open-panel .panel-head { margin-bottom: 8px; }
+.open-panel .panel-head a, .terrain-now .rep-head a { color: var(--ink-2); }
+.terrain-now .rep-head a { margin-left: auto; }
+.to-new { display: grid; gap: 0; }
+.tev { display: grid; gap: 2px; padding: 9px 10px; margin: 0 -10px; border-bottom: 1px solid var(--grid); text-decoration: none; color: inherit; border-radius: var(--radius-sm); }
+.tev:last-child { border-bottom: 0; }
+.tev:hover { background: var(--band); }
+.tev-top { display: flex; min-height: 1.4em; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: var(--fs-4); }
+/* on Outlook the resort name leads and the time sits at the right; on the resort page the time leads */
+.tev-name ~ .tev-when { margin-left: auto; }
+.tev-when { font-size: var(--fs-2); color: var(--muted); font-variant-numeric: tabular-nums; }
+.tev-badge { font-size: var(--fs-1); font-weight: 650; letter-spacing: .03em; text-transform: uppercase; color: var(--when); border: 1px solid var(--when); border-radius: var(--radius-sm); padding: 0 5px; }
+.tev-line { font-size: var(--fs-3); color: var(--ink-2); line-height: 1.4; }
+.tev-line i { font-style: normal; font-weight: 700; display: inline-block; width: 1em; text-align: center; }
+.tev-line.up { color: var(--ink); }
+.tev-line.up i { color: var(--pine); }
+.tev-line.down i { color: var(--muted); }
+.tev-names { color: var(--ink-2); }
+.to-list { display: grid; }
+.to-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 7px 10px; margin: 0 -10px; border-bottom: 1px solid var(--grid); text-decoration: none; color: inherit; font-size: var(--fs-3); font-variant-numeric: tabular-nums; border-radius: var(--radius-sm); }
+.to-row:hover { background: var(--band); }
+.to-nm { font-weight: 600; font-size: var(--fs-4); }
+.to-v { color: var(--ink-2); }
+.to-v b { color: var(--ink); font-weight: 650; }
+.to-list details { margin-top: 6px; }
+.to-list summary { cursor: pointer; padding: 6px 0; color: var(--ink-2); }
+.rl-nm .rl-t { color: var(--ink-2); }
+.rl-nm .rl-new { margin-left: 6px; font-size: var(--fs-1); font-weight: 650; letter-spacing: .03em; text-transform: uppercase; color: var(--when); border: 1px solid var(--when); border-radius: var(--radius-sm); padding: 0 5px; vertical-align: 1px; }
 .rl { padding: 6px 0 8px; }
 .rl-head, .rl-row { display: grid; grid-template-columns: minmax(170px, 1.4fr) minmax(120px, 1fr) 84px minmax(100px, .8fr) 66px; gap: 14px; align-items: center; padding: 0 22px; }
 .rl-head { font-size: var(--fs-2); color: var(--muted); padding-top: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--hair); }
@@ -421,6 +456,9 @@ body[data-page="radar"] .toolbar { display: none; }
   .rl-head, .rl-row { grid-template-columns: minmax(0, 1fr) 70px 56px; gap: 10px; padding: 0 14px; }
   .rl-head span:nth-child(2), .rl-head span:nth-child(4), .rl-sp, .rl-r { display: none; }
   .rl-grp { padding-left: 14px; }
+  .to-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .to-row .to-v:last-child { grid-column: 1 / -1; font-size: var(--fs-2); margin-top: -4px; }
+  .tiles.two { grid-template-columns: minmax(0, 1fr); }
   .rank-head, .rank-row { grid-template-columns: minmax(90px, 1.3fr) minmax(40px, 1fr) 46px 50px; }
   .rank-head.models, .rank-row.models { grid-template-columns: minmax(0, 1.4fr) minmax(40px, 1fr) 46px 50px; }
   .rank-head span:nth-child(5), .rank-row .v:nth-child(5) { display: none; }
