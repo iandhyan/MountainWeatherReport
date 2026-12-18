@@ -1,0 +1,137 @@
+{
+ "_about": "Runs the feed lists in sections that OpenStreetMap draws under one name: the pieces each row lights, highest first. Boundaries are judgement (the nearest junction to an even split), not the resort's.",
+ "cuts": {
+  "199385442": {
+   "at": [
+    17
+   ],
+   "why": "junction with Black Hole, Black Hole (crosses), the nearest to the 0.50 mark"
+  },
+  "199371374": {
+   "at": [
+    9
+   ],
+   "why": "no junction near: the vertex nearest the 0.50 mark"
+  },
+  "199371367": {
+   "at": [
+    6
+   ],
+   "why": "no junction near: the vertex nearest the 0.50 mark"
+  },
+  "199385452": {
+   "at": [
+    4
+   ],
+   "why": "junction with Wizard's Gulch (crosses), the nearest to the 0.50 mark"
+  },
+  "199384578": {
+   "at": [
+    17
+   ],
+   "why": "junction with Three Mile Trail (crosses), the nearest to the 0.50 mark"
+  },
+  "199384592": {
+   "at": [
+    6
+   ],
+   "why": "junction with Lights Out (crosses), the nearest to the 0.50 mark"
+  },
+  "199385453": {
+   "at": [
+    10
+   ],
+   "why": "junction with Jordan 8 [LIFT] (crosses), iCaramba! (crosses), the nearest to the 0.50 mark"
+  }
+ },
+ "Downdraft": {
+  "ways": [
+   199384585
+  ]
+ },
+ "Lower Airglow": {
+  "ways": [
+   1993854422
+  ]
+ },
+ "Lower Caramba": {
+  "ways": [
+   1993854522
+  ]
+ },
+ "Lower Chutzpah": {
+  "ways": [
+   1993713742
+  ]
+ },
+ "Lower Downdraft": {
+  "ways": [
+   199384576
+  ]
+ },
+ "Lower Hard Ball": {
+  "ways": [
+   1993713672
+  ]
+ },
+ "Lower Risky Business": {
+  "ways": [
+   1993845782
+  ]
+ },
+ "Lower Vortex": {
+  "ways": [
+   1993845922
+  ]
+ },
+ "Lower Wizard's Gulch": {
+  "ways": [
+   1993854532
+  ]
+ },
+ "Tempest (Lower)": {
+  "ways": [
+   199375040
+  ]
+ },
+ "Tempest (Upper)": {
+  "ways": [
+   199371371
+  ]
+ },
+ "Upper Airglow": {
+  "ways": [
+   1993854421
+  ]
+ },
+ "Upper Caramba": {
+  "ways": [
+   1993854521
+  ]
+ },
+ "Upper Chutzpah": {
+  "ways": [
+   1993713741
+  ]
+ },
+ "Upper Hard Ball": {
+  "ways": [
+   1993713671
+  ]
+ },
+ "Upper Risky Business": {
+  "ways": [
+   1993845781
+  ]
+ },
+ "Upper Vortex": {
+  "ways": [
+   1993845921
+  ]
+ },
+ "Upper Wizard's Gulch": {
+  "ways": [
+   1993854531
+  ]
+ }
+}

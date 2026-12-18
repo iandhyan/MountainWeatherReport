@@ -418,12 +418,14 @@ def test_geometry_files_are_usable(rid):
     assert gj and gj["features"]
     trails = [f for f in gj["features"] if f["properties"]["kind"] == "trail"]
     lifts = [f for f in gj["features"] if f["properties"]["kind"] == "lift"]
-    assert len(trails) > 25 and len(lifts) > (3 if terrain.lifts_only(rid) else 4)    # Highlands: 4 lifts on OSM
+    few = terrain.lifts_only(rid) or rid == "wildcat"                                  # Highlands and Wildcat: 4 lifts on OSM
+    assert len(trails) > 25 and len(lifts) > (3 if few else 4)
     # unnamed ones are short connectors: judged by length, because Deer Valley's OSM has many tiny unnamed ways (22% of the ways, 4% of the length)
     def km(f):
         c = f["geometry"]["coordinates"]
         return sum(math.hypot((a[0] - b[0]) * math.cos(math.radians(a[1])), a[1] - b[1]) for a, b in zip(c, c[1:])) * 111.2
-    assert sum(km(f) for f in trails if f["properties"].get("name")) / sum(km(f) for f in trails) > 0.85
+    share = 0.75 if rid == "wildcat" else 0.85                     # Wildcat: OSM outlines six glade areas without naming them
+    assert sum(km(f) for f in trails if f["properties"].get("name")) / sum(km(f) for f in trails) > share
     assert len({f["properties"]["id"] for f in gj["features"]}) == len(gj["features"])   # ids unique: the join keys on them
     # no cross-country loops: no feed reports them, so they were only grey clutter (Eldora had 43)
     assert all(f["properties"].get("piste", "downhill") == "downhill" for f in trails)

@@ -1,0 +1,53 @@
+{
+ "_about": "Runs the feed lists in sections that OpenStreetMap draws under one name: the pieces each row lights, highest first. Boundaries are judgement (the nearest junction to an even split), not the resort's.",
+ "cuts": {
+  "1215900008": {
+   "at": [
+    2
+   ],
+   "why": "no junction near: the vertex nearest the 0.50 mark"
+  },
+  "198538779": {
+   "at": [
+    16
+   ],
+   "why": "no junction near: the vertex nearest the 0.50 mark"
+  },
+  "961456431": {
+   "at": [
+    2
+   ],
+   "why": "junction with Tote Road Crosscut, Tote Road Crosscut (crosses), the nearest to the 0.50 mark"
+  }
+ },
+ "Double Bitter": {
+  "ways": [
+   1985387791
+  ]
+ },
+ "Lower Beaver Tail": {
+  "ways": [
+   12159000082
+  ]
+ },
+ "Lower Double Bitter": {
+  "ways": [
+   1985387792
+  ]
+ },
+ "Lower Sheer Boom": {
+  "ways": [
+   9614564312
+  ]
+ },
+ "Sheer Boom": {
+  "ways": [
+   9614564311
+  ]
+ },
+ "Upper Beaver Tail": {
+  "ways": [
+   12159000081
+  ]
+ }
+}

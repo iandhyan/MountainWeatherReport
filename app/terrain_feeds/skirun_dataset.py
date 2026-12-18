@@ -1,10 +1,11 @@
-"""Vail Resorts' six Colorado/Utah mountains (Vail, Beaver Creek, Breckenridge, Keystone, Crested Butte, Park City), read from the
+"""Vail Resorts' mountains (Vail, Beaver Creek, Breckenridge, Keystone, Crested Butte, Park City; in New England Stowe, Okemo,
+Mount Snow, Wildcat, Attitash), read from the
 community dataset "Ski Run Scraper" (github.com/jacobschulman/ski-run-scraper, MIT, published on purpose as a public JSON API:
 https://jacobschulman.github.io/ski-run-scraper/data/index.html). Vail Resorts' own sites refuse automated reads, and this adapter
 never touches them: it reads the dataset's files from raw.githubusercontent.com only.
 
 Settings: "feed": {"kind": "skirun_dataset", "resort": "keystone"}   (the dataset's resort key: vail, beavercreek, breckenridge,
-                                                                       keystone, crestedbutte, parkcity)
+                                                                       keystone, crestedbutte, parkcity, stowe, okemo, mountsnow, wildcat, attitash)
 
 What it reads, per resort:
   <resort>/terrain/index.json          the day files there are, newest first          (about 4 KB)
@@ -14,7 +15,7 @@ Runs are as fresh as the day's snapshot; lifts come from the 15-minute file.
 
 Stale data is never shown as live: a terrain snapshot older than MAX_TERRAIN_AGE_H, or a lift file older than MAX_LIFT_AGE_H, raises,
 so the last stored document is kept and the data job's summary names the resort. (The dataset has one maintainer and stops scraping
-off-season: expect this to fire in summer, and if the repository goes away the six resorts go quiet rather than wrong.)
+off-season: expect this to fire in summer, and if the repository goes away these resorts go quiet rather than wrong.)
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ import time
 from datetime import datetime
 
 BASE = "https://raw.githubusercontent.com/jacobschulman/ski-run-scraper/main/data"
-KEYS = ("vail", "beavercreek", "breckenridge", "keystone", "crestedbutte", "parkcity")
+KEYS = ("vail", "beavercreek", "breckenridge", "keystone", "crestedbutte", "parkcity", "stowe", "okemo", "mountsnow", "wildcat", "attitash")
 MAX_TERRAIN_AGE_H = 48
 MAX_LIFT_AGE_H = 6
 

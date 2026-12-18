@@ -136,7 +136,7 @@ def test_view_serves_the_stored_report_and_recent_days_or_an_honest_none(tmp_pat
 
 def test_every_mtn_powder_resort_is_covered_by_the_same_adapter():
     kinds = {p.stem: json.loads(p.read_text())["feed"]["kind"] for p in (ROOT / "app" / "terrain_data" / "resorts").glob("*.json")}
-    assert {r for r, k in kinds.items() if k == "mtnpowder"} == {"arapahoe-basin", "deer-valley", "solitude", "steamboat", "winter-park"}
+    assert {r for r, k in kinds.items() if k == "mtnpowder"} == {"arapahoe-basin", "deer-valley", "solitude", "steamboat", "sugarbush", "winter-park"}
 
 
 # ---------------------------------------------------------------- the route

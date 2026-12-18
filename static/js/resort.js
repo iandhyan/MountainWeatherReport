@@ -38,7 +38,7 @@ function drawReported(rep, name) {
       tile('New snow, 24 h', rin(fromAll('new24_in')), whole),
       tile('New snow, 48 h', rin(fromAll('new48_in')), whole),
       tile('New snow, 7 days', rin(fromAll('new7d_in')), whole),
-      tile('Base depth', rin(head.base_in), [area, R.conditions].filter(Boolean).join(' · ')),
+      tile('Base depth', rin(head.base_in ?? R.all.base_in), [area, R.conditions].filter(Boolean).join(' · ')),
       tile('Season total', rin(R.season_in), 'This season')),
     differ ? h('details', { class: 'small' }, h('summary', {}, 'By area'),
       h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ...['Area', 'Base depth', '24 h', '48 h', '7 days'].map((t) => h('th', {}, t)))),

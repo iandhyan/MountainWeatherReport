@@ -7,8 +7,8 @@ run-name: ${{ github.workflow }} ${{ github.event_name }} ${{ github.event.sched
 #
 # GitHub's scheduler cannot be trusted with "a run at 09:17": its docs say a scheduled run can be delayed under load and dropped, and
 # this repo's `terrain` got 3 of 13 due runs in four days, none near its cron times (hours late, or dropped). So the poll times do not
-# belong to the scheduler. ONE run that lands at any hour STAYS UP and polls every resort at :05 past each hour from 08:05 to 16:05
-# Mountain time (app/terrain_hold.py; the clock is the resort's own, so daylight saving needs no edit), then, a hosted job being killed
+# belong to the scheduler. ONE run that lands at any hour STAYS UP and polls every resort at :05 past each hour from 07:05 to 16:05
+# Mountain time (09:05 in New England; app/terrain_hold.py; the clock is a real time zone, so daylight saving needs no edit), then, a hosted job being killed
 # at 6 h, starts the next run itself (`gh workflow run`, which the built-in token is allowed to do) while marks remain. The cron entries
 # below are only STARTERS: any one of them landing, even hours late, starts the day's chain. Trails take the new status at any hour;
 # lifts only while they can be running (09:00-16:00 local, `terrain.lifts_live`).
@@ -38,7 +38,7 @@ jobs:
       SNOW_ROLE: ingest
       SNOW_DB_SCHEMA: snow
       SNOW_CONTACT: ${{ vars.SNOW_CONTACT }}
-      # a pass reads about 30 KB per resort (about 6 MB over a day of nine passes); the cap only stops a bug from reading a run's worth
+      # a pass reads about 30 KB per resort (about 6 MB over a day of ten passes); the cap only stops a bug from reading a run's worth
       SNOW_EGRESS_PASS_CAP_MB: "60"
     steps:
       - uses: actions/checkout@v4

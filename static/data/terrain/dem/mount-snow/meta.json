@@ -1,0 +1,13 @@
+{
+ "minzoom": 9,
+ "maxzoom": 14,
+ "bounds": [
+  -73.6816,
+  42.401,
+  -72.1484,
+  43.529
+ ],
+ "encoding": "terrarium",
+ "credit": "Terrain Tiles on AWS Open Data (USGS 3DEP and others)",
+ "tiles": 84
+}

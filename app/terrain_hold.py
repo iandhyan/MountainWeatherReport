@@ -2,7 +2,7 @@
 
 GitHub's scheduler delays and drops `schedule` runs (the docs say so; this repo's `terrain` got 3 of 13 due runs in four days, none
 near its cron times), so a run per poll time cannot be trusted. A run that starts at ANY hour instead stays up and polls at :05 past
-each hour from 08:05 to 16:05 on the resort's own clock (`TZ`, so daylight saving needs no edit), then hands the rest of the day to a
+each hour from 07:05 to 16:05 Mountain time (09:05 is the first of them in New England) (`TZ`, so daylight saving needs no edit), then hands the rest of the day to a
 new run (`terrain.yml`, `gh workflow run`) when a hosted job's 6 h limit is near. One starter landing per day is enough.
 
 `hold` is pure scheduling (the clock and the sleep are passed in, so tests run in no time); `python -m app.ingest_once --only terrain
@@ -14,7 +14,7 @@ import datetime as dt
 import time
 from zoneinfo import ZoneInfo
 
-FIRST_HOUR, LAST_HOUR, MINUTE = 8, 16, 5      # polls at 08:05 ... 16:05 local (09:00-16:00 is when lifts run: `terrain.lifts_live`)
+FIRST_HOUR, LAST_HOUR, MINUTE = 7, 16, 5      # polls at 07:05 ... 16:05 Mountain: lifts run 09:00-16:00 local (`terrain.lifts_live`), and New England's 09:00 is 07:00 here
 MAX_MIN = 330                                  # a hosted job is killed at 360 minutes; stop and hand over well before
 TZ = "America/Denver"
 

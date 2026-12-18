@@ -1,0 +1,303 @@
+{
+ "_about": "Runs the feed lists in sections that OpenStreetMap draws under one name: the pieces each row lights, highest first. Boundaries are judgement (the nearest junction to an even split), not the resort's.",
+ "cuts": {
+  "204614059": {
+   "at": [
+    48
+   ],
+   "why": "junction with South Ridge Link (crosses), South Ridge Link (shares), the nearest to the 0.54 mark"
+  },
+  "204689783": {
+   "at": [
+    14
+   ],
+   "why": "junction with Nowhere, Nowhere (crosses), the nearest to the 0.42 mark"
+  },
+  "204490180": {
+   "at": [
+    14,
+    25
+   ],
+   "why": "junction with Great Bear - Upper, Great Bear - Upper (crosses), the nearest to the 0.33 mark; junction with Bunny Buster - Lower, Bunny Buster - Lower (crosses), Mouse Trap, Mouse Trap (cr, the nearest to the 0.67 mark"
+  },
+  "204704932": {
+   "at": [
+    18
+   ],
+   "why": "no junction near: the vertex nearest the 0.50 mark"
+  },
+  "204493081": {
+   "at": [
+    5,
+    12,
+    16
+   ],
+   "why": "junction with Low Traverse (crosses), the nearest to the 0.25 mark; no junction near: the vertex nearest the 0.50 mark; no junction near: the vertex nearest the 0.75 mark"
+  },
+  "204609684": {
+   "at": [
+    129
+   ],
+   "why": "junction with Home Stretch - Upper (crosses), the nearest to the 0.50 mark"
+  },
+  "894580001": {
+   "at": [
+    56
+   ],
+   "why": "junction with Killink (crosses), Killink (shares), the nearest to the 0.44 mark"
+  },
+  "204689787": {
+   "at": [
+    16
+   ],
+   "why": "junction with Bittersweet, Bittersweet (crosses), the nearest to the 0.50 mark"
+  },
+  "204704935": {
+   "at": [
+    6
+   ],
+   "why": "no junction near: the vertex nearest the 0.47 mark"
+  },
+  "204609680": {
+   "at": [
+    21
+   ],
+   "why": "junction with High Road, High Road (crosses), the nearest to the 0.50 mark"
+  },
+  "204689777": {
+   "at": [
+    8
+   ],
+   "why": "junction with Old Superstar, Old Superstar (crosses), the nearest to the 0.50 mark"
+  },
+  "1509284158": {
+   "at": [
+    1
+   ],
+   "why": "no junction near: the vertex nearest the 0.34 mark"
+  },
+  "204493086": {
+   "at": [
+    14
+   ],
+   "why": "no junction near: the vertex nearest the 0.76 mark"
+  },
+  "204689772": {
+   "at": [
+    5
+   ],
+   "why": "junction with Launch Pad (crosses), Launch Pad (shares), the nearest to the 0.50 mark"
+  },
+  "204689786": {
+   "at": [
+    9,
+    13
+   ],
+   "why": "junction with Old Superstar, Old Superstar (crosses), the nearest to the 0.33 mark; junction with Ovation, Ovation (crosses), the nearest to the 0.67 mark"
+  },
+  "204851366": {
+   "at": [
+    16
+   ],
+   "why": "junction with Bear Claw (crosses), Bear Claw (shares), the nearest to the 0.50 mark"
+  }
+ },
+ "Bear Trax - Lower": {
+  "ways": [
+   2046140592,
+   204851364
+  ]
+ },
+ "Bear Trax - Upper": {
+  "ways": [
+   1508746075,
+   2046140591
+  ]
+ },
+ "Bittersweet - Lower": {
+  "ways": [
+   2046897832
+  ]
+ },
+ "Bittersweet - Upper": {
+  "ways": [
+   243714627,
+   2046897831
+  ]
+ },
+ "Chute - Lower": {
+  "ways": [
+   2044901803
+  ]
+ },
+ "Chute - Middle": {
+  "ways": [
+   2044901802
+  ]
+ },
+ "Chute - Upper": {
+  "ways": [
+   2044901801
+  ]
+ },
+ "Cruise Control - Lower": {
+  "ways": [
+   2047049322
+  ]
+ },
+ "Cruise Control - Upper": {
+  "ways": [
+   2047049321
+  ]
+ },
+ "Downdraft - Headwall": {
+  "ways": [
+   2044930811
+  ]
+ },
+ "Downdraft - Lower": {
+  "ways": [
+   2044930814
+  ]
+ },
+ "Downdraft - Middle": {
+  "ways": [
+   2044930813
+  ]
+ },
+ "Downdraft - Upper": {
+  "ways": [
+   2044930812
+  ]
+ },
+ "Great Eastern - Lower": {
+  "ways": [
+   2046096842
+  ]
+ },
+ "Great Eastern - Upper": {
+  "ways": [
+   2046096841
+  ]
+ },
+ "Great Northern - Middle": {
+  "ways": [
+   8945800012,
+   907958048
+  ]
+ },
+ "Great Northern - Upper": {
+  "ways": [
+   1103203851,
+   8945800011
+  ]
+ },
+ "High Road - Lower": {
+  "ways": [
+   2046897872
+  ]
+ },
+ "High Road - Upper": {
+  "ways": [
+   2046897871
+  ]
+ },
+ "Needles Eye - Lower": {
+  "ways": [
+   2047049352
+  ]
+ },
+ "Needles Eye - Middle": {
+  "ways": [
+   2047049351
+  ]
+ },
+ "Needles Eye - Upper": {
+  "ways": [
+   204704934
+  ]
+ },
+ "Northbrook Trail - Lower": {
+  "ways": [
+   2046096802
+  ]
+ },
+ "Northbrook Trail - Upper": {
+  "ways": [
+   2046096801
+  ]
+ },
+ "Ovation - Headwall": {
+  "ways": [
+   2046897771
+  ]
+ },
+ "Ovation - Lower": {
+  "ways": [
+   204689788
+  ]
+ },
+ "Ovation - Middle": {
+  "ways": [
+   2046897772
+  ]
+ },
+ "Pipe Dream - Lower": {
+  "ways": [
+   15092841582,
+   204614054
+  ]
+ },
+ "Pipe Dream - Upper": {
+  "ways": [
+   1509279998,
+   15092841581
+  ]
+ },
+ "Ridge Run - Lower": {
+  "ways": [
+   2044930862,
+   204493085
+  ]
+ },
+ "Ridge Run - Upper": {
+  "ways": [
+   2044930861
+  ]
+ },
+ "Skye Hawk - Lower": {
+  "ways": [
+   2046897722
+  ]
+ },
+ "Skye Hawk - Upper": {
+  "ways": [
+   2046897721
+  ]
+ },
+ "Superstar - Headwall": {
+  "ways": [
+   2046897861
+  ]
+ },
+ "Superstar - Lower": {
+  "ways": [
+   2046897863
+  ]
+ },
+ "Superstar - Middle": {
+  "ways": [
+   2046897862
+  ]
+ },
+ "Wildfire - Lower": {
+  "ways": [
+   2048513662
+  ]
+ },
+ "Wildfire - Upper": {
+  "ways": [
+   2048513661
+  ]
+ }
+}

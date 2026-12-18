@@ -1,0 +1,14 @@
+{
+ "_note": "Sugarloaf (Boyne). Status and snow report come from the ReportPal feed the resort's own mountain report loads (app/terrain_feeds/reportpal.py). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [45.008, -70.345, 45.062, -70.27],
+ "tz": "America/New_York",
+ "snowline_m": 100,
+ "feed": {
+  "kind": "reportpal",
+  "url": "https://www.sugarloaf.com/api/reportpal",
+  "params": {
+   "resortName": "sl",
+   "useReportPal": "true"
+  }
+ }
+}

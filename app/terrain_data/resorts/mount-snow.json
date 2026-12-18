@@ -1,0 +1,10 @@
+{
+ "_note": "Mount Snow (Vail Resorts). Status comes from the community dataset jacobschulman/ski-run-scraper (app/terrain_feeds/skirun_dataset.py); Vail Resorts' own sites are not read. Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [42.94, -72.945, 42.99, -72.885],
+ "tz": "America/New_York",
+ "snowline_m": 100,
+ "feed": {
+  "kind": "skirun_dataset",
+  "resort": "mountsnow"
+ }
+}

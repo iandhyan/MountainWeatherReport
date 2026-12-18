@@ -1,0 +1,44 @@
+{
+ "_about": "Runs the feed lists in sections that OpenStreetMap draws under one name: the pieces each row lights, highest first. Boundaries are judgement (the nearest junction to an even split), not the resort's.",
+ "cuts": {
+  "255914770": {
+   "at": [
+    8
+   ],
+   "why": "junction with Farther Out, Farther Out (crosses), the nearest to the 0.36 mark"
+  },
+  "255921036": {
+   "at": [
+    7
+   ],
+   "why": "junction with Kachina Falls, Kachina Falls (crosses), the nearest to the 0.50 mark"
+  }
+ },
+ "Lower Far Out": {
+  "ways": [
+   2559147702
+  ]
+ },
+ "Lower Morning Star": {
+  "ways": [
+   2559210362
+  ]
+ },
+ "Morning Star": {
+  "ways": [
+   2559210361
+  ]
+ },
+ "Mythmaker": {
+  "ways": [
+   255921983,
+   1361942417
+  ]
+ },
+ "Upper Far Out": {
+  "ways": [
+   255907312,
+   2559147701
+  ]
+ }
+}

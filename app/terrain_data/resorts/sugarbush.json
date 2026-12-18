@@ -1,0 +1,10 @@
+{
+ "_note": "Sugarbush (Alterra). Status from the Mtn Powder feed behind the resort's lift-and-trail widget. Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [44.105, -72.945, 44.17, -72.87],
+ "tz": "America/New_York",
+ "snowline_m": 100,
+ "feed": {
+  "kind": "mtnpowder",
+  "path": "sugarbush"
+ }
+}

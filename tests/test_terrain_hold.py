@@ -27,13 +27,13 @@ class Clock:
 
 def test_marks_are_five_past_each_hour_of_the_local_day_and_follow_daylight_saving():
     first = terrain_hold.next_mark(at(2026, 12, 15, 5, 40))
-    assert dt.datetime.fromtimestamp(first, DEN).strftime("%H:%M") == "08:05"
+    assert dt.datetime.fromtimestamp(first, DEN).strftime("%H:%M") == "07:05"
     assert dt.datetime.fromtimestamp(terrain_hold.next_mark(at(2026, 12, 15, 9, 5)), DEN).strftime("%H:%M") == "10:05"   # not the mark it is at
     assert terrain_hold.next_mark(at(2026, 12, 15, 16, 5)) is None                      # last mark of the day done
     assert terrain_hold.next_mark(at(2026, 12, 15, 20, 0)) is None
     # in July the same local marks sit an hour earlier in UTC (no edit at the daylight-saving change)
     w, s = terrain_hold.next_mark(at(2026, 12, 15, 5)), terrain_hold.next_mark(at(2026, 7, 15, 5))
-    assert dt.datetime.fromtimestamp(w, dt.timezone.utc).hour == 15 and dt.datetime.fromtimestamp(s, dt.timezone.utc).hour == 14
+    assert dt.datetime.fromtimestamp(w, dt.timezone.utc).hour == 14 and dt.datetime.fromtimestamp(s, dt.timezone.utc).hour == 13
 
 
 def test_a_run_landing_at_midday_polls_at_every_mark_then_stops_with_the_day_over():
@@ -54,7 +54,7 @@ def test_a_run_that_lands_early_polls_at_once_and_waits_for_the_window():
     c = Clock(at(2026, 12, 15, 5, 40))                      # the run that came at 12:40 UTC on Dec 15
     passes, why = terrain_hold.hold(lambda n: c.now(), c.now, c.sleep, max_s=330 * 60)
     when = [dt.datetime.fromtimestamp(t, DEN).strftime("%H:%M") for t in passes]
-    assert when == ["05:40", "08:05", "09:05", "10:05", "11:05"] and why == "max-time"   # 5.5 h after the start: hand over
+    assert when == ["05:40", "07:05", "08:05", "09:05", "10:05", "11:05"] and why == "max-time"   # 5.5 h after the start: hand over
 
 
 def test_a_run_after_the_window_polls_once_and_does_not_hand_over():

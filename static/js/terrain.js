@@ -399,7 +399,8 @@ const tdraw = () => (TMODE === 'published' ? tdrawPublished() : T3 ? tdraw3d() :
 function tpanel() {
   const V = TMODE === 'published' ? TPUB.lab : TVIEW, c = V.counts, un = V.unmatched, pub = TMODE === 'published';
   const chk = (label, on, fn) => { const i = h('input', { type: 'checkbox' }); i.checked = on; i.onchange = () => fn(i.checked); return h('label', { class: 'tf' }, i, ' ', label); };
-  const sel = h('select', { id: 't-resort', 'aria-label': 'Resort' }, ...TLIST.resorts.map((r) => h('option', { value: r.id }, r.name)));
+  const sel = h('select', { id: 't-resort', 'aria-label': 'Resort' }, ...Object.keys(STATE_NAME).filter((st) => TLIST.resorts.some((r) => r.state === st))
+    .map((st) => h('optgroup', { label: STATE_NAME[st] }, ...TLIST.resorts.filter((r) => r.state === st).map((r) => h('option', { value: r.id }, r.name)))));
   sel.value = TID; sel.onchange = () => tload(sel.value);
   const mode = (m, text) => h('button', { type: 'button', class: 'btn' + (TMODE === m ? ' on' : ''), 'aria-pressed': String(TMODE === m), onclick: () => TMODE !== m && tload(TID, m) }, text);
   // The header is all that shows while the panel is folded (the default on a phone, where the open panel hid most of the map):
@@ -625,7 +626,8 @@ const TI_SNOWLINE_39 = 3300, TI_SNOWLINE_SLOPE = 70;     // metres at 39 N, and 
 const TI_SNOW_BAND = 150;                                // metres either side of the snowline over which snow fades in
 const TI_SNOW_FLAT_DEG = 32, TI_SNOW_ROCK_DEG = 48;      // snow holds fully below the first slope and not at all above the second
 const TI_SNOW_MAX = 0.9, TI_SNOW_RGB = [242, 245, 248];  // how much of a pixel snow can cover (the photo's texture still shows through), and its cool white
-const tiSnowline = (lat) => Math.min(3600, Math.max(2600, TI_SNOWLINE_39 - TI_SNOWLINE_SLOPE * (lat - 39)));
+// A resort's settings may name its own (`snowline_m`): New England's summits are far below the western rule.
+const tiSnowline = (lat, own) => (own != null ? own : Math.min(3600, Math.max(2600, TI_SNOWLINE_39 - TI_SNOWLINE_SLOPE * (lat - 39))));
 function tiSlopeDeg(h, mPerPx) {                         // slope in degrees at every pixel of a 256 x 256 heights tile (central differences, edges clamped)
   const o = new Float32Array(65536);
   for (let r = 0; r < 256; r++) {
@@ -650,8 +652,8 @@ function tiHill(h, mPerPx, ex = T3EXAG, az = 315, alt = 45) {   // hillshade 0..
   }
   return o;
 }
-function tiSnowAlpha(height, slopeDeg, lat) {            // 0 (bare photo) to TI_SNOW_MAX (snow) for one pixel
-  const up = tiSmooth((height - (tiSnowline(lat) - TI_SNOW_BAND)) / (2 * TI_SNOW_BAND));
+function tiSnowAlpha(height, slopeDeg, lat, own) {       // 0 (bare photo) to TI_SNOW_MAX (snow) for one pixel
+  const up = tiSmooth((height - (tiSnowline(lat, own) - TI_SNOW_BAND)) / (2 * TI_SNOW_BAND));
   const holds = 1 - tiSmooth((slopeDeg - TI_SNOW_FLAT_DEG) / (TI_SNOW_ROCK_DEG - TI_SNOW_FLAT_DEG));
   return TI_SNOW_MAX * up * holds;
 }
@@ -752,7 +754,7 @@ async function tiImageryTile(z, x, y) {
   const h = await tiHeightsAt(z, x, y);                  // no heights: the photo as it is, without snow
   if (h) {                                               // snow by elevation, bare rock on steep faces (decided on the real heights, before the wall is reshaped)
     const slope = tiSlopeDeg(h, (156543.03392 * Math.cos(t.lat[128] * RAD)) / 2 ** z), lat = t.lat[128];
-    for (let i = 0; i < 65536; i++) tiMix(px, i * 4, tiSnowAlpha(h[i], slope[i], lat));
+    for (let i = 0; i < 65536; i++) tiMix(px, i * 4, tiSnowAlpha(h[i], slope[i], lat, TI.snowline));
     if (TSHARE) {                                        // a clip bakes the shading into the photo from the real heights: a hillshade layer shades the step down to the plain, and that is painted down the wall as streaks
       const hill = tiHill(h, (156543.03392 * Math.cos(lat * RAD)) / 2 ** z), flat = Math.sin((45 * Math.PI) / 180);
       for (let i = 0; i < 65536; i++) {
@@ -793,7 +795,8 @@ async function tiBase() {                                // the hill's base: the
 }
 function tislandStart(id, geo, dem) {                    // state for the resort about to be drawn; protocols are registered once per page
   TISL = tisland(geo);
-  TI = TISL ? { id, field: TISL.field, minzoom: dem.minzoom, maxzoom: dem.maxzoom, base: 0, raw: new Map(), out: new Map(), flatPng: null, clearPng: null } : null;
+  const own = (((TLIST && TLIST.resorts) || []).find((r) => r.id === id) || {}).snowline_m;
+  TI = TISL ? { id, field: TISL.field, snowline: own, minzoom: dem.minzoom, maxzoom: dem.maxzoom, base: 0, raw: new Map(), out: new Map(), flatPng: null, clearPng: null } : null;
   if (TI && !TI_REG) {
     TI_REG = true;
     maplibregl.addProtocol('islanddem', (p) => tiServe((z, x, y) => tiDemTile(z, x, y), 'd')(p));
@@ -1206,7 +1209,7 @@ start({
     let id = null;
     id = new URLSearchParams(location.search).get('resort');
     try { if (!TEMBED && !TLIST.resorts.some((r) => r.id === id)) id = localStorage.getItem('snow.terrain'); } catch { /* ignore */ }
-    if (!TLIST.resorts.some((r) => r.id === id)) id = TLIST.resorts[0].id;
+    if (!TLIST.resorts.some((r) => r.id === id)) id = (TLIST.resorts.find((r) => inScope(r.id)) || TLIST.resorts[0]).id;   // else one of theirs
     await tload(id, TSHARE ? 'topo' : undefined);
   },
 });

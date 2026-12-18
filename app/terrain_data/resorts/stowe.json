@@ -1,0 +1,10 @@
+{
+ "_note": "Stowe (Vail Resorts). Status comes from the community dataset jacobschulman/ski-run-scraper (app/terrain_feeds/skirun_dataset.py); Vail Resorts' own sites are not read. Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [44.495, -72.815, 44.555, -72.755],
+ "tz": "America/New_York",
+ "snowline_m": 100,
+ "feed": {
+  "kind": "skirun_dataset",
+  "resort": "stowe"
+ }
+}

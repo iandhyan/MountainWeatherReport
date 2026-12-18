@@ -1,0 +1,14 @@
+{
+ "_note": "Loon Mountain (Boyne). Status and snow report come from the ReportPal feed the resort's own mountain report loads (app/terrain_feeds/reportpal.py). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [44.02, -71.665, 44.068, -71.59],
+ "tz": "America/New_York",
+ "snowline_m": 100,
+ "feed": {
+  "kind": "reportpal",
+  "url": "https://www.loonmtn.com/api/reportpal",
+  "params": {
+   "resortName": "lm",
+   "useReportPal": "true"
+  }
+ }
+}

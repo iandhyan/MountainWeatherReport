@@ -1,0 +1,10 @@
+{
+ "_note": "Killington. Status is read from the resort's own lifts-and-trails page (app/terrain_feeds/dor_html.py). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md. No published-map view.",
+ "bbox": [43.588, -72.842, 43.652, -72.77],
+ "tz": "America/New_York",
+ "snowline_m": 100,
+ "feed": {
+  "kind": "dor_html",
+  "url": "https://www.killington.com/lifts-and-trails-status"
+ }
+}

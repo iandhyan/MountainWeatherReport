@@ -887,9 +887,10 @@ def performance(window: Literal["14d", "30d", "season"] = "30d", region: str = Q
 @app.get("/api/terrain")
 def terrain_list():
     """Resorts that have a terrain map, and which of them also have the resort's own published map. Static; reads nothing."""
-    return {"resorts": [{"id": i, "name": BY_ID[i]["name"], "lat": BY_ID[i]["lat"], "lon": BY_ID[i]["lon"],
+    return {"resorts": [{"id": i, "name": BY_ID[i]["name"], "state": BY_ID[i].get("state", "CO"), "lat": BY_ID[i]["lat"], "lon": BY_ID[i]["lon"],
                          "published_map": bool(settings.terrain_maps and terrain.load_labels(i)),
-                         "bearing": terrain.map_bearing(i), "lifts_only": terrain.lifts_only(i)}
+                         "bearing": terrain.map_bearing(i), "lifts_only": terrain.lifts_only(i),
+                         "snowline_m": terrain.snowline_m(i)}
                         for i in terrain.RESORT_IDS if i in BY_ID]}
 
 

@@ -60,7 +60,8 @@ RESORT_IDS = tuple(sorted(p.stem for p in CONFIG_DIR.glob("*.json")))
 def load_config(rid: str) -> dict:
     """{"bbox": [s, w, n, e], "feed": {"kind": ..., ...}, "map": {url, width, map_x1, credit, page} (optional),
     "tz": IANA time zone of the resort (optional, default America/Denver),
-    "lifts_only": true when the resort's feed lists lifts and no runs (optional; the page then says run status is not published)}"""
+    "lifts_only": true when the resort's feed lists lifts and no runs (optional; the page then says run status is not published),
+    "snowline_m": elevation the 3D view's painted snow starts at (optional, see `snowline_m`)}"""
     return json.loads((CONFIG_DIR / f"{rid}.json").read_text(encoding="utf-8"))
 
 _WORDS_DROPPED = {"trail", "run", "the", "ski", "way", "lift"}
@@ -492,6 +493,13 @@ TZ = "America/Denver"                    # a resort's default; its settings file
 def lifts_only(rid: str) -> bool:
     """The resort's feed has lifts and no runs (Aspen Snowmass): the runs on its map have no status to show."""
     return bool(load_config(rid).get("lifts_only")) if rid in RESORT_IDS else False
+
+
+def snowline_m(rid: str) -> int | None:
+    """Where the 3D view starts painting snow on the summer photo, for a resort whose settings name it. None = the page's own
+    rule from latitude, which fits the Rockies; New England's summits are far below it and would show no snow at all."""
+    v = load_config(rid).get("snowline_m") if rid in RESORT_IDS else None
+    return int(v) if v is not None else None
 
 
 def daily_runs(rid: str) -> bool:

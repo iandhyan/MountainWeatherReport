@@ -1,0 +1,50 @@
+{
+ "_about": "Runs the feed lists in sections that OpenStreetMap draws under one name: the pieces each row lights, highest first. Boundaries are judgement (the nearest junction to an even split), not the resort's.",
+ "cuts": {
+  "267910961": {
+   "at": [
+    1
+   ],
+   "why": "no junction near: the vertex nearest the 0.26 mark"
+  },
+  "907947827": {
+   "at": [
+    8
+   ],
+   "why": "junction with A Slope, A Slope (crosses), the nearest to the 0.37 mark"
+  }
+ },
+ "A Slope - Lower": {
+  "ways": [
+   2679109612
+  ]
+ },
+ "A Slope - Upper": {
+  "ways": [
+   267910963,
+   2679109611
+  ]
+ },
+ "Gold Rush - Lower": {
+  "ways": [
+   1105838867,
+   273716432
+  ]
+ },
+ "Gold Rush - Upper": {
+  "ways": [
+   273716416
+  ]
+ },
+ "Home Run - Lower": {
+  "ways": [
+   9079478272
+  ]
+ },
+ "Home Run - Upper": {
+  "ways": [
+   907947826,
+   9079478271
+  ]
+ }
+}
