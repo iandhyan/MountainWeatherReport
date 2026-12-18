@@ -7,6 +7,8 @@ One-time (re-run now and then) script, never run by the app or the data job:
     python scripts/build_terrain_geo.py --cuts-only copper   # no download: cut the committed file's runs again
     python scripts/build_terrain_geo.py --no-prune copper    # keep lines the resort's feed knows nothing about (see below)
 
+Each trail drawn uphill (its end higher than its start, by the elevation tiles) is stamped `top: end`.
+
 After the cuts, lines that belong to a neighbouring area are dropped: a group of lines 500 m or more from every other line that none
 of the resort's live status rows matched (`terrain.detached_ids`; Copper's box takes in Vail Pass's Serenity Bowl). It reads the
 resort's feed once; if the feed is down nothing is dropped and the script says so.
@@ -129,6 +131,26 @@ def prune_detached(rid: str, gj: dict) -> dict:
     return {**gj, "features": [f for f in gj["features"] if f["properties"]["id"] not in gone]}
 
 
+TOP_MIN_M = 5.0      # an end must be this much higher than the start before the line is said to be drawn uphill
+
+
+def stamp_tops(rid: str, gj: dict) -> dict:
+    """`gj` with `top: end` on every trail whose END is its higher end, read from the resort's own elevation tiles. OSM draws pistes
+    downhill, so most carry nothing; the note rules (`terrain.stop_vertex`) need to know the few that are not. No tiles: unchanged."""
+    from section_audit import elevation
+    for f in gj["features"]:
+        p, c = f["properties"], f["geometry"]["coordinates"]
+        if p["kind"] != "trail" or f["geometry"]["type"] != "LineString":
+            continue
+        a, b = elevation(rid, *c[0]), elevation(rid, *c[-1])
+        if a is None or b is None:
+            continue
+        p.pop("top", None)
+        if b - a > TOP_MIN_M:
+            p["top"] = "end"
+    return gj
+
+
 def main(argv: list[str]) -> int:
     cuts_only = "--cuts-only" in argv
     prune = "--no-prune" not in argv
@@ -148,6 +170,7 @@ def main(argv: list[str]) -> int:
         gj = terrain.apply_cuts(gj, terrain.load_cuts(rid))
         if prune:
             gj = prune_detached(rid, gj)
+        gj = stamp_tops(rid, gj)
         (OUT / f"{rid}.geojson").write_text(
             json.dumps(gj, separators=(",", ":")), encoding="utf-8")
         report(rid, gj)

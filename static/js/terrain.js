@@ -241,7 +241,7 @@ function tlabelsBuild() {
   TLAB = [];
   for (const f of TGEO.features) {
     const p = f.properties, g = f.geometry;
-    if (!p.name || p.restOf) continue;                // the lower piece of a part-open run: its name is printed once, on the top piece
+    if (!p.name || p.restOf) continue;                // the closed piece of a part-open run: its name is printed once, on the open one
     const line = g.type === 'LineString' ? g.coordinates : g.type === 'Polygon' ? g.coordinates[0] : null;
     if (!line || !line.length) continue;
     const k = Math.cos(line[0][1] * RAD), seg = [];
@@ -663,13 +663,6 @@ function tisland(geo) {
   const RB = Math.hypot((field.rect[2] - field.rect[0]) * 111320 * k, (field.rect[3] - field.rect[1]) * 110574) / 2;   // block corner to centre, metres
   return { cx, cy, k, R: dist[Math.floor(dist.length * 0.97)] || 3000, RB, field, bbox: field.bbox };
 }
-function tiRim(f) {                                     // two closed outlines: along the top of the wall (just inside it) and along its foot (on the plain, just outside)
-  const [w, s, e, n] = f.rect, k = f.k, ring = (d) => { const dx = d / (111320 * k), dy = d / 110574, a = w - dx, b = s - dy, c = e + dx, g = n + dy; return [[a, b], [c, b], [c, g], [a, g], [a, b]]; };
-  return { type: 'FeatureCollection', features: [
-    { type: 'Feature', properties: { k: 'rim' }, geometry: { type: 'LineString', coordinates: ring(-3) } },
-    { type: 'Feature', properties: { k: 'foot' }, geometry: { type: 'LineString', coordinates: ring(TI_WALL + 12) } },
-  ] };
-}
 function tislandLimits(i, px) {                          // [maxBounds, minZoom]: a fence of white plane round the block. It must stay wider than the screen at the
   const big = Math.max((i.bbox[2] - i.bbox[0]) * 111320 * i.k, (i.bbox[3] - i.bbox[1]) * 110574), pad = 3 * big;   // furthest zoom-out, or MapLibre pins that axis
   const dx = pad / (111320 * i.k), dy = pad / 110574, fence = big + 2 * pad;
@@ -860,10 +853,10 @@ function t3ui() {                                        // compass and 2D/3D bu
   if (b) { const tilted = T3.getPitch() > 1, t = tilted ? 'Look straight down' : 'Tilt the map'; b.textContent = tilted ? '2D' : '3D'; b.title = t; b.setAttribute('aria-label', t); }
 }
 
-/* A run the resort says is open only part of the way down ("Upper Too Much is open to the traverse to Oh No Bowl"): the server names the vertex
-   where it stops (`split.at`, read off the note and the map, see terrain.stop_vertex). Cut the line there: the first piece (the top: OSM
-   draws pistes downhill) keeps the run's status, the second takes `split.rest`. Pieces are id*10+1 and id*10+2; the second carries
-   `restOf` so a name is printed once. Counts and the list come from the feed, not from the pieces. */
+/* A run the resort says is open only part of the way ("Upper Too Much is open to the traverse to Oh No Bowl"): the server names the vertex
+   where the open part ends (`split.at`: a vertex index plus a fraction of the next segment, see terrain.stop_vertex) and the status of each side of it
+   (`split.status`, in the line's own order). Cut the line there: pieces are id*10+1 and id*10+2. The closed one carries `restOf`, so a name
+   is printed once, on the open part. Counts and the list come from the feed, not from the pieces. */
 function tsplit(geo, view) {
   const cut = new Map(view.features.filter((f) => f.split).map((f) => [f.id, f]));
   if (!cut.size) return [geo, view];
@@ -872,12 +865,14 @@ function tsplit(geo, view) {
     const c = cut.get(f.properties.id), n = c && f.geometry.type === 'LineString' ? f.geometry.coordinates.length : 0;
     if (!c || c.split.at <= 0 || c.split.at >= n - 1) { features.push(f); continue; }
     const id = f.properties.id, at = c.split.at, xy = f.geometry.coordinates;
-    features.push({ ...f, properties: { ...f.properties, id: id * 10 + 1 }, geometry: { ...f.geometry, coordinates: xy.slice(0, at + 1) } },
-                  { ...f, properties: { ...f.properties, id: id * 10 + 2, restOf: id }, geometry: { ...f.geometry, coordinates: xy.slice(at) } });
+    const i = Math.floor(at), t = at - i, cutAt = t ? [xy[i][0] + t * (xy[i + 1][0] - xy[i][0]), xy[i][1] + t * (xy[i + 1][1] - xy[i][1])] : xy[i];
+    const rest = c.split.status.map((s) => (s === 'closed' ? id : undefined));
+    features.push({ ...f, properties: { ...f.properties, id: id * 10 + 1, restOf: rest[0] }, geometry: { ...f.geometry, coordinates: [...xy.slice(0, i), ...(t ? [xy[i]] : []), cutAt] } },
+                  { ...f, properties: { ...f.properties, id: id * 10 + 2, restOf: rest[1] }, geometry: { ...f.geometry, coordinates: [cutAt, ...xy.slice(i + 1)] } });
   }
   const done = new Set(geo.features.filter((f) => cut.has(f.properties.id) && f.geometry.type === 'LineString').map((f) => f.properties.id));
   for (const f of view.features) {
-    if (f.split && done.has(f.id)) vf.push({ ...f, id: f.id * 10 + 1 }, { ...f, id: f.id * 10 + 2, status: f.split.rest });
+    if (f.split && done.has(f.id)) vf.push({ ...f, id: f.id * 10 + 1, status: f.split.status[0] }, { ...f, id: f.id * 10 + 2, status: f.split.status[1] });
     else vf.push(f);
   }
   return [{ ...geo, features }, { ...view, features: vf }];
@@ -919,16 +914,11 @@ async function tload3d() {
         dem: dsrc, dem2: TI ? { ...dsrc, tiles: ['islandshade://{z}/{x}/{y}'] } : { ...dsrc },   // separate sources for the terrain and the hillshade (the island's is flat on its wall)
         imagery: { type: 'raster', tiles: [TI ? 'islandimagery://{z}/{x}/{y}' : IMAGERY], tileSize: 256, maxzoom: 16 },   // aerial photos; the island asks for no tile off the ski area
         trails: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
-        ...(TI ? { rim: { type: 'geojson', data: tiRim(TISL.field) } } : {}),
       },
       layers: [
         { id: 'bg', type: 'background', paint: { 'background-color': TSNOW } },
         { id: 'imagery', type: 'raster', source: 'imagery', paint: { 'raster-opacity': 1, 'raster-saturation': T3_IMG.saturation, 'raster-contrast': T3_IMG.contrast, 'raster-brightness-min': T3_IMG.lift } },   // muted: the photo is background, the runs are the subject
         ...(TSHARE ? [] : [{ id: 'shade', type: 'hillshade', source: 'dem2', paint: { 'hillshade-exaggeration': 0.45, 'hillshade-shadow-color': '#38485a', 'hillshade-highlight-color': '#ffffff', 'hillshade-accent-color': '#5a6a7a' } }]),   // a clip's shading is baked into the photo (tiImageryTile)
-        ...(TI && !TSHARE ? [   // the block's outline: its rim and the foot of its wall, so a white far corner still has an edge against the page (a clip has no outline)
-          { id: 't3-foot', type: 'line', source: 'rim', filter: ['==', ['get', 'k'], 'foot'], paint: { 'line-color': '#b9b8b0', 'line-width': 1.2, 'line-opacity': 0.9 } },
-          { id: 't3-rim', type: 'line', source: 'rim', filter: ['==', ['get', 'k'], 'rim'], paint: { 'line-color': '#6f777e', 'line-width': 1.4, 'line-opacity': 0.9 } },
-        ] : []),
         { id: 't3-snow', type: 'line', source: 'trails', filter: ['==', ['get', 'cls'], 'open'], layout: { 'line-cap': 'round', 'line-join': 'round' },
           paint: { 'line-color': T3_SWATH.color, 'line-width': t3Swath(view.resort.lat), 'line-blur': ['interpolate', ['linear'], ['zoom'], 11, 0.3, 17, 6], 'line-opacity': TSHARE ? ['case', ['==', ['get', 'dim'], 1], 0.45, T3_SWATH.opacity] : T3_SWATH.opacity } },   // an open run's cleared ground (the green grass) painted snow white
         ...T3CASED.map((c) => ({ id: `t3-case-${c}`, type: 'line', source: 'trails', filter: ['==', ['get', 'cls'], c], layout: { 'line-cap': 'round', 'line-join': 'round' },

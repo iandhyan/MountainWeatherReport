@@ -243,10 +243,10 @@ def test_a_clip_bakes_its_shading_into_the_photo_and_has_no_hillshade_layer():
     assert "...(TSHARE ? [] : [{ id: 'shade', type: 'hillshade'" in JS
 
 
-def test_a_clips_grey_band_has_no_outer_slab_and_it_has_no_outline_or_streaky_ramp():
+def test_a_clips_grey_band_has_no_outer_slab_or_streaky_ramp_and_no_view_outlines_the_block():
     load = between(JS, "async function tload3d", "const body = clear")
     assert "if (TSHARE) TI_OUT = TI_WALL + 10;" in load and "TSHARE_MESH" not in JS            # the outer half of the grey band is cut back before the block is built (a forced single mesh level breaks MapLibre's terrain: tried)
-    assert "TI && !TSHARE ? [" in JS                                                            # no rim / foot outline round a clip's block
+    assert "t3-rim" not in JS and "t3-foot" not in JS and "tiRim" not in JS                     # no outline round the block, on any view (the owner asked for it gone)
     assert "px[o] = 207; px[o + 1] = 207; px[o + 2] = 202; px[o + 3] = keep; }   // the whole ramp" in between(JS, "async function tiImageryTile", "function tiServe")
 
 

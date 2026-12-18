@@ -1,5 +1,8 @@
 """Terrain status: name matching, storage, the joined view, and the geometry files. Network-free."""
 import json
+import sys
+import subprocess
+import shutil
 import math
 
 import pytest
@@ -140,31 +143,45 @@ def _cross(i, name, x):                           # a trail running across the r
 RUN = _x(1, "Too Much", range(0, 101, 10))        # 11 vertices, vertex k at x = 10 k
 
 
-def test_a_note_is_read_for_where_the_run_is_open_to():
+def test_a_note_is_read_for_which_side_is_open_and_where_it_ends():
     t = terrain.stop_targets
-    assert t("Upper Too Much is open to the traverse to Oh No Bowl. Alpine Lift is not open.") == [("the traverse", True)]
-    assert t("Upper Cabin Shoot is open to the road with access to Slot Car Track.") == [("the road", True), ("Slot Car Track", False)]
-    assert t("Open from the top down to Easy Road then Easy Road to carefree") == [("Easy Road", False)]
-    assert t("Open to A-Road") == [("A-Road", False)]
-    assert t("Upper American Flyer to High Point Bypass") == [("High Point Bypass", False)]
+    assert t("Upper Too Much is open to the traverse to Oh No Bowl. Alpine Lift is not open.") == ("upper", [("Oh No Bowl", False), ("the traverse", True)])
+    assert t("Upper Cabin Shoot is open to the road with access to Slot Car Track.") == ("upper", [("Slot Car Track", False), ("the road", True)])
+    assert t("Open from the top down to Easy Road then Easy Road to carefree") == ("upper", [("Easy Road", False)])
+    assert t("Open to A-Road") == ("upper", [("A-Road", False)])
+    assert t("Upper American Flyer to High Point Bypass") == ("upper", [("High Point Bypass", False)])
+    assert t("Closed below the traverse") == ("upper", [("the traverse", True)])
+    assert t("Open through Easy Road") == ("upper", [("Easy Road", False)])
+    assert t("Closed above Easy Road") == ("lower", [("Easy Road", False)])
+    assert t("Lower Drain Pipe is open from the traverse") == ("lower", [("the traverse", True)])
+    assert t("Open below Skid Road") == ("lower", [("Skid Road", False)])
     for plain in ("CLOSES AT 3:00PM.", "Open in the morning, closed for race training in the afternoon.", "From Main Vein to East Village Only.",
-                  "No access back to Center Village", ""):
-        assert t(plain) == [], plain
+                  "Open from Main Vein to East Village", "No access back to Center Village", "Lower Jack Rabbit is open to the public", ""):
+        assert t(plain) is None, plain
 
 
-def test_a_generic_stop_takes_the_trail_of_that_kind_not_the_place_it_leads_to():
-    geo = [RUN, _cross(2, "Oh No", 20), _cross(3, "Bee Traverse", 70), _cross(4, "Other Traverse", 90)]
+def test_a_named_place_outranks_the_kind_of_trail():
+    others = [_cross(2, "Oh No", 20), _cross(3, "Bee Traverse", 70)]
     note = "Upper Too Much is open to the traverse to Oh No Bowl. Alpine Lift is not open."
-    assert terrain.stop_vertex(note, RUN["geometry"]["coordinates"], geo[1:]) == (7, "Bee Traverse")    # first traverse from the top; not "Oh No"
+    assert terrain.stop_vertex(note, RUN["geometry"]["coordinates"], others) == (2, "Oh No", "upper")         # "Oh No Bowl" is where "Oh No" goes
+    assert terrain.stop_vertex(note, RUN["geometry"]["coordinates"], others[1:]) == (7, "Bee Traverse", "upper")     # no such trail: the traverse
+
+
+def test_a_generic_stop_is_never_a_closed_trail():
+    others = [_cross(2, "Bee Traverse", 30), _cross(3, "Far Traverse", 70)]
+    c, note = RUN["geometry"]["coordinates"], "Open to the traverse"
+    assert terrain.stop_vertex(note, c, others) == (3, "Bee Traverse", "upper")                                     # first from the top
+    assert terrain.stop_vertex(note, c, others, closed=frozenset({"bee traverse"})) == (7, "Far Traverse", "upper")
+    assert terrain.stop_vertex(note, c, others, closed=frozenset({"bee traverse", "far traverse"})) is None
 
 
 def test_a_named_stop_with_a_second_clause_and_the_resorts_own_spelling():
     others = [_cross(2, "Slot Car Track", 20), _cross(3, "EZ Road", 40), _cross(4, "EZ Road", 80)]
     c = RUN["geometry"]["coordinates"]
-    assert terrain.stop_vertex("Open to the road with access to Slot Car Track.", c, others[:1]) == (2, "Slot Car Track")    # no trail ends in "road"
-    assert terrain.stop_vertex("Open to the road with access to Slot Car Track.", c, others) == (4, "EZ Road")           # one does: "the road" is it
+    assert terrain.stop_vertex("Open to the road with access to Slot Car Track.", c, others)[:2] == (2, "Slot Car Track")    # the named place
+    assert terrain.stop_vertex("Open to the road.", c, others)[:2] == (4, "EZ Road")
     assert terrain.stop_vertex("Open from the top down to Easy Road", c, others) is None                      # the map says "EZ Road"
-    assert terrain.stop_vertex("Open from the top down to Easy Road", c, others, {terrain.norm("Easy Road"): terrain.norm("EZ Road")}) == (4, "EZ Road")
+    assert terrain.stop_vertex("Open from the top down to Easy Road", c, others, {terrain.norm("Easy Road"): terrain.norm("EZ Road")})[:2] == (4, "EZ Road")
 
 
 def test_no_stop_when_nothing_of_that_name_meets_the_run_or_it_meets_only_at_an_end():
@@ -174,18 +191,29 @@ def test_no_stop_when_nothing_of_that_name_meets_the_run_or_it_meets_only_at_an_
     assert terrain.stop_vertex("Open to the traverse", c, [{**_cross(2, "Bee Traverse", 50), "properties": {"id": 2, "name": "Bee Traverse", "kind": "lift"}}]) is None
 
 
+def _split(items, geo):
+    return terrain.build_view("x", items, {"type": "FeatureCollection", "features": geo})["features"][0].get("split")
+
+
 def test_build_view_splits_a_part_open_run_only_while_its_note_says_so():
-    geo = {"type": "FeatureCollection", "features": [RUN, _cross(2, "Bee Traverse", 70)]}
+    geo = [RUN, _cross(2, "Bee Traverse", 70)]
     note = "Upper Too Much is open to the traverse to Oh No Bowl."
-    v = terrain.build_view("x", [item("Too Much", "open", note=note)], geo)
-    by = {f["id"]: f for f in v["features"]}
-    assert by[1]["split"] == {"at": 7, "rest": "closed", "by": "Bee Traverse"} and by[1]["status"] == "open"
-    assert "split" not in by[2]
-    assert "split" not in terrain.build_view("x", [item("Too Much", "open")], geo)["features"][0]                   # the note went: the whole run
-    assert "split" not in terrain.build_view("x", [item("Too Much", "open", note="Closes at 3pm")], geo)["features"][0]
-    # a run the map draws in two pieces is not guessed at
-    two = {"type": "FeatureCollection", "features": [RUN, {**RUN, "properties": {**RUN["properties"], "id": 9}}, _cross(2, "Bee Traverse", 70)]}
-    assert not any("split" in f for f in terrain.build_view("x", [item("Too Much", "open", note=note)], two)["features"])
+    assert _split([item("Too Much", "open", note=note)], geo) == {"at": 7, "status": ["open", "closed"], "by": "Bee Traverse"}
+    assert _split([item("Too Much", "open")], geo) is None                                       # the note went: the whole run
+    assert _split([item("Too Much", "open", note="Closes at 3pm")], geo) is None
+    assert _split([item("Too Much", "closed", note=note)], geo) is None                          # closed: nothing to divide
+    assert _split([item("Too Much", "scheduled", note=note)], geo)["status"] == ["scheduled", "closed"]
+    assert _split([item("Too Much", "open", note=note), item("Bee Traverse", "closed")], geo) is None       # nobody leaves by a closed traverse
+    assert _split([item("Too Much", "open", note="Closed above Bee Traverse")], geo)["status"] == ["closed", "open"]
+    two = [RUN, {**RUN, "properties": {**RUN["properties"], "id": 9}}, _cross(2, "Bee Traverse", 70)]
+    assert _split([item("Too Much", "open", note=note)], two) is None                            # drawn in two pieces: not guessed at
+
+
+def test_a_line_drawn_uphill_is_read_from_its_higher_end():
+    # the same run stored bottom-first: the top is its END, so the open part is the piece from the traverse to the end
+    up = {**RUN, "properties": {**RUN["properties"], "top": "end"}, "geometry": {"type": "LineString", "coordinates": RUN["geometry"]["coordinates"][::-1]}}
+    geo = [up, _cross(2, "Bee Traverse", 70)]
+    assert _split([item("Too Much", "open", note="Open to the traverse")], geo) == {"at": 3, "status": ["closed", "open"], "by": "Bee Traverse"}
 
 
 def test_a_section_row_is_never_split():
@@ -194,18 +222,84 @@ def test_a_section_row_is_never_split():
     assert "split" not in v["features"][0]
 
 
-def test_coppers_live_notes_split_where_the_map_says():
+def _metres_to(p, line):
+    """Metres from a point to a line (flat maths, good enough across a ski hill)."""
+    k = math.cos(math.radians(p[1]))
+    px, py = p[0] * k * 111000, p[1] * 111000
+    best = float("inf")
+    for a, b in zip(line, line[1:]):
+        ax, ay, bx, by = a[0] * k * 111000, a[1] * 111000, b[0] * k * 111000, b[1] * 111000
+        t = max(0.0, min(1.0, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2 or 1)))
+        best = min(best, math.hypot(px - ax - t * (bx - ax), py - ay - t * (by - ay)))
+    return best
+
+
+COPPER_NOTES = {"Too Much": "<p>Upper Too Much is open to the traverse to Oh No Bowl. Alpine Lift is not open.</p>",
+                "Triple Treat": "<p>Upper Triple Treat is open to the traverse to Oh No Bowl. Alpine Lift is not open.</p>",
+                "Cabin Chute": "<p>Upper Cabin Shoot is open to the road with access to Slot Car Track.</p>",
+                "Coppertone": "<p>Open from the top down to Easy Road then Easy Road to carefree</p>",
+                "I-Dropper": "<p>Open to A-Road</p>"}
+
+
+def _copper_view():
     geo = terrain.load_geo("copper")
-    notes = {"Too Much": "<p>Upper Too Much is open to the traverse to Oh No Bowl. Alpine Lift is not open.</p>",
-             "Triple Treat": "<p>Upper Triple Treat is open to the traverse to Oh No Bowl. Alpine Lift is not open.</p>",
-             "Cabin Chute": "<p>Upper Cabin Shoot is open to the road with access to Slot Car Track.</p>",
-             "Coppertone": "<p>Open from the top down to Easy Road then Easy Road to carefree</p>",
-             "I-Dropper": "<p>Open to A-Road</p>"}
-    items = [item(n, "open", note=terrain.operational(terrain.clean_note(h))) for n, h in notes.items()]
-    v = terrain.build_view("copper", items, geo, terrain.load_aliases("copper"), terrain.load_sections("copper")["ways"])
+    items = [item(n, "open", note=terrain.operational(terrain.clean_note(h))) for n, h in COPPER_NOTES.items()]
+    items += [item("Bee Traverse", "closed"), item("Oh No (U)", "open"), item("Slot Car Track", "scheduled")]
+    return geo, terrain.build_view("copper", items, geo, terrain.load_aliases("copper"), terrain.load_sections("copper")["ways"])
+
+
+def test_coppers_live_notes_split_where_the_map_says():
+    geo, v = _copper_view()
     names = {f["properties"]["id"]: f["properties"].get("name") for f in geo["features"]}
     got = {names[f["id"]]: f["split"]["by"] for f in v["features"] if f.get("split")}
-    assert got == {"Too Much": "Bee Traverse", "Triple Treat": "Bee Traverse", "Cabin Chute": "Slot Car Track", "Coppertone": "EZ Road"}
+    assert got == {"Too Much": "Oh No", "Triple Treat": "Oh No", "Cabin Chute": "Slot Car Track", "Coppertone": "EZ Road"}
+    # the cut is where the two lines really meet, not at the nearest mapped vertex (Triple Treat's first segment is 425 m long)
+    line = {f["properties"]["id"]: f["geometry"]["coordinates"] for f in geo["features"]}
+    for f in v["features"]:
+        if f.get("split"):
+            at, c = f["split"]["at"], line[f["id"]]
+            i, t = int(at), at - int(at)
+            x, y = (c[i][0] + t * (c[i + 1][0] - c[i][0]), c[i][1] + t * (c[i + 1][1] - c[i][1])) if t else c[i]
+            stop = [line[g["properties"]["id"]] for g in geo["features"] if g["properties"].get("name") == f["split"]["by"]]
+            assert min(_metres_to((x, y), s) for s in stop) < 6, names[f["id"]]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_the_page_draws_coppers_part_open_runs_open_on_top_and_closed_below(tmp_path):
+    """The real geometry and notes through the page's own `tsplit`: two pieces each, the top one open, the rest of the run closed."""
+    geo, v = _copper_view()
+    js = (Path(__file__).resolve().parent.parent / "static" / "js" / "terrain.js").read_text(encoding="utf-8")
+    fn = js[js.index("function tsplit("):js.index("async function tload3d")]
+    (tmp_path / "in.json").write_text(json.dumps({"geo": geo, "view": v}), encoding="utf-8")
+    (tmp_path / "t.js").write_text(fn + """
+const { geo, view } = JSON.parse(require('fs').readFileSync(process.argv[2]));
+const [g, w] = tsplit(geo, view), st = new Map(w.features.map((f) => [f.id, f.status]));
+const out = {};
+for (const f of g.features) {
+  const n = f.properties.name;
+  if (n === 'Too Much' || n === 'Triple Treat') (out[n] = out[n] || []).push([st.get(f.properties.id), f.geometry.coordinates[0][1], f.properties.restOf ? 'unnamed' : 'named']);
+}
+console.log(JSON.stringify(out));
+""", encoding="utf-8")
+    out = json.loads(subprocess.run(["node", str(tmp_path / "t.js"), str(tmp_path / "in.json")], capture_output=True, text=True, check=True).stdout)
+    for name, pieces in out.items():
+        (top, top_lat, top_label), (rest, rest_lat, rest_label) = pieces
+        assert (top, rest) == ("open", "closed") and (top_label, rest_label) == ("named", "unnamed"), name
+        assert top_lat < rest_lat, name                                      # these two run north as they go down: the open piece starts at the top
+
+
+def test_the_lines_stamped_as_drawn_uphill_end_higher_than_they_start():
+    pytest.importorskip("PIL")
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    from section_audit import elevation
+    seen = 0
+    for rid in ("copper", "vail", "park-city"):
+        for f in terrain.load_geo(rid)["features"]:
+            if f["properties"].get("top") == "end":
+                c = f["geometry"]["coordinates"]
+                assert elevation(rid, *c[-1]) > elevation(rid, *c[0]), (rid, f["properties"]["id"])
+                seen += 1
+    assert seen
 
 
 def test_a_note_that_says_upper_x_to_y_is_kept_as_operating_information():
@@ -214,7 +308,20 @@ def test_a_note_that_says_upper_x_to_y_is_kept_as_operating_information():
 
 def test_the_page_cuts_a_part_open_run_where_the_server_says():
     js = (Path(__file__).resolve().parent.parent / "static" / "js" / "terrain.js").read_text(encoding="utf-8")
-    assert "function tsplit(" in js and js.count("tsplit(geo0, view0)") == 2 and "split.at" in js and "restOf" in js
+    assert "function tsplit(" in js and js.count("tsplit(geo0, view0)") == 2 and "split.at" in js and "split.status" in js and "restOf" in js
+
+
+# ---- lines that belong to a neighbouring area ----
+def test_detached_lines_the_feed_does_not_know_are_dropped():
+    main = _x(1, "Sleepers", range(0, 101, 10), y=39.0)                              # about 1 km of line
+    near = _x(2, "Unlisted Glade", range(120, 201, 10), y=39.0)                      # 200 m on: part of the hill though no row names it
+    far = _x(3, "Serenity Bowl", range(1000, 1101, 10), y=39.0)                      # 9 km on, unmatched: somebody else's
+    park = _x(4, "Village Park", range(2000, 2101, 10), y=39.0)                      # also far off, but the feed lists it
+    ring = {"type": "Feature", "properties": {"id": 5, "name": "Learning Area", "kind": "trail"},
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 39.0], [0.001, 39.0], [0.001, 39.001], [0, 39.0]]]}}
+    feats = [main, near, far, park, ring]
+    assert terrain.detached_ids(feats, {1, 4}) == {3}
+    assert terrain.detached_ids(feats, set()) == set()                               # a feed that matched nothing says nothing
 
 
 def _line(i, name, coords):
