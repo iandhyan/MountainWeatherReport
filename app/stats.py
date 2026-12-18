@@ -292,7 +292,37 @@ def summarize(snow1: np.ndarray, model_idx: np.ndarray, horizon: int, start: int
     }
 
 
-def member_strip(snow1: np.ndarray, model_idx: np.ndarray, horizon: int, start: int, end: int,
+RAIN_MIN_IN = 0.1          # inches of liquid: the amount the chance of rain or mix is quoted for
+
+
+def rain_summary(rain: np.ndarray, model_idx: np.ndarray, horizon: int, start: int, end: int, weight_mode: str,
+                 daily: bool = True) -> dict:
+    """Precipitation that does not fall as snow (rain or mix, inches of liquid), members x days. The same rule as
+    `summarize`: days are summed within a member first, then quantiles and chances are taken across members."""
+    w = weights(model_idx, weight_mode)
+    end = min(end, horizon)
+    start = max(1, min(start, end))
+    win = rain[:, start - 1:end]
+    valid = ~np.isnan(win).any(axis=1)
+    total = np.where(valid, win.sum(axis=1), np.nan)
+    out = {"min_in": RAIN_MIN_IN,
+           "total": {"p10": _clean(wquantile(total, w, 0.1)), "p50": _clean(wquantile(total, w, 0.5)),
+                     "p90": _clean(wquantile(total, w, 0.9)), "mean": _clean(wmean(total, w))},
+           "p_any": _clean(wprob(total >= RAIN_MIN_IN, valid, w))}
+    if daily:
+        days = {"mean": [], "median": [], "p10": [], "p90": [], "p_ge": []}
+        for d in range(rain.shape[1]):
+            col = rain[:, d]
+            days["mean"].append(_clean(wmean(col, w)))
+            days["median"].append(_clean(wquantile(col, w, 0.5)))
+            days["p10"].append(_clean(wquantile(col, w, 0.1)))
+            days["p90"].append(_clean(wquantile(col, w, 0.9)))
+            days["p_ge"].append(_clean(wprob(col >= RAIN_MIN_IN, ~np.isnan(col), w)))
+        out["daily"] = days
+    return out
+
+
+def member_strip(snow1: np.ndarray,model_idx: np.ndarray, horizon: int, start: int, end: int,
                  threshold: float, orographic: float) -> list[dict]:
     """Rows for the member-by-day heat strip, sorted by first snow day then by total."""
     end = min(end, horizon)

@@ -446,6 +446,8 @@ body[data-page="radar"] .toolbar { display: none; }
   .tiles, .events, .tiles.five { grid-template-columns: minmax(0, 1fr); }
   .tiles.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tile + .tile { border-left: 0; border-top: 1px solid var(--grid); }
+  .tiles.four .tile:nth-child(2) { border-top: 0; }
+  .tiles.four .tile:nth-child(even) { border-left: 1px solid var(--grid); }
   .tile .v { font-size: var(--fs-7); }
   .nav a, .nav-btn { padding: 0 11px; }
   .toolbar { padding-top: 16px; } h1 { font-size: var(--fs-6); }

@@ -19,9 +19,10 @@ start({
     const tb = dg ? Object.fromEntries(dg.resorts.map((t) => [t.id, t])) : {}, nowS = Date.now() / 1000;
     const fresh = new Set(dg ? dg.events.filter((e) => (e.on.trail || e.on.lift) && nowS - e.t < 86400).map((e) => e.id) : []);
     const terrainText = (t) => (t.lifts_only ? `${plural(t.lift[0], 'lift')} open` : `${t.trail[0]} of ${plural(t.trail[1], 'run')} open`);
-    const rowEl = ({ id, r, m }) => h('a', { class: 'rl-row', href: `/resort/${id}` },
+    const rainText = (x) => `${pct(x.p)} chance of rain or mix${x.p50 >= 0.1 ? `, median ${x.p50.toFixed(1)}${IN}` : ''}`;
+    const rowEl = ({ id, r, m }) =>h('a', { class: 'rl-row', href: `/resort/${id}` },
       h('span', { class: 'rl-nm' }, m.name, fresh.has(id) ? h('span', { class: 'rl-new', title: 'Terrain opened in the last 24 hours' }, 'New terrain') : null,
-        h('small', {}, `${m.elev_ft.toLocaleString()} ft`, tb[id] ? h('span', { class: 'rl-t' }, ` · ${terrainText(tb[id])}`) : null)),
+        h('small', {}, `${m.elev_ft.toLocaleString()} ft`, tb[id] ? h('span', { class: 'rl-t' }, ` · ${terrainText(tb[id])}`) : null, r.rain && r.rain.p >= 0.2 ? h('span', { class: 'rl-t' }, ` · ${rainText(r.rain)}`) : null)),
       h('span', { class: 'rl-sp' }, sparkline(r.spark.slice(0, META.horizon), 120, 30)),
       h('span', { class: 'rl-v' }, inch(r.total.p50)),
       h('span', { class: 'rl-r' }, `${f1(r.total.p10)} to ${inch(r.total.p90)}`),

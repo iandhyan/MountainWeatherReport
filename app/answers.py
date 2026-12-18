@@ -38,6 +38,16 @@ def summaries(d, ids, start, end, threshold, tt, orog, weight, level="mid", mode
     return out
 
 
+def _rain(rd, level, ms, start, end, horizon, weight, daily=True) -> dict | None:
+    """Rain or mix at `level`: each member's daily liquid minus the part of it that fell as snow (`stats.rain_summary`).
+    None for a dataset without the liquid arrays (a compact one built for the history views)."""
+    if rd.precip_d is None or not rd.elig_lv:
+        return None
+    keep = np.ones(len(rd.model_idx), bool) if ms is None else np.isin(rd.model_idx, list(ms))
+    rain = np.maximum(rd.precip_d[keep] - rd.elig_lv.get(level, rd.elig_lv["mid"])[keep], 0.0)     # NaN stays NaN
+    return stats.rain_summary(rain, rd.model_idx[keep], horizon, start, end, weight, daily)
+
+
 def _md(d: date) -> str:
     return f"{d.strftime('%b')} {d.day}"
 
@@ -86,10 +96,15 @@ def outlook(d, hist, start, end, threshold, tt, orog, weight, level, ms, models=
     bs = best[1]["total"]
     headline = (f"Highest median: {BY_ID[best[0]]['name']}, {_fmt_in(bs['p50'])}″ over {_span(d1, d2)} "
                 f"(10–90%: {_fmt_in(bs['p10'])} to {_fmt_in(bs['p90'])}″)")
+    rows = {k: _lite(v, d.horizon) for k, v in sums.items()}
+    for rid, row in rows.items():
+        rain = _rain(d.locs[rid], level, ms, start, end, d.horizon, weight, daily=False)
+        if rain:
+            row["rain"] = {"p50": rain["total"]["p50"], "p": rain["p_any"], "min_in": rain["min_in"]}
     return {"params": {"start": start, "end": end, "threshold": threshold, "tt": tt, "orog": orog, "weight": weight,
                        "level": level, "models": models},
             "window": [d1.isoformat(), d2.isoformat()], "headline": headline,
-            "resorts": {k: _lite(v, d.horizon) for k, v in sums.items()},
+            "resorts": rows,
             "change": {"available": dod["available"], "window": dod.get("window"), "models": dod.get("models"),
                        "prev_init": dod.get("prev_init"), "reason": dod.get("reason"),
                        "by_resort": {k: v["delta"] for k, v in dod["by_loc"].items()}}}
@@ -104,6 +119,7 @@ def resort(d, hist, rid, start, end, threshold, tt, orog, weight, level, ms) -> 
     ones = np.ones(int(keep.sum()))
     s["temp"] = {"hi": [stats._clean(stats.wquantile(rd.hi[keep][:, i], ones, 0.5)) for i in range(rd.hi.shape[1])],
                  "lo": [stats._clean(stats.wquantile(rd.lo[keep][:, i], ones, 0.5)) for i in range(rd.lo.shape[1])]}
+    s["rain"] = _rain(rd, level, ms, start, end, d.horizon, weight)
     d1, d2 = d.dates[s["start"] - 1], d.dates[s["end"] - 1]
     dod = hist.day_over_day(d, [rid], start, end, threshold, tt, orog, weight, 24, level, ms)
     one = dod["by_loc"].get(rid)

@@ -157,3 +157,17 @@ def test_negative_precipitation_never_becomes_negative_snow():
     p, t = np.array([[-0.01, 0.2, np.nan]]), np.array([[20.0, 20.0, 20.0]])
     out = stats.hourly_snow(p, t)
     assert out[0, 0] == 0 and out[0, 1] > 0 and np.isnan(out[0, 2])
+
+
+def test_rain_is_summed_within_a_member_before_it_is_ranked():
+    # half the members get the rain on day 1 and half on day 2: each day's median is 0, the window median is the whole storm
+    rain = np.array([[1.0, 0.0]] * 5 + [[0.0, 1.0]] * 5)
+    s = stats.rain_summary(rain, np.zeros(10, dtype=int), 2, 1, 2, "run")
+    assert s["daily"]["median"] == [0.0, 0.0] and s["daily"]["p_ge"] == [0.5, 0.5]
+    assert s["total"]["p50"] == 1.0 and s["p_any"] == 1.0 and s["min_in"] == stats.RAIN_MIN_IN
+
+
+def test_rain_leaves_out_members_without_the_whole_window_and_can_skip_the_days():
+    rain = np.array([[0.2, 0.2], [0.0, np.nan]])
+    s = stats.rain_summary(rain, np.zeros(2, dtype=int), 2, 1, 2, "run", daily=False)
+    assert s["total"]["p50"] == 0.4 and s["p_any"] == 1.0 and "daily" not in s

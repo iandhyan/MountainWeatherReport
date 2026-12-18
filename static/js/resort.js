@@ -227,17 +227,19 @@ start({
     if (reported) body.append(reported);
     const nowOpen = drawTerrainNow(dg, r.name);                  // null for a resort with no terrain feed
     if (nowOpen) body.append(nowOpen);
-    body.append(h('div', { class: 'tiles' },
+    const wet = o.rain && o.rain.p_any >= 0.1;          // a fourth tile only when rain or mix is worth saying
+    body.append(h('div', { class: wet ? 'tiles four' : 'tiles' },
       tile('Median snowfall', inch(o.total.p50), `10–90%: ${f1(o.total.p10)} to ${inch(o.total.p90)}`, d50 == null ? null : h('span', {}, deltaEl(d50), ' vs 24 h')),
       tile(`Chance of ${S.TT}${IN} or more`, pct(o.p_total_ge), 'Window total'),
-      tile(`Chance of a ${S.T}${IN}+ day`, pct(o.p_any_ge), 'At least one day in the window')));
+      tile(`Chance of a ${S.T}${IN}+ day`, pct(o.p_any_ge), 'At least one day in the window'),
+      wet ? tile('Chance of rain or mix', pct(o.rain.p_any), `${o.rain.min_in}${IN} of water or more; median ${o.rain.total.p50.toFixed(1)}${IN}`) : null));
     const go = (k) => { setParam('tab', k); render(); };
     const tabs = h('div', { class: 'tabs', role: 'tablist' }, ...groups.map((g) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(g === group), onclick: () => go(g.views[0][0]) }, g.label)));
     const sub = group.views.length < 2 ? null : h('div', { class: 'seg wrap subviews', role: 'group', 'aria-label': `${group.label} view` },
       ...group.views.map(([k, label]) => h('button', { type: 'button', 'aria-pressed': String(k === tab), onclick: () => go(k) }, label)));
     const host = h('div', { class: 'chart panel' });
     body.append(...[tabs, sub, host].filter(Boolean));
-    if (tab === 'daily') drawDaily(host, o, r.name);
+    if (tab === 'daily') { drawDaily(host, o, r.name); drawRain(host, o.rain, r.name); }
     else if (tab === 'buildup') drawCum(host, o, r.name);
     else if (tab === 'temp') drawTemp(host, o, r.name);
     else if (tab === 'timing') {

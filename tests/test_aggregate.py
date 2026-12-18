@@ -111,3 +111,33 @@ def test_the_audit_is_stored_with_its_runs_and_served_from_the_store(arch):
     arch.kv_set("agg/audit", {"runs": {"other": "run"}, "audit": {"marker": False}})
     got = svc.get_audit()                                                  # a copy for other runs is not: worked out from the payloads
     assert "marker" not in got and got["per_resort"]
+
+
+def test_the_resort_and_outlook_answers_carry_rain_or_mix(arch):
+    hist = History(arch)
+    aggregate.run(arch, hist)
+    svc = Service(arch, None)
+    svc.reload()
+    d = svc.dataset
+    p = answers.defaults(d)
+    rid = answers.RESORT_IDS[0]
+    one = aggregate.lookup(arch, f"resort/{rid}", d.runs, p)["summary"]["rain"]
+    assert one["total"]["p50"] >= 0 and len(one["daily"]["p_ge"]) == len(d.dates)
+    row = aggregate.lookup(arch, "outlook", d.runs, p)["resorts"][rid]["rain"]
+    assert row == {"p50": one["total"]["p50"], "p": one["p_any"], "min_in": one["min_in"]}
+    low = answers.resort(d, hist, rid, **{k: v for k, v in p.items() if k not in ("models", "level")}, level="base", ms=None)
+    assert low["summary"]["rain"]["total"]["mean"] >= one["total"]["mean"]        # it rains at least as much at the base
+
+
+def test_a_stored_answer_of_an_older_shape_is_rebuilt_and_never_served(arch):
+    hist = History(arch)
+    out = aggregate.run(arch, hist)
+    svc = Service(arch, None)
+    svc.reload()
+    p = answers.defaults(svc.dataset)
+    for name in ("outlook", "meta"):
+        doc = arch.kv_get("agg/" + name)
+        arch.kv_set("agg/" + name, {k: v for k, v in doc.items() if k != "v"})
+    assert aggregate.lookup(arch, "outlook", svc.dataset.runs, p) is None
+    again = aggregate.run(arch, History(arch))
+    assert not again["have"] and again["runs"] == out["runs"]

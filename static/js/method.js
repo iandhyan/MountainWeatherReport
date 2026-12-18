@@ -40,7 +40,8 @@ async function paneRun() {
   rows.push(h('tr', { class: 'sum' }, ...['Day total', '', ex.totals.precip_in.toFixed(3) + IN, ex.totals.eligible_in.toFixed(3) + IN, '', ex.totals.snow_in.toFixed(2) + IN].map((x) => h('td', {}, x))));
   return h('div', { class: 'cols2', style: 'grid-template-columns:minmax(0,1fr)' },
     h('div', { class: 'formula' }, h('div', {}, `snow = liquid × ratio × multiplier, only when temp ≤ ${f.snow_max_temp_f}°F`), h('div', {}, `ratio = clamp(${f.ratio_base} + ${f.ratio_slope} × (${f.ratio_ref_f} − temp), ${f.ratio_min}, ${f.ratio_max})`)),
-    h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('div', { class: 'field' }, selR, selD), h('span', { class: 'small' }, `${ex.model} member ${ex.member}. Member total ${inch(ex.member_total_in)}, ensemble median ${inch(ex.median_total_in)}, multiplier ${S.orog.toFixed(1)}×`)),
+    h('p', { class: 'small muted' }, `Rain or mix is the liquid that was not cold enough to fall as snow, in inches of water, with no ratio or multiplier. Freezing rain and ice are not forecast: surface temperature and precipitation cannot tell them apart.`),
+    h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('div', { class: 'field' }, selR, selD),h('span', { class: 'small' }, `${ex.model} member ${ex.member}. Member total ${inch(ex.member_total_in)}, ensemble median ${inch(ex.median_total_in)}, multiplier ${S.orog.toFixed(1)}×`)),
       tbl([th('Hour ending', 'Temp', 'Liquid', 'Cold enough', 'Ratio', 'Snow')], rows)));
 }
 

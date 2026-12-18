@@ -22,6 +22,7 @@ from .resorts import LOCS
 from .service import compute_audit, stitch
 
 PREFIX = "agg/"
+ANSWERS_V = 2          # bump when an answer's shape changes: stored answers of another version are ignored and rebuilt
 
 
 def run_keys(runs: dict) -> dict:
@@ -61,7 +62,7 @@ def stored(archive, name: str):
 def lookup(archive, name: str, runs: dict, params: dict):
     """The stored answer body for `name` when it was built from exactly `runs` (a dataset's runs) with exactly `params`, else None."""
     doc = archive.kv_get(PREFIX + name)
-    if not doc or doc.get("runs") != run_keys(runs) or doc.get("params") != params:
+    if not doc or doc.get("v") != ANSWERS_V or doc.get("runs") != run_keys(runs) or doc.get("params") != params:
         return None
     return doc["body"]
 
@@ -74,7 +75,7 @@ def run(archive, hist, force: bool = False) -> dict:
         return {"built": 0, "have": False, "runs": {}}
     keys = run_keys(info)
     cur = stored(archive, "meta")
-    if not force and cur and cur.get("runs") == keys and stored(archive, "audit") is not None:
+    if not force and cur and cur.get("v") == ANSWERS_V and cur.get("runs") == keys and stored(archive, "audit") is not None:
         return {"built": 0, "have": True, "runs": keys}
     point_ids = [loc["id"] for loc in LOCS]
     rows = {}
@@ -87,10 +88,10 @@ def run(archive, hist, force: bool = False) -> dict:
     for name, doc in build(d, hist).items():
         if name == "meta":
             continue
-        archive.kv_set(PREFIX + name, {"runs": keys, "params": doc["params"], "body": doc["body"]})
+        archive.kv_set(PREFIX + name, {"v": ANSWERS_V, "runs": keys, "params": doc["params"], "body": doc["body"]})
         n += 1
     audit = compute_audit(archive, info, archive.kv_get("deterministic_check"), point_ids)
     archive.kv_set(PREFIX + "audit", {"runs": keys, "audit": audit})
     # `meta` is written first by build(); write it last instead so a half-finished pass is retried (it is the "already done" marker)
-    archive.kv_set(PREFIX + "meta", {"runs": keys, "params": {}, "body": answers.meta(d)})
+    archive.kv_set(PREFIX + "meta", {"v": ANSWERS_V, "runs": keys, "params": {}, "body": answers.meta(d)})
     return {"built": n + 1, "have": False, "runs": keys}

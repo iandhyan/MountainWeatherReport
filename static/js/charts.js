@@ -73,6 +73,42 @@ function drawDaily(host, o, name) {
   clear(host).append(legendRow(legendItem('box', 'Mean (additive across days)', 'var(--amt)'), legendItem('tick', 'Median', 'var(--ink)'), legendItem('line', '10–90% range', 'var(--ink-2)'), ...(H < N ? [legendItem('hatch', `Days ${H + 1}+: fewer models`)] : [])), svg, todayNote());
 }
 
+// ---------- Rain or mix by day: under the snow chart, on its own scale (inches of liquid, not of snow) ----------
+function drawRain(host, rain, name) {
+  const d0 = rain && rain.daily;
+  if (!d0 || !d0.p_ge.some((p) => p >= 0.1)) return;         // nothing worth a chart: no day has a 10% chance of 0.1″
+  const H = META.horizon, N = dates().length, a = S.start - 1, b = Math.min(S.end, H) - 1;
+  const W = Math.max(300, host.clientWidth), mr = 8, iw = W - ML - mr, bw = iw / N, hgt = 110;
+  const ymax = niceMax(Math.max(...d0.p90.map((v) => v || 0), ...d0.mean.map((v) => v || 0), 0.2) * 1.05);
+  const y = (v) => MT + hgt - (v / ymax) * hgt;
+  const amt = (v) => (v == null ? '–' : v.toFixed(2) + IN);
+  const svg = s('svg', { viewBox: `0 0 ${W} ${MT + hgt + MB}`, role: 'img', 'aria-label': `Daily rain or mix for ${name}: mean, median and 10 to 90 percent range` });
+  yGrid(svg, ML, iw, y, ticksFor(ymax, 2), tickFmt);
+  const bands = [];
+  for (let d = 0; d < N; d++) { const r = s('rect', { x: ML + d * bw, y: MT, width: bw, height: hgt, class: 'colband' }); bands.push(r); svg.append(r); }
+  const bwid = Math.min(26, bw * 0.55);
+  for (let d = 0; d < N; d++) {
+    const mean = d0.mean[d], med = d0.median[d], lo = d0.p10[d], hi = d0.p90[d];
+    const x = ML + (d + 0.5) * bw, op = d >= a && d <= b ? 1 : 0.4;
+    if (mean != null) svg.append(s('path', { d: barPath(x - bwid / 2, y(mean), bwid, y(0)), fill: 'var(--warm)', opacity: op * (d >= H ? 0.5 : 1) }));
+    if (lo != null && hi != null) svg.append(s('line', { x1: x, x2: x, y1: y(lo), y2: y(hi), stroke: 'var(--ink-2)', 'stroke-width': 1, opacity: op }));
+    if (med != null) svg.append(s('line', { x1: x - bwid / 2 - 3, x2: x + bwid / 2 + 3, y1: y(med), y2: y(med), stroke: 'var(--ink)', 'stroke-width': 3, 'stroke-linecap': 'round', opacity: op }));
+  }
+  dayAxis(svg, ML, iw, N, MT + hgt);
+  const hit = s('rect', { x: ML, y: MT, width: iw, height: hgt, fill: 'transparent' });
+  hit.addEventListener('pointermove', (e) => {
+    const bb = svg.getBoundingClientRect(), x = ((e.clientX - bb.left) / bb.width) * W, d = Math.max(0, Math.min(N - 1, Math.floor((x - ML) / bw)));
+    bands.forEach((r, i) => r.classList.toggle('on', i === d));
+    showTip(e.clientX, e.clientY, wdMd(dates()[d]) + (d >= H ? ' (fewer models)' : ''), [
+      ['Mean', amt(d0.mean[d]), 'var(--warm)'], ['Median', amt(d0.median[d]), 'var(--ink)'],
+      ['10–90%', `${amt(d0.p10[d])} to ${amt(d0.p90[d])}`, 'var(--ink-2)'], [`P(≥ ${rain.min_in}${IN})`, pct(d0.p_ge[d])]]);
+  });
+  hit.addEventListener('pointerleave', () => { bands.forEach((r) => r.classList.remove('on')); hideTip(); });
+  svg.append(hit);
+  host.append(h('h3', { style: 'margin:18px 0 6px' }, 'Rain or mix'),
+    h('p', { class: 'small muted', style: 'margin:0 0 6px' }, 'Precipitation that does not fall as snow, in inches of water.'), svg);
+}
+
 // ---------- Build-up: cumulative fan ----------
 function drawCum(host, o, name) {
   const H = META.horizon, N = dates().length, a = S.start - 1, b = Math.min(S.end, H) - 1, cum = o.cum, Hn = cum.p50.length;
