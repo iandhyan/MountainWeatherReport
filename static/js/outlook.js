@@ -276,7 +276,7 @@ start({
     const [outlook, dg, ...got] = await Promise.all([api('/api/outlook', p), terrainDigest(), ...areas.map((region) => api('/api/frames', { ...p, metric: S.metric, region }).catch((e) => { if (/HTTP 404/.test(e.message)) return null; throw e; }))]);
     const frames = got.filter(Boolean);
     if (stale(my)) return;
-    setTitle('Overview');
+    setTitle('Overview', null, 'Rope Drop Report: ski snow forecast and open terrain for Rockies resorts');
     const body = clear($('#body'));
     body.append(...[heroEl(outlook), drawTerrain(dg)].filter(Boolean));
     const mapHost = h('div', { class: 'map', id: 'map', role: 'img', 'aria-label': 'Animated map of accumulated forecast snowfall around the Rockies resorts' });

@@ -486,7 +486,7 @@ function buildChrome() {
     : navMenu(e, navLink))));
   root.append(
     h('header', { class: 'appbar' }, h('div', { class: 'in' },
-      h('a', { class: 'brand', href: '/' }, 'Rockies snow'),
+      h('a', { class: 'brand', href: '/' }, 'Rope Drop Report'),
       nav,
       h('div', { class: 'bar-end' }, h('span', { class: 'busy-chip', id: 'busy-chip', role: 'status' }, spinner(true), h('span', { id: 'busy-text' }, 'Working')),
         PAGE.scope === false ? null : h('button', { type: 'button', class: 'btn btn-ghost', id: 'scope-chip', hidden: true, 'aria-haspopup': 'dialog', onclick: openScopeDialog }),
@@ -507,6 +507,8 @@ function siteFooter() {
   return h('footer', { class: 'site-foot', id: 'site-foot' },
     h('p', {}, 'An independent forecast summary, not an official forecast. It says nothing about avalanche danger, road conditions or whether a lift is running. ',
       'For backcountry or travel decisions use ', a('https://avalanche.org', 'your regional avalanche center'), ' and ', a('https://www.weather.gov', 'the National Weather Service'), '.'),
+    h('p', {}, h('strong', {}, 'Rope Drop Report'), ' is a ski and snowboard snow forecast. “Rope drop” is the moment ski patrol drops the rope and opens a lift or run for the day; ',
+      'this site tracks the snow forecast for ski resorts and which terrain has opened. Nothing to do with theme parks.'),
     h('p', {}, 'Forecast data: ', a('https://open-meteo.com', 'Open-Meteo.com'), ' (ECMWF, NOAA, Environment Canada and Google model output). ',
       'Gauges: USDA NRCS SNOTEL. Maps: Esri, OpenStreetMap contributors.'),
     h('p', { id: 'foot-run' }));
@@ -621,9 +623,11 @@ function buildToolbar() {
   const body = $('#body') || h('div', { id: 'body' });
   $('#view').append(body);
 }
-function setTitle(text, sub) {
+// `tab` is the tab / search-result title when it should say more than the heading (the home page and a resort say what the site is:
+// "Rope Drop Report" alone is also a theme-park term, so the words ski and snow go in the title).
+function setTitle(text, sub, tab) {
   const t = clear($('#ttl'));
-  document.title = `${text} · Rockies snow`;           // the tab, history and a shared link read this, not the heading
+  document.title = tab || `${text} · Rope Drop Report`;           // the tab, history and a shared link read this, not the heading
   t.append(h('h1', {}, text));
   if (sub) t.append(h('span', { class: 'sub' }, sub));
 }

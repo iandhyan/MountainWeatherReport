@@ -1,4 +1,4 @@
-"""Rockies snow outlook."""
+"""Rope Drop Report: ski snow forecast and open terrain."""
 import mimetypes
 
 # The bundled fonts are .woff2. Whether Python knows that type depends on the operating system's mime table (Windows and the slim

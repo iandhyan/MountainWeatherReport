@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-SITE_NAME = "Rockies snow outlook"
+SITE_NAME = "Rope Drop Report"
 SHORT_MAX = 280                                    # X and Bluesky
 TITLE_MAX = 300                                    # Reddit
 NAMES_SHOWN = 8

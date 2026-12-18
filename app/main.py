@@ -193,7 +193,7 @@ async def lifespan(_: FastAPI):
 
 
 # a public site has no interactive API docs: they list every route (the closed ones too), load their script from a CDN and are not rate limited
-app = FastAPI(title="Rockies snow outlook", lifespan=lifespan,
+app = FastAPI(title="Rope Drop Report", lifespan=lifespan,
               **({"docs_url": None, "redoc_url": None, "openapi_url": None} if settings.public else {}))
 
 

@@ -138,4 +138,4 @@ def test_the_pages_carry_the_new_names():
     for label in ("'Overview'", "'Open terrain'", "'Forecast changes'", "'Model accuracy'", "'How it works'"):
         assert label in nav, label
     assert "setTitle('Overview'" in _js("outlook.js")
-    assert "<title>Overview" in (ROOT / "static" / "pages" / "outlook.html").read_text(encoding="utf-8")
+    assert "<title>Rope Drop Report" in (ROOT / "static" / "pages" / "outlook.html").read_text(encoding="utf-8")

@@ -1,4 +1,4 @@
-# Rockies snow outlook
+# Rope Drop Report
 
 A self-hosted snow forecast for Colorado, Utah, Wyoming and Montana ski areas. It stores every ensemble run of six weather models (ECMWF IFS and AIFS, GFS, GEM, NOAA AIGEFS, Google WeatherNext 2) and shows what they say about snow at 16 resorts: totals with ranges, chance of a big storm, how the forecast changed since yesterday, rain/snow line, hourly detail, short-range HRRR snowfall, a model radar loop and 15-day storm tracks (the large-scale pressure pattern).
 

@@ -214,7 +214,7 @@ start({
     const pool = inScope(RID) ? scopedResorts() : META.resorts, ids = pool.map((x) => x.id), i = ids.indexOf(RID);
     const prev = pool[(i + ids.length - 1) % ids.length], next = pool[(i + 1) % ids.length];
     const ft = { base: r.base_ft, mid: r.elev_ft, top: r.top_ft }[S.level];
-    setTitle(r.name, `${LEVEL_LABEL[S.level]} ${ft.toLocaleString()} ft`);
+    setTitle(r.name, `${LEVEL_LABEL[S.level]} ${ft.toLocaleString()} ft`, `${r.name} snow forecast and open terrain · Rope Drop Report`);
     const t = $('#ttl');
     t.prepend(h('a', { class: 'btn', href: '/resorts', 'aria-label': 'All resorts' }, icon('left'), 'Resorts'));
     resortSwitcher(t.querySelector('h1'), pool);

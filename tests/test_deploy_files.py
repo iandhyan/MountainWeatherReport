@@ -152,7 +152,8 @@ def test_the_only_outside_hosts_the_front_end_contacts_are_the_map_tile_servers(
                     footer = text[start:text.index("\n}\n", start)]
                     text = text.replace(footer, "")
                 hosts |= set(re.findall(r"https?://([A-Za-z0-9.-]+)", text))
-    assert hosts - {"www.w3.org"} <= set(TILE_HOSTS), hosts
+    # www.w3.org is the SVG namespace and schema.org the home page's JSON-LD "@context": names, never requested
+    assert hosts - {"www.w3.org", "schema.org"} <= set(TILE_HOSTS), hosts
     linked = set(re.findall(r"\ba\('https://([A-Za-z0-9.-]+)", footer))
     assert linked == FOOTER_LINKS, linked                                         # each one is an anchor (a(...)), never fetch() or src
     assert set(re.findall(r"https?://([A-Za-z0-9.-]+)", footer)) == FOOTER_LINKS

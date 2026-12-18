@@ -144,7 +144,7 @@ def main(argv: list[str]) -> None:
     if unknown:
         raise SystemExit(f"no settings file for: {', '.join(unknown)}")
     session = requests.Session()
-    session.headers["User-Agent"] = "rockies-snow-terrain-build (open-source; one-time elevation extract)"
+    session.headers["User-Agent"] = "ropedrop-terrain-build (open-source; one-time elevation extract)"
     for rid in ids:
         build(rid, session)
 

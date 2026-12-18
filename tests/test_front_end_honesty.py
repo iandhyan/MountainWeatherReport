@@ -91,7 +91,7 @@ def test_every_page_has_a_description_and_share_tags(page):
     assert re.search(r'<meta name="description" content="[^"]{40,200}">', html)
     for tag in ("og:title", "og:description", "og:type", "og:site_name"):
         assert f'property="{tag}"' in html, tag
-    assert "http" not in re.search(r"<head>.*?</head>", html, re.S).group(0).replace("http://www.w3.org/2000/svg", "")   # nothing is loaded from outside
+    assert "http" not in re.search(r"<head>.*?</head>", html, re.S).group(0).replace("http://www.w3.org/2000/svg", "").replace("https://schema.org", "")   # nothing is loaded from outside
 
 
 # ---------- crawlers ----------
