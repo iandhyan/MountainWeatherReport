@@ -2,7 +2,7 @@
 its zipper pull on a wire. Pure: resort rows (app/dailypost.py), drawn mountains and font bytes in, self-contained HTML out. The
 colours here are the post's own artwork (the owner approved this design); the website's tokens do not apply to it.
 
-The page is 540 CSS pixels wide, photographed with two device pixels each. Up to four tickets fit one 675 pixel (4:5) frame; with
+The page is 540 CSS pixels wide, photographed with two device pixels each. Up to six tickets fit one 675 pixel (4:5) frame; with
 more the page is taller and scripts/make_daily_post.py scrolls down it, the title band pinned."""
 from __future__ import annotations
 
@@ -15,7 +15,11 @@ from .resorts import RESORTS as _ALL
 
 W, FRAME, HEAD = 540, 675, 102                       # page width, the height of one slide, the title band
 HX, HY = 270, 171                                    # the one hole in the zipper pull, which every wire goes through
+# five and six tickets squeezed into the one frame: (ticket side, first middle y, step down to the next, on the other side).
+# All lean the same, so that no two on one side overlap and every name is clear.
+SQUEEZED = {5: (150, 282, 76), 6: (128, 270, 65.6)}
 ART_W, ART_H = 480, 236                              # the mountain picture, in pixels (drawn at 240 x 118 on the card)
+SWAY_DEG, SWAY_S = 1.5, 1.9                          # how far a hanging ticket swings, and how long one swing there and back takes
 STATES = {r["id"]: r["state"] for r in _ALL}
 
 # the three parts of what is open: CSS colour of its bars and dots, and the words in the key
@@ -50,10 +54,14 @@ def places(count: int) -> tuple[list[tuple[float, float, float]], int]:
     Tiered: one ticket to a step down the zipper, left, right, left, so none sit side by side and they need little tilt."""
     size = 190 if count < 4 else (170 if count == 4 else 186)
     heights = {1: [420], 2: [350, 480], 3: [345, 452, 560], 4: [315, 388, 498, 568]}.get(count) or [345 + n * 110 for n in range(count)]
+    tilts, off = (16, 13, 9, 8), 96
+    if count in SQUEEZED:
+        size, first, step = SQUEEZED[count]
+        heights, tilts, off = [first + n * step for n in range(count)], (8, 8, 8, 8), 100
     out = []
     for n, cy in enumerate(heights):
         side = -1 if n % 2 == 0 else 1
-        out.append((HX + side * 96, cy, -side * (16, 13, 9, 8)[min(n, 3)]))
+        out.append((HX + side * off, cy, -side * tilts[min(n, 3)]))
     return out, size
 
 
@@ -136,8 +144,19 @@ def _crest(cx: int, cy: int, r: int) -> str:
             f'<circle cx="{cx}" cy="{cy}" r="{r / 2}" fill="#ffd100"/><path d="{ring}" fill="#bf0a30"/></g>')
 
 
-def _jacket(height: int, state: str, hem: bool = True, patch: bool = True) -> str:
-    """A classic shell: ripstop body, a chest chevron that dips to the zipper, a ribbed hem, and Colorado's patch."""
+def _pass_patch(cx: float, cy: float, w: int, h: int, name: str, turn: float) -> str:
+    """The pass's name on a sewn patch, the flag patch's partner. Our own lettering: not the company's logo."""
+    x, y, size = cx - w / 2, cy - h / 2, w * .28
+    return (f'<g class="passpatch" transform="rotate({turn:.1f} {cx} {cy:.1f})">'
+            f'<rect x="{x + 2}" y="{y + 4:.1f}" width="{w}" height="{h}" rx="9" fill="#000" opacity=".25"/>'
+            f'<rect x="{x}" y="{y:.1f}" width="{w}" height="{h}" rx="9" fill="#fff"/>'
+            f'<rect x="{x + 4}" y="{y + 4:.1f}" width="{w - 8}" height="{h - 8}" rx="6" fill="none" stroke="#002868" stroke-width="1.4" stroke-dasharray="4 3"/>'
+            f'<text x="{cx}" y="{cy + size * .36:.1f}" text-anchor="middle" font-family="Slab" font-size="{size:.1f}" fill="#002868">'
+            f'{html.escape(name.upper())}</text></g>')
+
+
+def _jacket(height: int, state: str, hem: bool = True, patch: bool = True, pass_name: str = "") -> str:
+    """A classic shell: ripstop body, a chest chevron that dips to the zipper, a ribbed hem, Colorado's patch and the pass's."""
     body, stripe, accent, piping = SHELLS.get(state, SHELLS["CO"])
     upper, lower, edge = CHEST.get(state, (stripe, accent, piping))
 
@@ -153,6 +172,9 @@ def _jacket(height: int, state: str, hem: bool = True, patch: bool = True) -> st
         foot = (f'<rect y="{height - 21}" width="{W}" height="6" fill="{piping}"/>'
                 f'<rect y="{height - 15}" width="{W}" height="15" fill="{accent}"/>{ribs}')
     sewn = _crest(456, 212, 40) if patch and state == "CO" else ""
+    if patch and pass_name:
+        # across the zipper from the flag, inside the red and yellow stripes and lying along them, clear of the first ticket
+        sewn += _pass_patch(58, 204 + 62 * (58 + 10) / 280, 72, 52, pass_name, math.degrees(math.atan2(62, 280)))
     return (f'<svg width="{W}" height="{height}" viewBox="0 0 {W} {height}"><defs>'
             '<pattern id="ripstop" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
             '<path d="M0,0 H9 M0,0 V9" stroke="#fff" stroke-width="1" opacity=".07"/></pattern></defs>'
@@ -188,6 +210,7 @@ body{width:540px;overflow:hidden;position:relative;font-family:Barlow;font-weigh
 svg{display:block;position:absolute;left:0;top:0;overflow:visible}
 article{position:absolute;width:240px;height:240px;transform-origin:0 0;background:#fffaf0;border-radius:10px;overflow:hidden;box-shadow:0 0 2px rgba(0,0,0,.45)}
 .hung{position:absolute;left:0;top:0;width:0;height:0;filter:drop-shadow(0 11px 9px rgba(0,20,16,.42))}
+div.sway{position:absolute;left:0;top:0;width:0;height:0;transform-origin:270px 171px}
 .fold{height:26px;display:flex;align-items:center;padding:0 9px;font:800 18px Barlow;border-bottom:2px dashed #a9a08c}
 .art{position:relative;height:142px}
 .art h2{position:relative;z-index:2}
@@ -206,6 +229,7 @@ h2{height:30px;padding:0 10px;font-family:Slab;font-weight:400;line-height:32px;
 header{position:absolute;left:0;top:0;width:540px;height:102px;padding:2px 19px 0;color:#fff;z-index:5}
 .t{display:flex;justify-content:space-between;align-items:baseline}
 h1{font:400 52px/1.2 Slab;text-shadow:0 4px 0 rgba(0,0,0,.25)}
+h1.pass{font-size:44px;line-height:62px}
 .t span{font:800 32px Barlow;color:#ffd23f}
 .key{display:flex;gap:18px;font:800 19px Barlow;margin-top:2px}
 .key i{display:inline-block;width:10px;height:19px;border:2px solid #fff;border-radius:2px;margin-right:6px;vertical-align:-4px}
@@ -219,7 +243,15 @@ def _faces(fonts: list[tuple[str, int, str]]) -> str:
                    for family, weight, data in fonts)
 
 
-def cover_html(ranked: list[dict], art: dict[str, bytes], fonts: list[tuple[str, int, str]]) -> tuple[str, str, int]:
+# swings every ticket on the cover to where it is `t` seconds in, each on its own beat
+SWAY_JS = f"""(t) => document.querySelectorAll('.sway').forEach((el) => {{
+  const a = {SWAY_DEG} * Math.sin(2 * Math.PI * (t / {SWAY_S} + el.dataset.n * 0.29));
+  if (el.tagName === 'g') el.setAttribute('transform', `rotate(${{a}} {HX} {HY})`); else el.style.transform = `rotate(${{a}}deg)`;
+}})"""
+
+
+def cover_html(ranked: list[dict], art: dict[str, bytes], fonts: list[tuple[str, int, str]],
+               pass_name: str = "") -> tuple[str, str, int]:
     """(the whole jacket as one page, the title band alone, the page's height). `ranked` is most open first and `art` holds a PNG of
     each resort's mountain. The band is what stays put while a tall page scrolls under it. Nothing is asked of any outside host."""
     count, top = len(ranked), ranked[0]["runs"]["open"]
@@ -234,17 +266,20 @@ def cover_html(ranked: list[dict], art: dict[str, bytes], fonts: list[tuple[str,
     hung, over = "", ""
     for n in reversed(range(count)):                 # the ticket with the least open hangs at the back
         behind, front, holes = _wicket(spots[n], size, (n - (count - 1) / 2) * min(2.0, 9 / count))
-        hung += _ticket(ranked[n], n, spots[n], size, top, art[ranked[n]["id"]], day) + svg(holes + _metal(behind) + _metal(front))
-        over += _metal(front)
+        card = _ticket(ranked[n], n, spots[n], size, top, art[ranked[n]["id"]], day) + svg(holes + _metal(behind) + _metal(front))
+        hung += f'<div class="sway" data-n="{n}">{card}</div>'           # a ticket swings with its wire, about the pull's hole
+        over += f'<g class="sway" data-n="{n}">{_metal(front)}</g>'
     # the part of each near leg that crosses the pull is drawn again over it, so the wire is threaded through the hole
     threaded = svg(f'<defs><clipPath id="atpull"><rect x="220" y="100" width="100" height="{HY - 100 + 34}"/></clipPath></defs>'
                    f'<g clip-path="url(#atpull)">{over}</g>')
     key = "".join(f'<span><i style="background:{colour}"></i>{text}</span>' for _, colour, text in TIERS)
-    title = (f'<header><div class="t"><h1>Open today</h1><span>{day.strftime("%a %b")} {day.day}</span></div><div class="key">{key}</div>'
+    head_line = f'<h1 class="pass">Open on {html.escape(pass_name)}</h1>' if pass_name else "<h1>Open today</h1>"
+    title = (f'<header><div class="t">{head_line}<span>{day.strftime("%a %b")} {day.day}</span></div><div class="key">{key}</div>'
              f'<footer>Resort status feeds. USGS<br>elevation, OpenStreetMap runs.</footer></header>')
     band = f'<div style="position:absolute;left:0;top:0;height:{HEAD}px;width:{W}px;overflow:hidden">{_jacket(HEAD, state, hem=False)}</div>'
     head = f'<!doctype html><html lang="en"><head><meta charset="utf-8"><style>{_faces(fonts)}{_CSS}'
-    page = (f'{head}body{{height:{height}px}}</style></head><body>{_jacket(height, state)}{svg(_zipper(height))}{hung}'
+    # no hem: the video carries on down the jacket from here, and the hem is at its foot
+    page = (f'{head}body{{height:{height}px}}</style></head><body>{_jacket(height, state, hem=False, pass_name=pass_name)}{svg(_zipper(height))}{hung}'
             f'{svg(_pull())}{threaded}{band}{title}</body></html>')
     return page, f'{head}body{{height:{HEAD}px}}</style></head><body>{band}{title}</body></html>', height
 
@@ -253,19 +288,24 @@ def cover_html(ranked: list[dict], art: dict[str, bytes], fonts: list[tuple[str,
 CREDIT = "\u00a9 OpenStreetMap contributors, USGS imagery, snow by elevation, 3DEP elevation, resort status"
 # the foot of this ticket is greyscale, so that no colour there can be read as a run's difficulty (owner)
 GREYS = {"already": "#bcbcbc", "sunday": "#6e6e6e", "yesterday": "#0d0d0d"}
-# the dashed lines on the map that are not open runs: (status, the map's colour in static/js/terrain.js, words)
-MARKS = (("scheduled", "#f2c200", "Scheduled, expected to open"), ("hold", "#d98e04", "On hold"))
+# the video says only open, closed and expected (an outside reviewer found "scheduled" beside "on hold" confusing; owner's call)
+EXPECTED = ("scheduled", "hold")                         # map statuses drawn as the one dashed "expected" line
+EXPECTED_COLOUR = "#d6248f"                              # SCHED in static/js/terrain.js, if the page does not say
+NEW_LIFT = "#d62828"                                     # the map's red, for lifts that opened in the windows
+OPEN_LIFT = "#ee8f8f"                                    # light red: lifts that were already open (owner: grey read as black)
+NEW_EDGE = "#0b1532"                                     # round the white flash under a newly opened run, so it reads on snow
 CODE_W = 472                                             # the barcode's width on the enlarged ticket
 _BIG = """
 .fold.big{height:34px;font-size:23px;justify-content:space-between;padding:0 16px}
 .sky{position:relative;height:420px}
 .sky h2{font-size:58px;height:76px;line-height:80px;padding:0 18px}
 .sky .sum{position:absolute;right:20px;top:14px;text-align:right;font:800 30px/1.05 Barlow}
-.marks{display:flex;justify-content:center;gap:26px;height:28px;padding-top:5px;font:800 18px/22px Barlow;color:#111}
-.marks i{display:inline-block;width:38px;margin-right:8px;vertical-align:middle;border-top:5px dashed}
+.marks{display:flex;justify-content:center;white-space:nowrap;gap:16px;height:28px;padding-top:5px;font:800 18px/22px Barlow;color:#111}
+.marks i{display:inline-block;width:28px;margin-right:6px;vertical-align:middle;border-top:5px dashed}
+.marks i.solid{border-top-style:solid}
+.marks i.flash{width:26px;height:11px;border:2px solid;border-radius:7px;background:#fff}
 article svg{position:relative;margin:2px auto 0}
-.note{font:600 13px Barlow;color:#555;text-align:center;padding-top:3px}
-.src{font:600 10px Barlow;color:#555;text-align:center;padding-top:2px}
+.src{font:600 8.5px Barlow;color:#a29b8a;text-align:center;padding-top:14px}
 """
 
 
@@ -278,9 +318,9 @@ def _sheet(inner: str) -> str:
     return f'<svg width="{W}" height="{FRAME}" viewBox="0 0 {W} {FRAME}">{inner}</svg>'
 
 
-def backdrop_html(fonts: list[tuple[str, int, str]], state: str = "CO") -> str:
-    """What stays put behind every mountain screen: the shell and its zipper."""
-    return _page(fonts, _jacket(FRAME, state, patch=False) + _sheet(_zipper(FRAME, top=0)))
+def backdrop_html(fonts: list[tuple[str, int, str]], state: str = "CO", hem: bool = False) -> str:
+    """The stretch of the jacket behind one mountain screen: the shell and its zipper. Only the last one reaches the `hem`."""
+    return _page(fonts, _jacket(FRAME, state, hem=hem, patch=False) + _sheet(_zipper(FRAME, top=0)))
 
 
 def bracketed_code(row: dict) -> str:
@@ -315,27 +355,39 @@ def bracketed_code(row: dict) -> str:
     return f'<svg width="{CODE_W}" height="58" viewBox="0 0 {CODE_W} 58">{out}</svg>'
 
 
-def ticket_layers(row: dict, n: int, fonts: list[tuple[str, int, str]], statuses=(), colours: dict | None = None) -> tuple[str, str]:
+def ticket_layers(row: dict, n: int, fonts: list[tuple[str, int, str]], statuses=(), colours: dict | None = None,
+                  pass_name: str = "") -> tuple[str, str]:
     """(the ticket, the wicket and zipper pull over it) as two see-through pages; the 3D mountain goes between them. `n` is the
-    resort's place (it picks the ticket's colour, as on the cover), `statuses` those on its map (the dashed ones get a key) and
+    resort's place (it picks the ticket's colour, as on the cover), `statuses` those on its map (expected gets a key) and
     `colours` the map's own colour for each, where the page says it."""
     sky = STOCK[n % len(STOCK)][0]
     run, lift = row["runs"], row["lifts"]
     day = date.fromisoformat(row["day"])
     name = short_name(row)
-    marks = "".join(f'<span><i style="border-color:{html.escape((colours or {}).get(status) or colour)}"></i>{words}</span>'
-                    for status, colour, words in MARKS if status in statuses)
+    marks = ""
+    if any(status in statuses for status in EXPECTED):
+        colour = (colours or {}).get("scheduled") or EXPECTED_COLOUR
+        marks += f'<span><i style="border-color:{html.escape(colour)}"></i>Expected to open</span>'
+    if lift["already"] > 0:
+        marks += f'<span><i class="solid" style="border-color:{OPEN_LIFT}"></i>Open lift</span>'
+    if lift["yesterday"] + lift["sunday"]:
+        marks += f'<span><i class="solid" style="border-color:{NEW_LIFT}"></i>New lift</span>'
+    if run["yesterday"] + run["sunday"]:                 # the white flash on the map (scripts/make_daily_post.py)
+        marks += f'<span><i class="flash" style="border-color:{NEW_EDGE}"></i>New run</span>'
+    when = f"{html.escape(pass_name.upper())} PASS" if pass_name else "TODAY"
     total = (f'{run["open"]} {"RUN" if run["open"] == 1 else "RUNS"}<br>{lift["open"]} {"LIFT" if lift["open"] == 1 else "LIFTS"}<br>OPEN')
     ticket = (f'<article data-id="{html.escape(row["id"])}" style="left:14px;top:76px;width:512px;height:586px">'
-              f'<div class="fold big"><span>{day.strftime("%a %b").upper()} {day.day}</span><span>TODAY</span></div>'
+              f'<div class="fold big"><span>{day.strftime("%a %b").upper()} {day.day}</span><span>{when}</span></div>'
               f'<div class="sky" style="background:{sky}">'
               f'<h2 style="font-size:{58 if len(name) < 9 else 48}px">{html.escape(name)}</h2><div class="sum">{total}</div></div>'
               f'<div class="marks">{marks}</div>{bracketed_code(row)}'
-              f'<div class="note">Brighter runs on the map are newer. Color is run difficulty.</div><div class="src">{CREDIT}</div></article>')
+              f'<div class="src">{CREDIT}</div></article>')
     a, b, hy = (214, 93), (326, 93), 39                  # the two holes in the ticket, and the pull's hole
     holes = "".join(f'<circle cx="{x}" cy="{y}" r="4.4" fill="#0b1532"/>' for x, y in (a, b))
     wire = (_metal(f"M{a[0]},{a[1]} Q{a[0] + 24},{hy + 6} 268,{hy}") + _metal(f"M272,{hy + 2} Q{b[0] - 22},{hy + 6} {b[0]},{b[1]}")
             + _metal(f"M268,{hy} C265,{hy - 15} 275,{hy - 15} 272,{hy + 2}"))
     patch = _crest(490, 36, 20) if STATES.get(row["id"], "CO") == "CO" else ""
+    if pass_name:
+        patch += _pass_patch(46, 36, 56, 36, pass_name, -5)
     over = f'<g transform="translate(0,{hy - HY})">{_pull()}</g>{holes}{wire}{patch}'
     return _page(fonts, ticket), _page(fonts, _sheet(over))

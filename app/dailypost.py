@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from .sharetext import ago_text, clean
 
-RESORTS = ("winter-park", "copper", "arapahoe-basin")
+# each pass's video: the name it calls the pass by, and its resorts
+PASSES = {"ikon": ("Ikon", ("copper", "winter-park", "eldora", "arapahoe-basin", "steamboat")),
+          "epic": ("Epic", ("vail", "breckenridge", "keystone", "beaver-creek", "telluride", "crested-butte"))}
 MAX_STATUS_AGE_H = 3
 KINDS = (("runs", "trail"), ("lifts", "lift"))          # (row key, feed kind)
 

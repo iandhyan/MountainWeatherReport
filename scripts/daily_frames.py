@@ -1,5 +1,5 @@
-"""The daily video's moving picture, put together frame by frame: the cover, then each resort's ticket riding up the zipper with its
-spinning mountain (scripts/make_daily_post.py). Needs pillow. The frames go straight to ffmpeg; none are written to disk."""
+"""The daily video's moving picture, put together frame by frame: the cover, then down the jacket to each resort's ticket with its
+spinning mountain, hopping in from alternate sides (scripts/make_daily_post.py). Needs pillow. The frames go straight to ffmpeg."""
 from __future__ import annotations
 
 import math
@@ -11,7 +11,10 @@ from PIL import Image, ImageFilter
 
 W, H = 1080, 1350
 SLIDE_S = 0.8                      # one ticket leaving and the next arriving
+SWING, TILT = 430, 11              # how far to the side a hopping ticket starts or leaves, in pixels, and how far it leans, in degrees
+BOUNCE = 0.8                       # how far the arriving ticket winds up and overshoots
 BOX_W, BOX_H = 1012, 672           # the mountain is sized to this, facing the front
+MAX_CUT = 60                       # unless that runs further than this past a side at its widest: then sized to the widest angle
 MIDDLE_Y = 722                     # its middle then, in the ticket's sky
 TOP, BOTTOM = 380, 1060            # the sky under the resort's name and over the legend: it never rises past TOP, and is cut at BOTTOM
 SOLID = 40                         # alpha above this counts as mountain when measuring it
@@ -24,6 +27,14 @@ def ease(t: float) -> float:
     return t * t * t * (t * (t * 6 - 15) + 10)
 
 
+def hop(t: float) -> float:
+    """0 to 1 for the arriving ticket: it draws back a little first, jumps, passes its place and settles."""
+    t, c = min(1.0, max(0.0, t)), BOUNCE * 1.525
+    if t < 0.5:
+        return (2 * t) ** 2 * ((c + 1) * 2 * t - c) / 2
+    return ((2 * t - 2) ** 2 * ((c + 1) * (2 * t - 2) + c) + 2) / 2
+
+
 def lap_index(i: int, lap: int) -> int:
     """Which frame of a resort's lap shows at `i` frames from the start of its turn on screen. Negative while its ticket is still
     arriving and past `lap` while it leaves: the lap is a loop, so the mountain never stops turning."""
@@ -33,9 +44,11 @@ def lap_index(i: int, lap: int) -> int:
 def fit(boxes: list[tuple[int, int, int, int]], size: tuple[int, int]) -> tuple[float, int, int, int]:
     """Where a resort's mountain goes: (scale, x, y, pixels cut off a side at its widest). `boxes` are the solid parts of the lap's
     frames (the first is the front) in the captured picture of `size`. One scale and one place for the whole lap, so nothing wobbles;
-    the camera turns about the picture's middle, which is put in the middle of the video."""
-    front = boxes[0]
-    scale = min(BOX_W / (front[2] - front[0]), BOX_H / (front[3] - front[1]))
+    the camera turns about the picture's middle, which is put in the middle of the video. A long resort, far wider at some angle
+    than facing the front, is made smaller until it runs no more than MAX_CUT past a side."""
+    front, middle = boxes[0], size[0] / 2
+    widest = max(max(middle - b[0], b[2] - middle) for b in boxes)
+    scale = min(BOX_W / (front[2] - front[0]), BOX_H / (front[3] - front[1]), (W / 2 + MAX_CUT) / widest)
     x = round(W / 2 - scale * size[0] / 2)
     y = round(max(MIDDLE_Y - scale * (front[1] + front[3]) / 2, TOP - scale * min(b[1] for b in boxes)))
     cut = max(max(-(x + scale * b[0]), x + scale * b[2] - W) for b in boxes)
@@ -84,12 +97,13 @@ class Resort:
         return out
 
 
-def cover_frames(cover: Path, band: Path | None, hold_s: float, roll_s: float, fps: int):
-    """The cover: held still, or for one taller than a frame, resting, rolling down with its title pinned, and resting."""
-    page = Image.open(cover).convert("RGB")
+def cover_frames(covers: list[Path], band: Path | None, hold_s: float, roll_s: float, fps: int):
+    """The cover. One frame tall: its pictures (the tickets swaying) in turn. Taller: resting, rolling down with its title pinned,
+    and resting."""
+    page = Image.open(covers[0]).convert("RGB")
     if page.height <= H:
-        for _ in range(round(hold_s * fps)):
-            yield page
+        for path in covers:
+            yield Image.open(path).convert("RGB")
         return
     title = Image.open(band).convert("RGB")
     total = hold_s * 2 + roll_s
@@ -105,31 +119,42 @@ def _layers(resort: Resort, indices: list[int], pool: ThreadPoolExecutor):
         yield from pool.map(resort.layer, indices[start:start + THREADS * 4])
 
 
-def timeline(cover, backdrop: Path, resorts: list[Resort], fps: int):
-    """Every frame of the video in order. `cover` yields the cover's frames. Then each resort: its ticket comes up the zipper (the
-    first as the cover fades to the bare shell), makes one full turn, and leaves by the top as the next arrives."""
-    back = Image.open(backdrop).convert("RGB")
-    last = back
-    for last in cover:
-        yield last
+def _put(frame: Image.Image, layer: Image.Image, dx: float, dy: float, lean: float) -> None:
+    """`layer` on `frame`, moved by (dx, dy) and turned `lean` degrees anticlockwise about its middle."""
+    if abs(lean) > 0.05:
+        layer = layer.rotate(lean, Image.BICUBIC, expand=True)
+    frame.paste(layer, (round((W - layer.width) / 2 + dx), round((H - layer.height) / 2 + dy)), layer)
+
+
+def timeline(cover, screens: tuple[Path, Path], resorts: list[Resort], fps: int):
+    """Every frame of the video in order. `cover` yields the cover's frames; `screens` are a stretch of the jacket and its last one,
+    with the hem. Then for each resort the view drops one screen down the jacket: the ticket above leaves upward to its own side,
+    the next hops in from the other (left first, then right), and its mountain makes one full turn."""
+    plain, foot = (Image.open(path).convert("RGB") for path in screens)
+    here = plain
+    for here in cover:
+        yield here
     slide = max(1, round(SLIDE_S * fps))
     with ThreadPoolExecutor(THREADS) as pool:
         for n, resort in enumerate(resorts):
             lap = len(resort.frames)
+            side = -1 if n % 2 == 0 else 1
             before = resorts[n - 1] if n else None
+            above, here = here, foot if n == len(resorts) - 1 else plain
             arriving = _layers(resort, [lap_index(i - slide, lap) for i in range(slide)], pool)
             leaving = _layers(before, [lap_index(i, len(before.frames)) for i in range(slide)], pool) if before else None
             for i, new in enumerate(arriving):
-                p = ease((i + 1) / slide)
-                rise = round((1 - p) * H)
-                frame = back.copy() if before else Image.blend(last, back, p)
+                t = (i + 1) / slide
+                down, jump = ease(t), hop(t)
+                frame = Image.new("RGB", (W, H))
+                frame.paste(above, (0, -round(down * H)))
+                frame.paste(here, (0, H - round(down * H)))
                 if leaving:
-                    old = next(leaving)
-                    frame.paste(old, (0, rise - H), old)
-                frame.paste(new, (0, rise), new)
+                    _put(frame, next(leaving), -side * SWING * down, -down * H, -side * TILT * down)
+                _put(frame, new, side * SWING * (1 - jump), (1 - jump) * H, side * TILT * (1 - jump))
                 yield frame
             for layer in _layers(resort, [lap_index(i, lap) for i in range(lap)], pool):
-                frame = back.copy()
+                frame = here.copy()
                 frame.paste(layer, (0, 0), layer)
                 yield frame
 

@@ -136,8 +136,8 @@ def test_the_cover_asks_no_outside_host_and_escapes_a_resort_name():
     assert "<img src=x" not in page and "&lt;img src=x" in page
 
 
-def test_up_to_four_tickets_fit_one_frame_and_five_scroll():
-    for count in (1, 2, 3, 4):
+def test_up_to_six_tickets_fit_one_frame_and_seven_scroll():
+    for count in (1, 2, 3, 4, 5, 6):
         assert dc.page_height(count) == dc.FRAME
         spots, size = dc.places(count)
         for spot in spots:
@@ -145,7 +145,7 @@ def test_up_to_four_tickets_fit_one_frame_and_five_scroll():
                 for y in (-120, 120):
                     px, py = dc.corner(spot, size, x, y)
                     assert 0 <= px <= dc.W and dc.HEAD <= py <= dc.FRAME
-    assert dc.page_height(5) > dc.FRAME and dc.page_height(10) > dc.page_height(5)
+    assert dc.page_height(7) > dc.FRAME and dc.page_height(10) > dc.page_height(7)
 
 
 def test_the_shell_is_the_states_flag_and_only_colorado_wears_the_c():
@@ -187,9 +187,9 @@ def test_each_resort_is_eight_seconds_at_the_default_speed():
 def test_a_resorts_ticket_has_a_greyscale_foot_with_brackets_under_what_is_new():
     under, over = dc.ticket_layers(row(), 1, [("Barlow", 800, "QUJD")], {"open", "scheduled"})
     for words in (">Copper</h2>", "FRI DEC 18", "52 RUNS<br>13 LIFTS<br>OPEN", ">2 runs since yesterday</text>",
-                  ">3 runs and 1 lift since Sunday</text>", "Color is run difficulty", "snow by elevation"):
+                  ">3 runs and 1 lift since Sunday</text>", "snow by elevation"):
         assert words in under
-    assert "olour is" not in under                                    # American spelling (owner)
+    assert "run difficulty" not in under                              # the owner had the blurb taken out
     assert f"background:{dc.STOCK[1][0]}" in under                    # second on the cover: the second ticket colour
     bars = re.findall(r'<rect x="[\d.]+" y="0" width="[\d.]+" height="26" fill="(#\w+)"/>', under)
     assert [bars.count(dc.GREYS[k]) for k in ("already", "sunday", "yesterday")] == [47, 3, 2]
@@ -199,15 +199,67 @@ def test_a_resorts_ticket_has_a_greyscale_foot_with_brackets_under_what_is_new()
     assert 'class="crest"' not in dc.backdrop_html([])                # the patch travels with the ticket, not the shell behind it
 
 
-def test_the_dashed_lines_on_the_map_get_a_key_in_the_maps_own_colours():
-    none, _ = dc.ticket_layers(row(), 0, [], {"open", "closed"})
-    assert "Scheduled, expected to open" not in none and "On hold" not in none
-    both, _ = dc.ticket_layers(row(), 0, [], {"scheduled", "hold"})
-    assert "#f2c200" in both and "Scheduled, expected to open" in both and "#d98e04" in both and "On hold" in both
-    changed, _ = dc.ticket_layers(row(), 0, [], {"scheduled"}, {"scheduled": "#c2185b"})          # the page says otherwise
-    assert "#c2185b" in changed and "#f2c200" not in changed
+def test_expected_is_the_one_dashed_key_in_the_maps_own_colour():
+    quiet = row(windows=[window("yesterday")])
+    none, _ = dc.ticket_layers(quiet, 0, [], {"open", "closed"})
+    assert "Expected to open" not in none and "New lift" not in none
+    for statuses in ({"scheduled"}, {"hold"}, {"scheduled", "hold"}):
+        under, _ = dc.ticket_layers(quiet, 0, [], statuses)
+        assert under.count("Expected to open") == 1 and dc.EXPECTED_COLOUR in under
+        assert "On hold" not in under and "Scheduled" not in under          # only open, closed, expected
+    changed, _ = dc.ticket_layers(quiet, 0, [], {"hold"}, {"scheduled": "#c2185b", "hold": "#d98e04"})
+    assert "#c2185b" in changed and "#d98e04" not in changed
+    lift, _ = dc.ticket_layers(row(), 0, [])                                # row() has a lift opened since Sunday
+    assert "New lift" in lift and dc.NEW_LIFT in lift
     js = (ROOT / "static/js/terrain.js").read_text(encoding="utf-8")
     assert re.search(r"\bWAIT = '#", js) and re.search(r"\bSCHED = '#", js)                      # what HANDLES_JS reads
+    for name in ("['wait'", "['sched'", "['lift-open'", "['lift-closed'", "['lift-wait'", "class: 'tlabel'", "`t3-${c}`"):
+        assert name in js                                                   # what CLEAR_JS and CLEAR_CSS restyle
+
+
+def test_on_the_map_there_are_no_names_and_a_new_lift_is_a_brighter_red():
+    assert ".tlabel{display:none!important}" in mdp.CLEAR_CSS
+    assert f"['case', ['==', ['get', 'dim'], 1], '{dc.OPEN_LIFT}', '{dc.NEW_LIFT}']" in mdp.CLEAR_JS
+    assert len({dc.OPEN_LIFT, dc.NEW_LIFT, mdp.LIFT_SHUT}) == 3
+    under, _ = dc.ticket_layers(row(), 0, [])
+    assert "Open lift" in under and dc.OPEN_LIFT in under
+    assert "say('t3-lift-closed', 'line-color'" in mdp.CLEAR_JS and "['t3-wait', 't3-lift-wait']" in mdp.CLEAR_JS
+
+
+def test_a_new_run_flashes_white_and_the_ticket_says_so():
+    under, _ = dc.ticket_layers(row(), 0, [])
+    assert "New run</span>" in under and dc.NEW_EDGE in under
+    old, _ = dc.ticket_layers(row(windows=[window("yesterday", [])]), 0, [])
+    assert "New run" not in old
+    assert "'daily-new'" in mdp.CLEAR_JS and "['get', 'fresh']" in mdp.CLEAR_JS and "window.__share.frame = " in mdp.CLEAR_JS
+    js = (ROOT / "static/js/terrain.js").read_text(encoding="utf-8")
+    assert "fresh" in js and "frame: tshareFrame" in js                     # what the flash hangs on
+
+
+def test_the_pass_is_named_in_words_and_picks_the_resorts():
+    a = mdp.parse(["--base", "http://x"])
+    assert a.ski_pass == "ikon" and a.resorts == ["copper", "winter-park", "eldora", "arapahoe-basin", "steamboat"] and a.hold == 2.0
+    assert mdp.parse(["--base", "http://x", "--pass", "epic"]).resorts == ["vail", "breckenridge", "keystone", "beaver-creek", "telluride",
+                                                                  "crested-butte"]
+    for _, ids in dp.PASSES.values():
+        assert dc.page_height(len(ids)) == dc.FRAME                          # every pass's cover fits one screen
+        for rid in ids:
+            assert (ROOT / f"static/data/terrain/{rid}.geojson").exists()
+    page, _, _ = dc.cover_html([row()], {"copper": b"png"}, [], "Ikon")
+    under, over = dc.ticket_layers(row(), 0, [], pass_name="Ikon")
+    assert "Open on Ikon" in page and "IKON PASS" in under
+    for sewn in (page, over):                                              # a patch on the jacket, on the cover and every ticket
+        assert sewn.count('class="passpatch"') == 1 and ">IKON</text>" in sewn and ">PASS</text>" not in sewn
+    assert 'class="passpatch"' not in cover([row()])[0] + dc.backdrop_html([])
+
+
+def test_every_ticket_on_the_cover_can_swing_and_the_hem_waits_for_the_foot():
+    page, _, _ = cover(ranked("a", "b", "c"))
+    assert page.count('<div class="sway"') == 3 and page.count('<g class="sway"') == 3
+    assert "rotate(" in dc.SWAY_JS and f"{dc.HX} {dc.HY}" in dc.SWAY_JS
+    hem = f'height="6" fill="{dc.SHELLS["CO"][3]}"'
+    assert hem not in page and hem not in dc.backdrop_html([])
+    assert hem in dc.backdrop_html([], hem=True)
 
 
 def test_a_day_with_nothing_new_since_yesterday_has_one_bracket():
@@ -231,13 +283,17 @@ def frames_module():
 
 def test_one_scale_and_place_for_the_whole_turn():
     df = frames_module()
-    boxes = [(400, 400, 900, 700), (100, 380, 1300, 720)]             # facing the front, then side on
+    boxes = [(420, 400, 920, 700), (420, 380, 980, 720)]              # facing the front, then side on
     scale, x, y, cut = df.fit(boxes, (1404, 1755))
     assert scale == pytest.approx(min(df.BOX_W / 500, df.BOX_H / 300))              # sized facing the front
     assert x + scale * 702 == pytest.approx(df.W / 2, abs=1)          # the camera turns about the middle of the picture
     assert y + scale * 380 == pytest.approx(df.TOP, abs=1)            # the tallest angle stays under the resort's name
-    assert cut == pytest.approx(scale * (702 - 100) - df.W / 2, abs=2)
+    assert cut == pytest.approx(scale * (702 - 420) - df.W / 2, abs=2)
     assert df.fit([(452, 400, 952, 700)], (1404, 1755))[3] == 0      # centred on the axis: nothing runs off
+    long = [(400, 400, 900, 700), (100, 380, 1300, 720)]              # far wider side on than facing the front
+    scale, x, y, cut = df.fit(long, (1404, 1755))
+    assert cut == df.MAX_CUT                                          # smaller, so it barely leaves the frame
+    assert scale == pytest.approx((df.W / 2 + df.MAX_CUT) / (702 - 100))
 
 
 def mountain_png(path, shift=0, clear=True):
@@ -248,19 +304,22 @@ def mountain_png(path, shift=0, clear=True):
     return path
 
 
-def test_each_ticket_rises_as_the_last_one_leaves_and_every_mountain_makes_a_full_turn(tmp_path):
+def test_down_the_jacket_to_each_ticket_and_every_mountain_makes_a_full_turn(tmp_path):
     df = frames_module()
     image = pytest.importorskip("PIL.Image")
     image.new("RGB", (df.W, df.H), (0, 40, 100)).save(tmp_path / "back.png")
+    image.new("RGB", (df.W, df.H), (0, 90, 40)).save(tmp_path / "foot.png")
     image.new("RGBA", (df.W, df.H)).save(tmp_path / "clear.png")
     resorts = []
     for n in range(2):
         frames = [mountain_png(tmp_path / f"m{n}_{i}.png", shift=i) for i in range(4)]
         resorts.append(df.Resort(tmp_path / "clear.png", tmp_path / "clear.png", frames))
     cover = [image.new("RGB", (df.W, df.H), "red")] * 3
-    out = list(df.timeline(iter(cover), tmp_path / "back.png", resorts, 5))       # 5 fps: a slide is 4 frames
+    out = list(df.timeline(iter(cover), (tmp_path / "back.png", tmp_path / "foot.png"), resorts, 5))   # 5 fps: a slide is 4 frames
     assert len(out) == 3 + 2 * (4 + 4) and all(f.size == (df.W, df.H) and f.mode == "RGB" for f in out)
-    assert out[0].getpixel((5, 5)) == (255, 0, 0) and out[-1].getpixel((5, 5)) == (0, 40, 100)
+    assert out[0].getpixel((5, 5)) == (255, 0, 0) and out[-1].getpixel((5, 5)) == (0, 90, 40)     # the last screen has the hem
+    assert out[3 + 4].getpixel((5, 5)) == (0, 40, 100)
+    assert df.hop(0) == 0 and df.hop(1) == pytest.approx(1) and max(df.hop(i / 50) for i in range(51)) > 1.01       # it bounces
     assert out[-1].getpixel((df.W // 2, df.MIDDLE_Y))[0] > 150        # the mountain is in the ticket's sky
     assert df.lap_index(-1, 360) == 359 and df.lap_index(360, 360) == 0
     assert df.ease(0) == 0 and df.ease(1) == 1 and df.ease(0.5) == pytest.approx(0.5)
@@ -280,11 +339,11 @@ def test_a_tall_cover_rolls_down_with_its_title_pinned(tmp_path):
     page.paste((0, 255, 0), (0, df.H, df.W, df.H + 600))
     page.save(tmp_path / "cover.png")
     image.new("RGB", (df.W, 200), "red").save(tmp_path / "band.png")
-    out = list(df.cover_frames(tmp_path / "cover.png", tmp_path / "band.png", 1.0, 3.0, 4))
+    out = list(df.cover_frames([tmp_path / "cover.png"], tmp_path / "band.png", 1.0, 3.0, 4))
     assert len(out) == 20
     assert out[0].getpixel((5, df.H - 5)) == (0, 0, 255) and out[-1].getpixel((5, df.H - 5)) == (0, 255, 0)
     assert out[0].getpixel((5, 5)) == out[-1].getpixel((5, 5)) == (255, 0, 0)
-    assert len(list(df.cover_frames(tmp_path / "band.png", None, 1.0, 0, 4))) == 4       # a short one is just held
+    assert len(list(df.cover_frames([tmp_path / "band.png"] * 4, None, 1.0, 0, 4))) == 4  # a short one plays its pictures
 
 
 def test_the_raw_frames_are_encoded_to_a_video_every_platform_plays():
@@ -332,9 +391,9 @@ def test_the_build_leaves_one_video_with_the_mountains_in_the_tickets_order(monk
         captured.append(a.resort)
         (frames / "f0000.png").write_bytes(b"png")
 
-    def make(a, ranked, inputs, fonts, height, stage, frames_root, ffmpeg):
+    def make(a, ranked, inputs, fonts, covers, height, stage, frames_root, ffmpeg):
         mdp.capture_mountains(a, ranked, frames_root)
-        (stage / mdp.VIDEO).write_bytes(b"video")
+        (stage / mdp.VIDEO.format(a.ski_pass)).write_bytes(b"video")
 
     monkeypatch.setattr(mdp, "draw_mountains", lambda base, rows, inputs: {r["id"]: b"png" for r in rows})
     monkeypatch.setattr(mdp, "shoot_cover", lambda *a: None)
@@ -343,6 +402,28 @@ def test_the_build_leaves_one_video_with_the_mountains_in_the_tickets_order(monk
     monkeypatch.setattr(mdp, "make_video", make)
 
     assert mdp.main(["--base", "http://127.0.0.1:1", "--resorts", ",".join(ids), "--out", str(tmp_path)]) == mdp.ms.EXIT_OK
-    assert [p.name for p in (tmp_path / day).iterdir()] == ["daily.mp4"]
+    assert [p.name for p in (tmp_path / day).iterdir()] == ["daily_ikon.mp4"]
     assert [p.name for p in tmp_path.iterdir()] == [day]                              # the staging folder is gone
     assert captured == ids[::-1]
+
+
+def test_a_video_open_in_a_player_is_not_lost(tmp_path, monkeypatch):
+    import os
+
+    import make_daily_post as md
+
+    built, out = tmp_path / "daily_ikon.mp4", tmp_path / "day"
+    built.write_bytes(b"new")
+    out.mkdir()
+    (out / "daily_ikon.mp4").write_bytes(b"old")
+    real = os.replace
+
+    def locked(src, dst):
+        if Path(dst).name == "daily_ikon.mp4":
+            raise PermissionError(5, "Access is denied")
+        real(src, dst)
+
+    monkeypatch.setattr(md.os, "replace", locked)
+    assert md.place(built, out).name == "daily_ikon_2.mp4"
+    assert (out / "daily_ikon_2.mp4").read_bytes() == b"new"
+    assert (out / "daily_ikon.mp4").read_bytes() == b"old"

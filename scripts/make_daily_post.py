@@ -1,12 +1,13 @@
 """Build the daily "what's open" video for X and Facebook. Nothing is posted and no caption is written.
 
     python -m pip install -r requirements-share.txt     # playwright (drives the Edge or Chrome already installed), ffmpeg, pillow
-    python scripts/make_daily_post.py --base https://your.site.example --open
+    python scripts/make_daily_post.py --base https://your.site.example --open            # the Ikon resorts
+    python scripts/make_daily_post.py --base https://your.site.example --pass epic --open
 
 It reads only a running site's public API and pages (`--base`) and this repo's map data, so it needs no keys. The one result is
-`share_out/daily/<day>/daily.mp4` (git-ignored), 1080 x 1350: the cover (a lift ticket per resort hanging from a jacket zipper,
-most open first; app/dailycover.py), then each resort's ticket in the same order, riding up the zipper with its 3D map turning once
-on it (make_share.py's capture with the page round the mountain made see-through; daily_frames.py puts the picture together). With
+`share_out/daily/<day>/daily_<pass>.mp4` (git-ignored), 1080 x 1350: the cover (a lift ticket per resort swaying from a jacket
+zipper, most open first; app/dailycover.py), then down the jacket to each resort's ticket in the same order, hopping in from
+alternate sides with its 3D map turning once on it (make_share.py's capture with the page round the mountain made see-through; daily_frames.py puts the picture together). With
 more tickets than fit one frame (five or more resorts) the cover scrolls down the zipper.
 
 Exit codes: 0 made, 2 could not start, 4 no earlier day stored to compare with, 5 the status is not fit to post (not today, old,
@@ -35,15 +36,43 @@ from app import dailycover, dailypost        # noqa: E402
 
 EXIT_NOT_FIT, EXIT_NO_DATA = 5, 7
 WIDTH, HEIGHT = 1080, 1350                   # 4:5
-VIDEO = "daily.mp4"
+VIDEO = "daily_{}.mp4"                       # by pass, so one does not overwrite the other
 FONT_DIR = ROOT / "scripts" / "daily_post_fonts"
 FONTS = (("Barlow", 600, "BarlowCondensed-SemiBold.ttf"), ("Barlow", 800, "BarlowCondensed-ExtraBold.ttf"), ("Slab", 400, "AlfaSlabOne-Regular.ttf"))
 SCROLL_HOLD_S, SCROLL_PX_S = 2.0, 140        # a long cover rests, rolls down at this many CSS pixels a second (on average), rests
 DPR = 2.6                                    # device pixels per CSS pixel of the captured mountain, which is shown larger than it is drawn
-# everything round the mountain on the share page is made see-through: its own title and legend are replaced by the resort's ticket
+# everything round the mountain on the share page is made see-through: its own title and legend are replaced by the resort's ticket.
+# No names on the map (an outside reviewer found the lift names confusing)
 CLEAR_CSS = ("html,body,main,#body,.terrain-wrap,#terrain-map,.maplibregl-map{background:transparent!important;border:0!important;"
-             "box-shadow:none!important}.sh-top,.sh-legend,.sh-credit,header,footer,nav,.appbar{visibility:hidden!important}")
-CLEAR_JS = "() => window.__T3().setPaintProperty('bg', 'background-opacity', 0)"
+             "box-shadow:none!important}.sh-top,.sh-legend,.sh-credit,header,footer,nav,.appbar{visibility:hidden!important}"
+             ".tlabel{display:none!important}")
+LIFT_SHUT = "#8c9a98"                        # closed lifts are grey: open ones are red, light or bright (app/dailycover.py)
+PULSES = 6                                   # white flashes under the newly opened runs in one turn (about one every 1.2 s)
+# the background is turned off; "on hold" is drawn as "expected"; an open lift is bright red if it opened in the windows; a run
+# that opened in them flashes white, in step with the turn so the lap still loops
+CLEAR_JS = f"""() => {{
+  const map = window.__T3(), say = (layer, key, value) => {{ if (map.getLayer(layer)) map.setPaintProperty(layer, key, value); }};
+  say('bg', 'background-opacity', 0);
+  for (const layer of ['t3-wait', 't3-lift-wait']) {{
+    say(layer, 'line-color', window.__TC().scheduled); say(layer, 'line-width', 3.5); say(layer, 'line-opacity', 1);
+  }}
+  say('t3-lift-open', 'line-color', ['case', ['==', ['get', 'dim'], 1], '{dailycover.OPEN_LIFT}', '{dailycover.NEW_LIFT}']);
+  say('t3-lift-open', 'line-opacity', 1);
+  say('t3-lift-closed', 'line-color', '{LIFT_SHUT}');
+  const flash = [['daily-new-edge', '{dailycover.NEW_EDGE}', 12], ['daily-new', '#ffffff', 9]];
+  for (const [id, color, width] of flash) {{
+    map.addLayer({{ id, type: 'line', source: 'trails', filter: ['all', ['==', ['get', 'cls'], 'open'], ['!=', ['get', 'fresh'], '']],
+      layout: {{ 'line-cap': 'round', 'line-join': 'round' }},
+      paint: {{ 'line-color': color, 'line-width': ['case', ['==', ['get', 'dbl'], 1], width + 1.5, width], 'line-opacity': 0,
+               'line-opacity-transition': {{ duration: 0 }} }} }}, 't3-open');
+  }}
+  const turn = window.__share.frame, home = window.__share.info.bearing;
+  window.__share.frame = (bearing, options) => {{
+    const on = 0.5 - 0.5 * Math.cos(2 * Math.PI * {PULSES} * (bearing - home) / 360);
+    for (const [id] of flash) say(id, 'line-opacity', on);
+    return turn(bearing, options);
+  }};
+}}"""
 # added to the page's own script: the map, and the colours it draws scheduled and held lines in (the ticket's key uses them)
 HANDLES_JS = "\nwindow.__T3 = () => T3;\nwindow.__TC = () => ({ scheduled: SCHED, hold: WAIT });\n"
 LAP_FRAMES = 216                             # one turn; with the 0.8 s ride up the zipper, 8 s a resort at 30 fps
@@ -91,20 +120,35 @@ def load_fonts() -> list[tuple[str, int, str]]:
     return [(family, weight, base64.b64encode((FONT_DIR / name).read_bytes()).decode("ascii")) for family, weight, name in FONTS]
 
 
-def shoot_cover(markup: str, band: str, height: int, stage: Path, browser_name: str) -> None:
-    """The cover photographed two device pixels to one: `cover.png` (the whole page), and for a page taller than a frame `band.png`,
-    the title that stays put while the video scrolls."""
+def shoot_cover(markup: str, band: str, height: int, stage: Path, browser_name: str, frames: int, fps: int) -> list[Path]:
+    """The cover photographed two device pixels to one. One frame tall: `frames` pictures with the tickets swaying. Taller: the
+    whole page once, and `band.png`, the title that stays put while the video scrolls. Returns the cover's pictures."""
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, **({} if browser_name == "chromium" else {"channel": browser_name}))
         try:
             page = browser.new_context(viewport={"width": dailycover.W, "height": dailycover.FRAME}, device_scale_factor=2).new_page()
-            shots = [(markup, height, "cover.png")] + ([(band, dailycover.HEAD, "band.png")] if height > dailycover.FRAME else [])
-            for content, tall, name in shots:
+
+            def load(content, tall):
                 page.set_viewport_size({"width": dailycover.W, "height": tall})
                 page.set_content(content, wait_until="load")
                 page.evaluate("() => document.fonts.ready.then(() => true)")
+
+            def take(name):
                 page.screenshot(path=str(stage / name), type="png")
+                return stage / name
+
+            if height > dailycover.FRAME:
+                load(band, dailycover.HEAD)
+                take("band.png")
+                load(markup, height)
+                return [take("cover.png")]
+            load(markup, height)
+            shots = []
+            for i in range(frames):
+                page.evaluate(dailycover.SWAY_JS, i / fps)
+                shots.append(take(f"cover{i:03d}.png"))
+            return shots
         finally:
             browser.close()
 
@@ -146,35 +190,38 @@ def capture_mountains(a, ranked: list[dict], frames_root: Path) -> list[tuple[di
     return out
 
 
-def make_video(a, ranked: list[dict], inputs: dict, fonts: list, height: int, stage: Path, frames_root: Path, ffmpeg: str) -> None:
-    """`stage`/daily.mp4 from the photographed cover and the captured mountains."""
+def make_video(a, ranked: list[dict], inputs: dict, fonts: list, covers: list[Path], height: int, stage: Path, frames_root: Path,
+               ffmpeg: str) -> None:
+    """The video in `stage`, from the photographed cover and the captured mountains."""
     import daily_frames
     taken = capture_mountains(a, ranked, frames_root)
     state = dailycover.STATES.get(ranked[0]["id"], "CO")
-    layers = {"back.png": dailycover.backdrop_html(fonts, state)}
+    pass_name = dailypost.PASSES[a.ski_pass][0]
+    layers = {"back.png": dailycover.backdrop_html(fonts, state), "foot.png": dailycover.backdrop_html(fonts, state, hem=True)}
     for i, (row, (colours, _)) in enumerate(zip(ranked, taken)):
         statuses = set(inputs[row["id"]]["status"].values())
-        layers[f"under{i:02d}.png"], layers[f"over{i:02d}.png"] = dailycover.ticket_layers(row, i, fonts, statuses, colours)
+        layers[f"under{i:02d}.png"], layers[f"over{i:02d}.png"] = dailycover.ticket_layers(row, i, fonts, statuses, colours, pass_name)
     shoot_layers(layers, stage, a.browser)
     resorts = []
     for i, (row, (_, frames)) in enumerate(zip(ranked, taken)):
         resorts.append(daily_frames.Resort(stage / f"under{i:02d}.png", stage / f"over{i:02d}.png", frames))
         if resorts[-1].cut:
             print(f"  {row['name']}: at its widest the mountain runs {resorts[-1].cut} of {WIDTH} pixels past a side")
-    cover = daily_frames.cover_frames(stage / "cover.png", stage / "band.png", a.hold if height <= dailycover.FRAME else SCROLL_HOLD_S,
-                                      scroll_seconds(height) - SCROLL_HOLD_S * 2, a.fps)
+    cover = daily_frames.cover_frames(covers, stage / "band.png", SCROLL_HOLD_S, scroll_seconds(height) - SCROLL_HOLD_S * 2, a.fps)
     print("putting the video together")
-    daily_frames.encode(ffmpeg, daily_frames.timeline(cover, stage / "back.png", resorts, a.fps), a.fps, str(stage / VIDEO))
+    screens = (stage / "back.png", stage / "foot.png")
+    daily_frames.encode(ffmpeg, daily_frames.timeline(cover, screens, resorts, a.fps), a.fps, str(stage / VIDEO.format(a.ski_pass)))
 
 
 def parse(argv: list[str] | None = None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", required=True, help="the site to read (the hosted site, or a scratch server of this repo)")
-    ap.add_argument("--resorts", default=",".join(dailypost.RESORTS), help="resort ids, comma separated")
+    ap.add_argument("--pass", dest="ski_pass", choices=sorted(dailypost.PASSES), default="ikon", help="which pass's resorts")
+    ap.add_argument("--resorts", help="resort ids, comma separated (instead of the pass's own)")
     ap.add_argument("--out", default="share_out/daily", help="folder for the results")
     ap.add_argument("--frames", type=int, default=LAP_FRAMES, help="frames in one lap")
     ap.add_argument("--fps", type=int, default=30, help="frames a second")
-    ap.add_argument("--hold", type=float, default=4.0, help="seconds a one-frame cover is held before the first mountain")
+    ap.add_argument("--hold", type=float, default=2.0, help="seconds a one-frame cover is held before the first mountain")
     ap.add_argument("--browser", default="msedge", help="msedge, chrome, or chromium (Playwright's own download)")
     ap.add_argument("--tz", default="America/Denver", help="the resorts' clock, for 'is the newest day today'")
     ap.add_argument("--force", action="store_true", help="build even when the status is old or not from today")
@@ -182,8 +229,20 @@ def parse(argv: list[str] | None = None):
     ap.add_argument("--open", action="store_true", help="play the video when done")
     a = ap.parse_args(argv)
     a.base = a.base.rstrip("/")
-    a.resorts = [r for r in a.resorts.split(",") if r]
+    a.resorts = list(dailypost.PASSES[a.ski_pass][1]) if a.resorts is None else [r for r in a.resorts.split(",") if r]
     return a
+
+
+def place(built: Path, out: Path) -> Path:
+    """Move the finished video in. Windows locks an old one that a player has open: keep both."""
+    for n in range(1, 10):
+        target = out / (built.name if n == 1 else f"{built.stem}_{n}{built.suffix}")
+        try:
+            os.replace(built, target)
+            return target
+        except PermissionError:
+            if n == 9:
+                raise
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -228,10 +287,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"not building the video: the mountains could not be drawn ({e})")
                 return ms.EXIT_START
             fonts = load_fonts()
-            page, band, height = dailycover.cover_html(ranked, mountains, fonts)
-            shoot_cover(page, band, height, stage, a.browser)                           # the cover first: it takes seconds, the orbits do not
+            page, band, height = dailycover.cover_html(ranked, mountains, fonts, dailypost.PASSES[a.ski_pass][0])
+            covers = shoot_cover(page, band, height, stage, a.browser, round(a.hold * a.fps), a.fps)    # first: the orbits take minutes
             with tempfile.TemporaryDirectory(prefix="daily_frames_") as frames:         # outside the output folder: hundreds of megabytes
-                make_video(a, ranked, inputs, fonts, height, stage, Path(frames), ffmpeg)
+                make_video(a, ranked, inputs, fonts, covers, height, stage, Path(frames), ffmpeg)
         except SystemExit as e:
             print(e)
             return ms.EXIT_NO_3D if str(e).startswith(str(ms.EXIT_NO_3D)) else ms.EXIT_START
@@ -239,9 +298,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"not building the video: {e}")
             return ms.EXIT_START
         out.mkdir(exist_ok=True)
-        os.replace(stage / VIDEO, out / VIDEO)
+        video = place(stage / VIDEO.format(a.ski_pass), out).resolve()
 
-    video = (out / VIDEO).resolve()
     print(f"\nmade {video} ({video.stat().st_size / 1e6:.1f} MB) in {time.time() - started:.0f} s")
     if a.open and hasattr(os, "startfile"):
         os.startfile(video)                                              # noqa: S606  (a file this script just wrote)
