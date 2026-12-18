@@ -46,8 +46,8 @@ def test_exact_alias_fuzzy_and_unmatched():
     assert by[5]["status"] == by[6]["status"] == "open"   # a trail drawn in two pieces: both take the status
     assert by[7]["status"] == "unknown" and by[7]["matched"] == "none"
     assert v["unmatched"] == ["Brand New Chute"]
-    assert v["counts"]["trail"] == {"open": 4, "scheduled": 0, "total": 6}
-    assert v["counts"]["lift"] == {"open": 1, "scheduled": 0, "total": 1}
+    assert v["counts"]["trail"] == {"open": 4, "hold": 1, "scheduled": 0, "total": 6}
+    assert v["counts"]["lift"] == {"open": 1, "hold": 0, "scheduled": 0, "total": 1}
 
 
 def test_fuzzy_match_is_flagged_and_kinds_do_not_cross():
@@ -89,7 +89,7 @@ def test_sections_of_one_run_each_light_their_own_pieces():
     assert [by[i]["status"] for i in (10, 11, 12, 13)] == ["closed", "scheduled", "open", "open"]
     assert by[12]["matched"] == "section" and by[14]["status"] == "unknown"      # a piece nobody listed stays unknown
     assert v["unmatched"] == []                                                 # a section row is never "not on the map"
-    assert v["counts"]["trail"] == {"open": 1, "scheduled": 1, "total": 3}      # counts still come from the feed's own rows
+    assert v["counts"]["trail"] == {"open": 1, "hold": 0, "scheduled": 1, "total": 3}      # counts still come from the feed's own rows
 
 
 def test_without_sections_the_pieces_of_one_name_all_take_the_most_open_row():
@@ -948,8 +948,19 @@ def test_scheduled_lifts_are_counted_and_not_counted_as_open():
     geo = {"features": [feat(1, "Zephyr Express", "lift", None), feat(2, "Sleepers")]}
     v = terrain.build_view("x", [item("Zephyr Express", "scheduled", "lift"), item("Sleepers", "open")], geo)
     assert v["features"][0]["status"] == "scheduled"
-    assert v["counts"]["lift"] == {"open": 0, "scheduled": 1, "total": 1}
-    assert v["counts"]["trail"] == {"open": 1, "scheduled": 0, "total": 1}
+    assert v["counts"]["lift"] == {"open": 0, "hold": 0, "scheduled": 1, "total": 1}
+    assert v["counts"]["trail"] == {"open": 1, "hold": 0, "scheduled": 0, "total": 1}
+
+
+def test_expected_and_on_hold_are_two_statuses_with_their_own_colour_and_meaning():
+    geo = {"features": [feat(1, "Sleepers"), feat(2, "Mary Jane")]}
+    v = terrain.build_view("x", [item("Sleepers", terrain.status_of("expected")), item("Mary Jane", terrain.status_of("on-hold"))], geo)
+    assert [f["status"] for f in v["features"]] == ["scheduled", "hold"]
+    assert (v["counts"]["trail"]["scheduled"], v["counts"]["trail"]["hold"]) == (1, 1)
+    js = (Path(__file__).resolve().parents[1] / "static" / "js" / "terrain.js").read_text(encoding="utf-8")
+    wait, sched = re.search(r"const WAIT = '(#\w{6})', SCHED = '(#\w{6})'", js).groups()
+    assert sched == "#d6248f" and wait == "#d98e04"                 # yellow beside amber read as one status
+    assert "scheduled: 'expected'" in js and "STAT_DEF.scheduled" in js and "STAT_DEF.hold" in js      # both are defined in the key
 
 
 # ---------- any hour, but lifts only when they can be running ----------

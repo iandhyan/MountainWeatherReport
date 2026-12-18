@@ -224,7 +224,7 @@ def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] |
         if slot not in resolved or _rank(item["status"]) < _rank(resolved[slot][0]["status"]):
             resolved[slot] = (item, how)
 
-    out, counts = [], {k: {"open": 0, "scheduled": 0, "total": 0} for k in ("trail", "lift")}
+    out, counts = [], {k: {"open": 0, "hold": 0, "scheduled": 0, "total": 0} for k in ("trail", "lift")}
     pieces = collections.Counter(f"{f['properties']['kind']}|{norm(f['properties'].get('name', ''))}" for f in feats)
     states: dict[str, set[str]] = collections.defaultdict(set)      # trail name -> what its pieces read: which names are wholly closed
     for f in feats:
@@ -258,6 +258,7 @@ def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] |
         c = counts[it["kind"]]
         c["total"] += 1
         c["open"] += it["status"] == "open"
+        c["hold"] += it["status"] == "hold"
         c["scheduled"] += it["status"] == "scheduled"
     return {"features": out, "unmatched": sorted(set(unmatched)), "counts": counts}
 

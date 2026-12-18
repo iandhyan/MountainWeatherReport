@@ -19,8 +19,11 @@ const TF = { openOnly: false, groomed: false, diff: new Set(['green', 'blue', 'b
 const DIFF = { novice: 'green', easy: 'green', intermediate: 'blue', advanced: 'black', expert: 'dbl', freeride: 'dbl' };
 const DIFF_LABEL = { green: 'Green', blue: 'Blue', black: 'Black', dbl: 'Double black', park: 'Terrain park' };
 const DIFF_COLOR = { green: '#2e9e4f', blue: '#2f6fd0', black: '#1b1b1b', dbl: '#1b1b1b', park: '#8a4fbf' };
-const WAIT = '#d98e04', SCHED = '#f2c200', CLOSED = '#8c9a98', LIFT = '#d62828';     // WAIT (amber) = on hold; SCHED (yellow) = scheduled to open later
-const STAT_TEXT = { open: 'open', closed: 'closed', hold: 'on hold', scheduled: 'scheduled to open' };
+const WAIT = '#d98e04', SCHED = '#d6248f', CLOSED = '#8c9a98', LIFT = '#d62828';     // WAIT (amber) = on hold; SCHED (magenta) = expected to open
+const STAT_TEXT = { open: 'open', closed: 'closed', hold: 'on hold', scheduled: 'expected' };
+// the two "not running, but not simply closed" statuses, said the same way in the key and the hover box
+const STAT_DEF = { scheduled: 'not open yet; the resort plans to open it', hold: 'paused or limited now (a hold or delay, or ski school only)' };
+const tdefHtml = (st) => (st && STAT_DEF[st.status] ? `<div class="tdef">${STAT_DEF[st.status]}</div>` : '');
 const LIT = new Set(['open', 'hold', 'scheduled']);     // statuses that get lit up on the published map
 
 const diffOf = (p, st) => (st && DIFF_COLOR[st.difficulty] ? st.difficulty : null) || DIFF[p.difficulty] || 'blue';
@@ -68,7 +71,7 @@ function thtml(p, st) {
   const label = p.name || (p.kind === 'lift' ? 'Lift' : 'Trail');
   if (p.kind === 'trail' && tlo()) return `<b>${esc(label)}</b> · run status not published`;
   const stat = st && st.status !== 'unknown' ? (STAT_TEXT[st.status] || st.status) : 'status not matched';
-  return `<b>${esc(label)}</b> · ${stat}${p.kind === 'trail' ? ` · ${DIFF_LABEL[diffOf(p, st)]}` : ''}${tnoteHtml(st)}`;
+  return `<b>${esc(label)}</b> · ${stat}${p.kind === 'trail' ? ` · ${DIFF_LABEL[diffOf(p, st)]}` : ''}${tdefHtml(st)}${tnoteHtml(st)}`;
 }
 // the resort's own note beside a status ("Lower section only", "CLOSES AT 3:00PM"): shown under the name, headed by the same "!" as the labels
 const tnoteHtml = (st) => (st && st.note ? `<div class="tnote"><span class="tbang">!</span> ${esc(st.note)}</div>` : '');
@@ -358,9 +361,9 @@ function tpubSvg() {
   const hit = (l) => {
     const st = stById.get(l.id);
     const stat = st && st.status !== 'unknown' ? (STAT_TEXT[st.status] || st.status) : 'status not matched';
-    const r = sv('rect', { ...boxOf(l), fill: 'transparent', 'pointer-events': 'all' }, sv('title', {}, `${l.text} · ${l.kind} · ${stat}${st && st.note ? ` · ${st.note}` : ''}`));
+    const r = sv('rect', { ...boxOf(l), fill: 'transparent', 'pointer-events': 'all' }, sv('title', {}, `${l.text} · ${l.kind} · ${stat}${st && STAT_DEF[st.status] ? ` (${STAT_DEF[st.status]})` : ''}${st && st.note ? ` · ${st.note}` : ''}`));
     if (st && st.note) {                                 // a native <title> never shows on touch: a name with a note also opens our own box
-      const html = `<b>${esc(l.text)}</b> · ${stat}${tnoteHtml(st)}`;
+      const html = `<b>${esc(l.text)}</b> · ${stat}${tdefHtml(st)}${tnoteHtml(st)}`;
       r.dataset.note = '1';
       r.addEventListener('mousemove', (e) => thover(html, e));
       r.addEventListener('mouseleave', () => thover(null));
@@ -402,6 +405,9 @@ function tpanel() {
   // The header is all that shows while the panel is folded (the default on a phone, where the open panel hid most of the map):
   // the resort and one line of counts. The body is everything else.
   const lo = tlo();
+  // " · 1 lift expected · 2 trails on hold": only what there is, so the line stays short
+  const waiting = [['scheduled', 'expected'], ['hold', 'on hold']].flatMap(([k, word]) => ['lift', 'trail']
+    .filter((kind) => c[kind][k] && !(lo && kind === 'trail')).map((kind) => ` · ${c[kind][k]} ${kind}${c[kind][k] === 1 ? '' : 's'} ${word}`)).join('');
   const open = tpanelOpen(), sum = V.available ? `${lo ? '' : `${c.trail.open}/${c.trail.total} runs · `}${c.lift.open}/${c.lift.total} lifts open` : 'no live status';
   const toggle = h('button', { type: 'button', class: 'tp-toggle', 'aria-expanded': String(open), 'aria-controls': 'tp-body', 'aria-label': 'Map options and key' },
     h('span', { class: 'tp-name' }, entry().name), h('span', { class: 'tp-sum' }, sum), h('span', { class: 'tp-caret', 'aria-hidden': 'true' }));
@@ -416,7 +422,7 @@ function tpanel() {
     TEMBED ? null : h('h1', {}, 'Open terrain'), TEMBED ? null : sel,
     entry().published_map ? h('div', { class: 'tmode', role: 'group', 'aria-label': 'Map' }, mode('published', 'Published map'), mode('topo', 'Relief map')) : null,
     V.available
-      ? h('div', { class: 'small', role: 'status' }, `${lo ? '' : `${c.trail.open} of ${c.trail.total} trails open · `}${c.lift.open} of ${c.lift.total} lifts open${c.lift.scheduled ? ` · ${c.lift.scheduled} lift${c.lift.scheduled === 1 ? '' : 's'} scheduled` : ''}${!lo && c.trail.scheduled ? ` · ${c.trail.scheduled} trail${c.trail.scheduled === 1 ? '' : 's'} scheduled` : ''} · ${statusAge(V)}`)
+      ? h('div', { class: 'small', role: 'status' }, `${lo ? '' : `${c.trail.open} of ${c.trail.total} trails open · `}${c.lift.open} of ${c.lift.total} lifts open${waiting} · ${statusAge(V)}`)
       : h('div', { class: 'small', role: 'status' }, 'No live status stored for this resort yet: the map is shown as published, nothing is lit up.'),
     lo ? h('div', { class: 'small tlo' }, 'Lifts only: this resort publishes lift status but not run status, so its runs are drawn faint and are not named.') : null,
     pub ? null : h('div', { class: 'small' }, T3ON
@@ -430,8 +436,8 @@ function tpanel() {
     h('div', { class: 'tkey small' },
       lo ? null : h('span', {}, h('i', { class: 'sw', style: `background:${DIFF_COLOR.green}` }), pub ? ' open run (outline = difficulty)' : ' open (colour = difficulty)'),
       lo ? null : h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${CLOSED}` }), pub ? ' closed: dimmed' : ' closed'),
-      h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${SCHED}` }), ' scheduled to open'),
-      h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${WAIT}` }), ' on hold'),
+      h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${SCHED}` }), ` ${STAT_TEXT.scheduled}: ${STAT_DEF.scheduled}`),
+      h('span', {}, h('i', { class: 'sw dashed', style: `border-color:${WAIT}` }), ` ${STAT_TEXT.hold}: ${STAT_DEF.hold}`),
       h('span', {}, h('i', { class: 'sw', style: `background:${LIFT}` }), pub ? ' open lift' : ' lift (open solid, closed dashed)'),
       lo ? null : h('span', {}, h('b', { class: 'tbang' }, '!'), pub ? ' a note from the resort: hover or tap the name' : ' a note from the resort: hover the line')),
     un.length ? h('details', { class: 'small' }, h('summary', {}, `${un.length} on the resort's list but not ${pub ? 'found on the map image' : 'matched to the map'}`), h('div', {}, un.join(', '))) : null,

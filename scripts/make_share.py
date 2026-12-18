@@ -123,13 +123,20 @@ def run(cmd: list[str]) -> None:
     subprocess.run(cmd, check=True)
 
 
-def capture(a, frames_dir: Path) -> dict:
-    """Open the share page, take a warm-up lap (tiles cached), then one screenshot per frame. Returns the page's `info`."""
+def viewport(size: int, height: int | None = None) -> dict:
+    """The browser window in CSS pixels for a video `size` wide and `height` tall (square when no height): two device pixels each,
+    so the labels are legible on a phone."""
+    return {"width": size // 2, "height": (height or size) // 2}
+
+
+def capture(a, frames_dir: Path, on_ready=None, on_page=None) -> dict:
+    """Open the share page, take a warm-up lap (tiles cached), then one screenshot per frame. Returns the page's `info`.
+    For the daily post: `on_page(page)` runs before the page is loaded, `on_ready(page)` once it is ready and before the first frame,
+    `a.dpr` is the device pixels per CSS pixel (2) and `a.transparent` keeps the see-through parts of the page see-through."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
         raise SystemExit("playwright is not installed: python -m pip install -r requirements-share.txt")
-    side = a.size // 2                                                   # CSS pixels; two device pixels each, so the labels are legible on a phone
     args = ["--ignore-gpu-blocklist", "--enable-webgl", "--hide-scrollbars"]          # the machine's own GPU: the picture is the one the site draws in a browser
     if a.software:
         args += ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
@@ -138,10 +145,12 @@ def capture(a, frames_dir: Path) -> dict:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, args=args, **({} if a.browser == "chromium" else {"channel": a.browser}))
         try:
-            ctx = browser.new_context(viewport={"width": side, "height": side}, device_scale_factor=2)
+            ctx = browser.new_context(viewport=viewport(a.size, getattr(a, "height", None)), device_scale_factor=getattr(a, "dpr", 2))
             page = ctx.new_page()
             page.set_default_timeout(90_000)
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+            if on_page:
+                on_page(page)
             page.goto(url, wait_until="domcontentloaded")
             page.wait_for_function("window.__share && (window.__share.done || window.__share.error)", timeout=180_000)
             err = page.evaluate("window.__share.error")
@@ -154,11 +163,13 @@ def capture(a, frames_dir: Path) -> dict:
                 raise SystemExit(f"{EXIT_START}: the browser is drawing with software WebGL ({gl}), not the GPU, so the clip would not look like the site. "
                                  "Close other GPU-heavy programs or use --software to render it anyway.")
             print(f"page ready: {info['resort']} - {[r['text'] + ': ' + r['n'] for r in info['rows']] or 'no windows'} - zoom {info['zoom']:.2f}")
+            if on_ready:
+                on_ready(page)
             for b in bearings(info["bearing"], 36) * 2:                    # warm-up, twice round: every tile of the lap is in memory before the first frame
                 page.evaluate("b => window.__share.frame(b)", b)
             for i, b in enumerate(bearings(info["bearing"], a.frames)):
                 page.evaluate("b => window.__share.frame(b)", b)
-                page.screenshot(path=str(frames_dir / f"f{i:04d}.png"), type="png")
+                page.screenshot(path=str(frames_dir / f"f{i:04d}.png"), type="png", omit_background=getattr(a, "transparent", False))
                 if i % 20 == 0:
                     print(f"  frame {i + 1}/{a.frames}")
             bad = page.evaluate("window.__share.errors ? window.__share.errors() : 0")
@@ -178,7 +189,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", default="http://127.0.0.1:8001", help="the site to read (a scratch server of this repo, or the hosted site)")
     ap.add_argument("--site", default="", help="public address for the caption's link (left out when not given)")
     ap.add_argument("--out", default="share_out", help="folder for the results")
-    ap.add_argument("--size", type=int, default=1080, help="pixels per side of the video")
+    ap.add_argument("--size", type=int, default=1080, help="pixels per side of the video (its width when --height is given)")
+    ap.add_argument("--height", type=int, default=None, help="pixels tall, for a video that is not square (1350 = 4:5)")
     ap.add_argument("--frames", type=int, default=360, help="frames in one lap (1 degree each: fewer look stepped)")
     ap.add_argument("--fps", type=int, default=30, help="frames a second of the MP4 (the lap lasts frames/fps seconds)")
     ap.add_argument("--browser", default="msedge", help="msedge, chrome, or chromium (Playwright's own download)")
@@ -188,8 +200,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-gif", action="store_true")
     ap.add_argument("--keep-frames", action="store_true", help="also keep the PNG frames in <out>/frames (for tuning the look)")
     a = ap.parse_args(argv)
-    if not RESORT_RE.match(a.resort) or not re.match(r"^https?://", a.base) or a.size < 200 or a.size % 2 or a.frames < 24 or a.fps < 6:
-        print("bad argument: resort must be a plain id, --base http(s), --size even and at least 200, --frames at least 24, --fps at least 6")
+    bad_height = a.height is not None and (a.height < 200 or a.height % 2)
+    if not RESORT_RE.match(a.resort) or not re.match(r"^https?://", a.base) or a.size < 200 or a.size % 2 or bad_height or a.frames < 24 or a.fps < 6:
+        print("bad argument: resort must be a plain id, --base http(s), --size and --height even and at least 200, --frames at least 24, --fps at least 6")
         return EXIT_START
     if a.site and not re.match(r"^https?://", a.site):
         print("--site must be an http(s) address")

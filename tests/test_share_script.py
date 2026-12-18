@@ -70,6 +70,12 @@ def test_gif_arguments_drop_to_a_gif_rate_loop_forever_and_can_shrink():
     assert None not in ms.GIF_WIDTHS and list(ms.GIF_WIDTHS) == sorted(ms.GIF_WIDTHS, reverse=True)    # no full-size attempt (it never fits and would encode the clip twice), then smaller
 
 
+def test_the_window_is_square_unless_a_height_is_given():
+    assert ms.viewport(1080) == {"width": 540, "height": 540}
+    assert ms.viewport(1080, 1350) == {"width": 540, "height": 675}             # 4:5, for the daily post
+    assert ms.main(["--resort", "winter-park", "--height", "1351"]) == ms.EXIT_START
+
+
 def test_output_paths_take_only_plain_names():
     assert ms.out_dir("share_out", "winter-park", "2026-12-17") == Path("share_out/winter-park/2026-12-17")
     for bad_resort in ("../x", "a/b", "", "WINTER", "a b", "x;rm"):
