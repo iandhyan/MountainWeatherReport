@@ -5,6 +5,11 @@ One-time (re-run now and then) script, never run by the app or the data job:
     python scripts/build_terrain_geo.py                # every resort with a settings file
     python scripts/build_terrain_geo.py winter-park    # one resort
     python scripts/build_terrain_geo.py --cuts-only copper   # no download: cut the committed file's runs again
+    python scripts/build_terrain_geo.py --no-prune copper    # keep lines the resort's feed knows nothing about (see below)
+
+After the cuts, lines that belong to a neighbouring area are dropped: a group of lines 500 m or more from every other line that none
+of the resort's live status rows matched (`terrain.detached_ids`; Copper's box takes in Vail Pass's Serenity Bowl). It reads the
+resort's feed once; if the feed is down nothing is dropped and the script says so.
 
 A run OSM draws as one line that the feed lists in sections (Copper's "Bouncer (U)" / "Bouncer (L)") is cut into pieces at the
 vertices named in `cuts` of app/terrain_data/<id>_sections.json (`terrain.apply_cuts`); a rebuild redoes the cuts.
@@ -105,9 +110,29 @@ def report(rid: str, gj: dict) -> None:
           f"{len(lifts)} lift ways ({nm(lifts)} named)")
 
 
+def prune_detached(rid: str, gj: dict) -> dict:
+    """`gj` without the lines the resort's own feed does not know and that touch nothing the feed does (`terrain.detached_ids`)."""
+    import tempfile
+    from app.archive import Archive
+    from app.fetch import Client
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            items = terrain.clean_items(terrain.make_adapter(terrain.load_config(rid)["feed"])(Client(Archive(Path(tmp) / "prune.db"))))
+    except Exception as e:                                   # noqa: BLE001: a feed that is down must not stop a rebuild
+        print(f"{rid}: feed not read ({type(e).__name__}: {str(e)[:80]}); nothing pruned")
+        return gj
+    v = terrain.build_view(rid, items, gj, terrain.load_aliases(rid), terrain.load_sections(rid)["ways"])
+    gone = terrain.detached_ids(gj["features"], {f["id"] for f in v["features"] if f["matched"] != "none"})
+    if gone:
+        names = sorted({f["properties"].get("name") or "(unnamed)" for f in gj["features"] if f["properties"]["id"] in gone})
+        print(f"{rid}: dropped {len(gone)} detached lines no feed row matches: {', '.join(names)[:200]}")
+    return {**gj, "features": [f for f in gj["features"] if f["properties"]["id"] not in gone]}
+
+
 def main(argv: list[str]) -> int:
     cuts_only = "--cuts-only" in argv
-    argv = [a for a in argv if a != "--cuts-only"]
+    prune = "--no-prune" not in argv
+    argv = [a for a in argv if a not in ("--cuts-only", "--no-prune")]
     ids = argv or list(BBOXES)
     OUT.mkdir(parents=True, exist_ok=True)
     for i, rid in enumerate(ids):
@@ -121,6 +146,8 @@ def main(argv: list[str]) -> int:
                 time.sleep(5)  # be polite to the public Overpass instance
             gj = to_geojson(fetch(BBOXES[rid]))
         gj = terrain.apply_cuts(gj, terrain.load_cuts(rid))
+        if prune:
+            gj = prune_detached(rid, gj)
         (OUT / f"{rid}.geojson").write_text(
             json.dumps(gj, separators=(",", ":")), encoding="utf-8")
         report(rid, gj)

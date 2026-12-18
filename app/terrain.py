@@ -333,6 +333,55 @@ def stop_vertex(note: str, coords: list, others: Iterable[dict], aliases: dict[s
     return None
 
 
+# ---------- lines that are not the resort's ----------
+# OSM's piste lines come from a bounding box, so a neighbouring area gets in (Copper's box takes in Vail Pass's Serenity Bowl and Beyond
+# Bowl, across the highway and 3 km east). The resort's own status feed is the judge: a group of lines that touches no other line (a
+# gap of DETACH_GAP_M or more) and that NO feed row matched is not part of this resort, whatever it is called on the map.
+DETACH_GAP_M = 500.0
+
+
+def detached_ids(feats: list[dict], matched: set, gap_m: float = DETACH_GAP_M) -> set:
+    """Ids of the features that sit in a group (lines linked when they come within `gap_m` of each other) in which no feature is in
+    `matched` (the ids the feed's rows landed on). Nothing is dropped unless at least one group is matched: a feed that matched
+    nothing says nothing about the map."""
+    import numpy as np
+    feats = [f for f in feats if f["geometry"]["type"] in ("LineString", "Polygon")]
+    if not feats or not matched & {f["properties"]["id"] for f in feats}:
+        return set()
+    k = float(np.cos(np.radians(np.mean([f["geometry"]["coordinates"][0][1] if f["geometry"]["type"] == "LineString"
+                                         else f["geometry"]["coordinates"][0][0][1] for f in feats]))))
+    xy, own = [], []
+    for i, f in enumerate(feats):
+        c = np.asarray(f["geometry"]["coordinates"] if f["geometry"]["type"] == "LineString" else f["geometry"]["coordinates"][0], float)
+        a = np.c_[c[:, 0] * k, c[:, 1]] * 111000.0
+        for p, q in zip(a[:-1], a[1:]):                                   # points every ~100 m, so a long line with few vertices still links
+            n = max(1, int(np.hypot(*(q - p)) // 100))
+            xy.extend(p + (q - p) * t / n for t in range(n))
+            own.extend([i] * n)
+        xy.append(a[-1]); own.append(i)
+    xy, own = np.asarray(xy), np.asarray(own)
+    parent = list(range(len(feats)))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    cell = np.floor(xy / gap_m).astype(int)
+    buckets: dict[tuple[int, int], list[int]] = collections.defaultdict(list)
+    for n, (cx, cy) in enumerate(cell):
+        buckets[(int(cx), int(cy))].append(n)
+    for (cx, cy), mine in buckets.items():
+        near = [n for dx in (-1, 0, 1) for dy in (-1, 0, 1) for n in buckets.get((cx + dx, cy + dy), ())]
+        d = np.linalg.norm(xy[mine][:, None, :] - xy[near][None, :, :], axis=2)
+        for a, b in {(int(own[mine[i]]), int(own[near[j]])) for i, j in zip(*np.nonzero(d <= gap_m))}:
+            if find(a) != find(b):
+                parent[find(a)] = find(b)
+    good = {find(i) for i, f in enumerate(feats) if f["properties"]["id"] in matched}
+    return {f["properties"]["id"] for i, f in enumerate(feats) if find(i) not in good}
+
+
 _ORDER = {"open": 0, "hold": 1, "scheduled": 2, "closed": 3}
 
 

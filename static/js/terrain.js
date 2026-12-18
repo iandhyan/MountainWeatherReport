@@ -462,6 +462,10 @@ function tpanelOpen() {
 let T3 = null, T3ON = false, T3LIB = null, T3MOVE = 0, TISL = null, TI = null, TI_REG = false, T3HOME = null;   // T3HOME: where the Recenter button goes back to
 /* How loud the aerial photo is. saturation -1..1 (below 0 greys it), contrast -1..1, lift 0..1 raises the darkest tone so forest is a soft green-grey, not near black. Tune by eye. */
 const T3_IMG = { saturation: -0.15, contrast: -0.08, lift: 0.14 };
+/* The snow swath under an open run: the run's cleared ground is green grass on the summer photo, so an open run gets a white band `m` metres wide (real ground metres, so it follows
+   the zoom) under its line. Closed runs keep the photo. Lifts get none. */
+const T3_SWATH = { m: 50, minPx: 9, color: '#f7f9fb', opacity: 0.88 };   // a run's cleared width in metres, and the least it may be drawn (zoomed out it would vanish behind the line)
+const t3Swath = (lat, m = T3_SWATH.m) => { const px = (z) => (m * 2 ** z) / (78271.517 * Math.cos(lat * RAD)); return ['interpolate', ['exponential', 2], ['zoom'], ...[11, 13, 15, 18].flatMap((z) => [z, Math.max(px(z), T3_SWATH.minPx)])]; };   // the floor is baked into the stops: MapLibre allows no max() around a zoom expression
 const T3PITCH = 60, T3EXAG = 1.5, TSNOW = '#fbfbf9';
 /* The island: the 3D map is one free-standing block of mountain on a flat white plane. The ski area (a rectangle round the runs) keeps its
    real heights; its sides drop sheer to the hill's base level, and the ground is flat from there. The elevation tiles are reshaped in the browser
@@ -476,7 +480,7 @@ const TI_MARGIN = 160, TI_WALL = 30;                     // metres: the block re
 let TI_IN = 140, TI_OUT = 150;                          // a clip draws a finer mesh and narrows both (tload3d)
 /* Ground that is not the resort is flat too: past TI_KEEP metres from the nearest run or lift the heights ease down to the base level over TI_FADE metres
    (a ridge on the far side of a highway is in the rectangle but not on the hill), and the ramp is drawn as a flat grey face, like the wall. */
-const TI_KEEP = 250, TI_FADE = 90;
+const TI_KEEP = 250, TI_FADE = 90, TI_CLOSE = 300;        // TI_CLOSE: gaps and bays in the resort narrower than twice this are filled (tiLineDist)
 const tiSmooth = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
 const tiNear = (dh) => 1 - tiSmooth((dh - TI_KEEP) / TI_FADE);   // dh = metres from the nearest run or lift: 1 on the resort, 0 well off it
 const tiW = (d) => 1 - tiSmooth(d / TI_WALL);            // d = metres outside the block: 1 on it, 0 on the plain, a near-vertical wall between
@@ -490,19 +494,46 @@ function tiPercentile(a, p) {
   const s = Float32Array.from(a).sort();
   return s[Math.min(s.length - 1, Math.max(0, Math.floor(s.length * p)))];
 }
-function tiLineDist(lines, rect, k) {                     // metres to the nearest run or lift on a 30 m grid over the block (a two-pass chamfer distance transform); [lon, lat] -> metres
-  const CELL = 30, mx = 111320 * k, my = 110574, nx = Math.ceil(((rect[2] - rect[0]) * mx) / CELL) + 1, ny = Math.ceil(((rect[3] - rect[1]) * my) / CELL) + 1, g = new Float32Array(nx * ny).fill(1e9);
-  const put = (x, y) => { const i = Math.round(x / CELL), j = Math.round(y / CELL); if (i >= 0 && i < nx && j >= 0 && j < ny) g[j * nx + i] = 0; };
+function tiLineDist(lines, rect, k) {                     // metres to the resort (its runs and lifts and the ground they enclose) on a 30 m grid over the block (chamfer distance transforms); [lon, lat] -> metres
+  const CELL = 30, PAD = Math.ceil((TI_KEEP + TI_CLOSE) / CELL) + 2, mx = 111320 * k, my = 110574;       // PAD cells of grid all round the block, so the closing below has real ground beyond the edge to erode from
+  const nx = Math.ceil(((rect[2] - rect[0]) * mx) / CELL) + 1 + 2 * PAD, ny = Math.ceil(((rect[3] - rect[1]) * my) / CELL) + 1 + 2 * PAD, g = new Float32Array(nx * ny).fill(1e9);
+  const put = (x, y) => { const i = Math.round(x / CELL) + PAD, j = Math.round(y / CELL) + PAD; if (i >= 0 && i < nx && j >= 0 && j < ny) g[j * nx + i] = 0; };
   for (const ln of lines) for (let p = 0; p < ln.length; p++) {
     const x = (ln[p][0] - rect[0]) * mx, y = (ln[p][1] - rect[1]) * my;
     put(x, y);
     if (p) { const px = (ln[p - 1][0] - rect[0]) * mx, py = (ln[p - 1][1] - rect[1]) * my, n = Math.ceil(Math.hypot(x - px, y - py) / (CELL / 2)); for (let t = 1; t < n; t++) put(px + ((x - px) * t) / n, py + ((y - py) * t) / n); }
   }
-  const D = Math.SQRT2, at = (i, j) => (i < 0 || i >= nx || j < 0 || j >= ny ? 1e9 : g[j * nx + i]);
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) g[j * nx + i] = Math.min(g[j * nx + i], at(i - 1, j) + 1, at(i, j - 1) + 1, at(i - 1, j - 1) + D, at(i + 1, j - 1) + D);
-  for (let j = ny - 1; j >= 0; j--) for (let i = nx - 1; i >= 0; i--) g[j * nx + i] = Math.min(g[j * nx + i], at(i + 1, j) + 1, at(i, j + 1) + 1, at(i + 1, j + 1) + D, at(i - 1, j + 1) + D);
+  const D = Math.SQRT2, at = (a, i, j) => (i < 0 || i >= nx || j < 0 || j >= ny ? 1e9 : a[j * nx + i]);
+  const chamfer = (a) => {                               // distance in cells to the nearest 0, in place
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) a[j * nx + i] = Math.min(a[j * nx + i], at(a, i - 1, j) + 1, at(a, i, j - 1) + 1, at(a, i - 1, j - 1) + D, at(a, i + 1, j - 1) + D);
+    for (let j = ny - 1; j >= 0; j--) for (let i = nx - 1; i >= 0; i--) a[j * nx + i] = Math.min(a[j * nx + i], at(a, i + 1, j) + 1, at(a, i, j + 1) + 1, at(a, i + 1, j + 1) + D, at(a, i - 1, j + 1) + D);
+  };
+  chamfer(g);                                            // cells to the nearest run or lift
+  /* The resort is the ground within TI_KEEP of a run or lift plus the ground that mask walls in: first close gaps and bays narrower than 2 * TI_CLOSE (dilate by R, erode by R:
+     on this thick mask, not on the thin lines, where a closing cannot bridge a gap), then fill every hole walled in on all sides, whatever its size. Only ground outside
+     that is flattened, so no hole opens in the middle of the mountain. A bay open to the block's edge is outside and stays flat. */
+  const KC = TI_KEEP / CELL, R = TI_CLOSE / CELL, line = Float32Array.from(g), inside = new Uint8Array(nx * ny), reach = new Float32Array(nx * ny), away = new Float32Array(nx * ny);
+  for (let n = 0; n < nx * ny; n++) reach[n] = line[n] <= KC ? 0 : 1e9;
+  chamfer(reach);                                        // cells to the nearest ground within TI_KEEP
+  for (let n = 0; n < nx * ny; n++) away[n] = reach[n] <= R ? 1e9 : 0;            // 0 = outside the dilated mask
+  chamfer(away);
+  for (let n = 0; n < nx * ny; n++) inside[n] = line[n] <= KC || (reach[n] <= R && away[n] > R) ? 1 : 0;
+  const seen = new Uint8Array(nx * ny), stack = [], push = (i, j) => { const n = j * nx + i; if (!inside[n] && !seen[n]) { seen[n] = 1; stack.push(n); } };
+  for (let i = 0; i < nx; i++) { push(i, 0); push(i, ny - 1); }
+  for (let j = 0; j < ny; j++) { push(0, j); push(nx - 1, j); }
+  while (stack.length) {                                 // everything reachable from the edge without crossing the resort is outside
+    const n = stack.pop(), i = n % nx, j = (n - i) / nx;
+    if (i > 0) push(i - 1, j);
+    if (i < nx - 1) push(i + 1, j);
+    if (j > 0) push(i, j - 1);
+    if (j < ny - 1) push(i, j + 1);
+  }
+  for (let n = 0; n < nx * ny; n++) if (!seen[n]) inside[n] = 1;                  // walled-in holes join the resort
+  for (let n = 0; n < nx * ny; n++) g[n] = inside[n] ? 0 : 1e9;
+  chamfer(g);                                            // cells to the filled resort
+  for (let n = 0; n < nx * ny; n++) g[n] = inside[n] ? Math.min(line[n], KC) : KC + g[n];   // on it: the true distance to a line, at most TI_KEEP; off it: TI_KEEP plus the distance to its edge
   return (lon, lat) => {                                 // bilinear between cells; off the grid, the nearest edge cell
-    const fx = Math.min(nx - 1, Math.max(0, ((lon - rect[0]) * mx) / CELL)), fy = Math.min(ny - 1, Math.max(0, ((lat - rect[1]) * my) / CELL));
+    const fx = Math.min(nx - 1, Math.max(0, ((lon - rect[0]) * mx) / CELL + PAD)), fy = Math.min(ny - 1, Math.max(0, ((lat - rect[1]) * my) / CELL + PAD));
     const i = Math.min(nx - 2, Math.floor(fx)), j = Math.min(ny - 2, Math.floor(fy)), u = fx - i, v = fy - j;
     if (nx < 2 || ny < 2) return g[0] * CELL;
     return CELL * ((g[j * nx + i] * (1 - u) + g[j * nx + i + 1] * u) * (1 - v) + (g[(j + 1) * nx + i] * (1 - u) + g[(j + 1) * nx + i + 1] * u) * v);
@@ -898,6 +929,8 @@ async function tload3d() {
           { id: 't3-foot', type: 'line', source: 'rim', filter: ['==', ['get', 'k'], 'foot'], paint: { 'line-color': '#b9b8b0', 'line-width': 1.2, 'line-opacity': 0.9 } },
           { id: 't3-rim', type: 'line', source: 'rim', filter: ['==', ['get', 'k'], 'rim'], paint: { 'line-color': '#6f777e', 'line-width': 1.4, 'line-opacity': 0.9 } },
         ] : []),
+        { id: 't3-snow', type: 'line', source: 'trails', filter: ['==', ['get', 'cls'], 'open'], layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': T3_SWATH.color, 'line-width': t3Swath(view.resort.lat), 'line-blur': ['interpolate', ['linear'], ['zoom'], 11, 0.3, 17, 6], 'line-opacity': TSHARE ? ['case', ['==', ['get', 'dim'], 1], 0.45, T3_SWATH.opacity] : T3_SWATH.opacity } },   // an open run's cleared ground (the green grass) painted snow white
         ...T3CASED.map((c) => ({ id: `t3-case-${c}`, type: 'line', source: 'trails', filter: ['==', ['get', 'cls'], c], layout: { 'line-cap': 'round', 'line-join': 'round' },
           paint: { 'line-color': '#ffffff', 'line-width': ['+', c === 'open' ? ['case', ['==', ['get', 'dbl'], 1], 4.5, 3.2] : T3CASED_W[c], 3], 'line-blur': 0.8, 'line-opacity': TSHARE ? ['case', ['==', ['get', 'dim'], 1], 0.2, 0.7] : 0.7 } })),   // a pale casing under what is open (or about to be), so the lines read on any ground
         ...T3LINES.map(([c, paint]) => ({ id: `t3-${c}`, type: 'line', source: 'trails', filter: ['==', ['get', 'cls'], c], layout: { 'line-cap': 'round', 'line-join': 'round' },

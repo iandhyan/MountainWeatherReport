@@ -250,6 +250,24 @@ def test_a_clips_grey_band_has_no_outer_slab_and_it_has_no_outline_or_streaky_ra
     assert "px[o] = 207; px[o + 1] = 207; px[o + 2] = 202; px[o + 3] = keep; }   // the whole ramp" in between(JS, "async function tiImageryTile", "function tiServe")
 
 
+@needs_node
+def test_holes_and_narrow_bays_inside_the_resort_are_filled_but_a_wide_open_bay_is_not():
+    # "far from every run is flat" must not open a hole in the middle of the mountain: ground walled in by the resort counts as resort
+    out = run_node("""
+      const k = Math.cos(39 * RAD), at = (x, y) => [-106 + x / (111320 * k), 39 + y / 110574];        // metres east and north of a corner
+      const seg = (a, b) => [at(...a), at(...b)];
+      const ring = (...top) => [seg([0, 0], [1600, 0]), seg([1600, 0], [1600, 1600]), seg([0, 0], [0, 1600]), ...top.map(([a, b]) => seg([a, 1600], [b, 1600]))];   // a 1.6 km square; its top side is given
+      const centre = (lines) => tiBlock(lines).dh(...at(800, 800));                                    // 800 m from every side: flat under the old rule
+      console.log(JSON.stringify({ closed: centre(ring([0, 1600])), mouth800: centre(ring([0, 400], [1200, 1600])), mouth1400: centre(ring([0, 100], [1500, 1600])),
+        keep: TI_KEEP, close: TI_CLOSE, south150: tiBlock(ring([0, 1600])).dh(...at(800, -150)) }));""")
+    keep = out["keep"]
+    assert out["close"] == 300 and keep == 250
+    assert out["closed"] <= keep                                 # a ring: its middle is resort (it used to be 800 m from a line, so flat)
+    assert out["mouth800"] <= keep                               # an 800 m mouth: the 250 m margins leave 300 m, narrower than twice TI_CLOSE, so it is closed and filled
+    assert out["mouth1400"] > keep                               # a 1.4 km mouth is open to the outside: the middle stays flat
+    assert 100 < out["south150"] < 160                           # ground beyond the resort is unchanged: its distance from the nearest line
+
+
 def test_every_layer_of_the_block_follows_the_resorts_outline_not_just_the_rectangle():
     assert "tiNear(d[i])" in between(JS, "function tiWeights", "function tiBlend")                       # the mesh
     assert "tiNear(dh[i])" in between(JS, "async function tiShadeTile", "async function tiImageryTile")  # the hillshade is flat off the resort too
@@ -330,3 +348,15 @@ def test_the_photo_is_muted_and_open_lines_have_a_pale_casing():
     assert layers.index("t3-case-") < layers.index("id: `t3-${c}`")                       # casings sit under the lines
     for c in ("open", "lift-open"):
         assert f"'{c}'" in between(JS, "const T3CASED =", "function twebgl")
+
+
+def test_an_open_run_gets_a_snow_swath_sized_in_ground_metres_under_its_line():
+    layers = between(JS, "layers: [", "terrain: { source: 'dem'")
+    swath = between(layers, "id: 't3-snow'", "...T3CASED")
+    assert "['==', ['get', 'cls'], 'open']" in swath and "lift" not in swath             # open trails only, never lifts or closed runs
+    assert layers.index("id: 't3-snow'") < layers.index("t3-case-") < layers.index("id: `t3-${c}`")   # photo, swath, casing, line
+    out = subprocess.run([NODE, "-e", "const RAD = Math.PI / 180;" + between(JS, "const T3_SWATH", "const T3PITCH") + "console.log(JSON.stringify([t3Swath(40), t3Swath(40, 100)]));"],
+                         capture_output=True, text=True, check=True).stdout if NODE else None
+    if out:
+        a, b = json.loads(out)
+        assert a[0] == "interpolate" and abs(b[-1] / a[-1] - 2) < 1e-9 and a[4] >= 9 and a[-1] > a[4]   # twice the metres, twice the pixels when zoomed in; never thinner than the floor zoomed out
