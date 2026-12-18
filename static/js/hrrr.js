@@ -7,14 +7,14 @@ function drawHrrr(host, data) {
   const svg = s('svg', { viewBox: `0 0 ${W} ${MT + IH + MB}`, role: 'img', 'aria-label': 'HRRR accumulated snowfall over the next 48 hours' });
   yGrid(svg, ML, iw, y, ticksFor(ymax, 4), tickFmt);
   // local day boundaries and labels
-  const hourLocal = (t) => +new Date(t * 1000).toLocaleString('en-US', { timeZone: TZ, hour: 'numeric', hour12: false }) % 24;
+  const hourLocal = (t) => +new Date(t * 1000).toLocaleString('en-US', { timeZone: CLOCK_TZ, hour: 'numeric', hour12: false }) % 24;
   const marks = [];
   hrs.forEach((p, i) => { if (hourLocal(p.t) === 0) marks.push(i); });
   const edges = [0, ...marks.filter((i) => i > 0), n];
   edges.forEach((i) => svg.append(s('line', { x1: x(i), x2: x(i), y1: MT, y2: MT + IH, class: 'grid' })));
   for (let k = 0; k < edges.length - 1; k++) {
     const mid = (edges[k] + edges[k + 1]) / 2, t = hrs[Math.min(n, Math.round(mid))].t;
-    if (edges[k + 1] - edges[k] >= 6) svg.append(s('text', { x: x(mid), y: MT + IH + 18, 'text-anchor': 'middle', class: 'ink2' }, new Date(t * 1000).toLocaleDateString('en-US', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric' })));
+    if (edges[k + 1] - edges[k] >= 6) svg.append(s('text', { x: x(mid), y: MT + IH + 18, 'text-anchor': 'middle', class: 'ink2' }, new Date(t * 1000).toLocaleDateString('en-US', { timeZone: CLOCK_TZ, weekday: 'short', month: 'short', day: 'numeric' })));
   }
   const area = `M${x(0)},${y(0)}` + hrs.map((p, i) => `L${x(i)},${y(p.cum_in)}`).join('') + `L${x(n)},${y(0)}Z`;
   svg.append(s('path', { d: area, fill: 'var(--r2)', opacity: 0.55 }));
@@ -28,7 +28,7 @@ function drawHrrr(host, data) {
     const bb = svg.getBoundingClientRect(), px = ((e.clientX - bb.left) / bb.width) * W, i = Math.max(0, Math.min(n, Math.round(((px - ML) / iw) * n))), p = hrs[i];
     cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('opacity', 1);
     const prev = i > 0 ? p.cum_in - hrs[i - 1].cum_in : 0;
-    showTip(e.clientX, e.clientY, new Date(p.t * 1000).toLocaleString('en-US', { timeZone: TZ, weekday: 'short', hour: 'numeric' }), [['Snow since run start', inch(p.cum_in), 'var(--r5)'], ['This hour', prev < 0.005 ? 'None' : `${prev.toFixed(2)}${IN}`]]);
+    showTip(e.clientX, e.clientY, new Date(p.t * 1000).toLocaleString('en-US', { timeZone: CLOCK_TZ, weekday: 'short', hour: 'numeric' }), [['Snow since run start', inch(p.cum_in), 'var(--r5)'], ['This hour', prev < 0.005 ? 'None' : `${prev.toFixed(2)}${IN}`]]);
   });
   hit.addEventListener('pointerleave', () => { cross.setAttribute('opacity', 0); hideTip(); });
   svg.append(hit);

@@ -21,9 +21,15 @@ REGION_BY_RESORT = {
     "crested-butte": "co-south", "telluride": "co-south",
     "jackson-hole": "wy", "alta": "ut", "deer-valley": "ut", "park-city": "ut", "brighton": "ut", "snowbird": "ut", "solitude": "ut", "snowbasin": "ut", "big-sky": "mt",
     "palisades-tahoe": "ca", "northstar": "ca", "heavenly": "ca", "kirkwood": "ca", "mammoth": "ca", "big-bear": "ca",
+    # New England has no SNOTEL gauges, so these regions never have a station to score
+    **dict.fromkeys(["killington", "pico", "stratton", "sugarbush", "stowe", "okemo", "mount-snow", "jay-peak", "mad-river-glen", "smugglers-notch",
+                     "bolton-valley", "burke", "bromley", "magic"], "vt"),
+    **dict.fromkeys(["loon", "cannon", "bretton-woods", "waterville-valley", "wildcat", "attitash", "mount-sunapee", "cranmore", "gunstock", "ragged"], "nh"),
+    **dict.fromkeys(["sunday-river", "sugarloaf", "saddleback", "pleasant-mountain"], "me"),
 }
 REGION_NAMES = {"co-north": "Colorado north", "co-central": "Colorado central", "co-south": "Colorado south",
-                "ut": "Utah", "wy": "Wyoming", "mt": "Montana", "ca": "California"}
+                "ut": "Utah", "wy": "Wyoming", "mt": "Montana", "ca": "California",
+                "vt": "Vermont", "nh": "New Hampshire", "me": "Maine"}
 
 
 def point_id(triplet: str) -> str:

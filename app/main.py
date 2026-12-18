@@ -233,7 +233,7 @@ app.include_router(make_router(radar, refresh_guard, public=settings.public))
 
 WeightMode = Literal["run", "model"]
 Level = Literal["base", "mid", "top"]
-Region = Literal["rockies", "california"]          # the map grids, see app/geo.py
+Region = Literal["rockies", "california", "northeast"]          # the map grids, see app/geo.py
 RESORT_IDS = [r["id"] for r in RESORTS]
 LOC_IDS = [r["id"] for r in LOCS]
 MODEL_IDS = [m["id"] for m in MODELS]
@@ -1012,7 +1012,7 @@ def pattern_tracks():
 
 @app.get("/api/pattern/point")
 @by_time
-def pattern_point(lat: float = Query(39.5, ge=20, le=65), lon: float = Query(-106.0, ge=-170, le=-60), resorts: str = Query("", max_length=400)):
+def pattern_point(lat: float = Query(39.5, ge=20, le=65), lon: float = Query(-106.0, ge=-170, le=-60), resorts: str = Query("", max_length=1500)):
     """Ensemble-mean series at one place for the readout, with the Outlook's mean daily snow for the same dates.
     `resorts` (comma-separated ids) limits that snow average to the visitor's chosen resorts; empty means every resort."""
     want = [x for x in resorts.split(",") if x]

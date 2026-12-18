@@ -28,7 +28,8 @@ def test_every_resort_has_a_station_and_a_region():
     # The resorts added with the Ikon/Epic terrain batch (Dec 2026) have no stations of their own either, for the same reason; four of
     # them sit among stations that other resorts already have (Snowbird by Alta, Solitude by Brighton, Snowbasin and Telluride alone).
     no_stations_yet = {"snowbird", "solitude", "snowbasin", "telluride", "aspen-highlands", "buttermilk", "snowmass", "beaver-creek", "park-city"}
-    assert have == {i for i, r in BY_ID.items() if r["state"] != "CA"} - no_stations_yet
+    # New England has no SNOTEL gauges at all, so its resorts are never scored.
+    assert have == {i for i, r in BY_ID.items() if r["state"] != "CA" and r["region"] != "northeast"} - no_stations_yet
     assert set(S.REGION_BY_RESORT) == set(BY_ID) and set(S.REGION_BY_RESORT.values()) <= set(S.REGION_NAMES)
 
 

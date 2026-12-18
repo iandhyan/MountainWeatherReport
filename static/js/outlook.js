@@ -70,11 +70,14 @@ function heatDataUrl(g, values, alphaIn, edges) {
   return cv.toDataURL('image/png');
 }
 
-const SHORT = { 'winter-park': 'Winter Park', copper: 'Copper', 'arapahoe-basin': 'A-Basin', loveland: 'Loveland', eldora: 'Eldora', vail: 'Vail', 'beaver-creek': 'Beaver Creek', 'park-city': 'Park City', breckenridge: 'Breck', keystone: 'Keystone', aspen: 'Aspen Mtn', 'aspen-highlands': 'Highlands', buttermilk: 'Buttermilk', snowmass: 'Snowmass', 'crested-butte': 'Crested Butte', steamboat: 'Steamboat', 'jackson-hole': 'Jackson Hole', alta: 'Alta', 'deer-valley': 'Deer Valley', brighton: 'Brighton', 'big-sky': 'Big Sky', 'palisades-tahoe': 'Palisades', northstar: 'Northstar', heavenly: 'Heavenly', kirkwood: 'Kirkwood', mammoth: 'Mammoth', 'big-bear': 'Big Bear' };
+const SHORT = { 'winter-park': 'Winter Park', copper: 'Copper', 'arapahoe-basin': 'A-Basin', loveland: 'Loveland', eldora: 'Eldora', vail: 'Vail', 'beaver-creek': 'Beaver Creek', 'park-city': 'Park City', breckenridge: 'Breck', keystone: 'Keystone', aspen: 'Aspen Mtn', 'aspen-highlands': 'Highlands', buttermilk: 'Buttermilk', snowmass: 'Snowmass', 'crested-butte': 'Crested Butte', steamboat: 'Steamboat', 'jackson-hole': 'Jackson Hole', alta: 'Alta', 'deer-valley': 'Deer Valley', brighton: 'Brighton', 'big-sky': 'Big Sky', 'palisades-tahoe': 'Palisades', northstar: 'Northstar', heavenly: 'Heavenly', kirkwood: 'Kirkwood', mammoth: 'Mammoth', 'big-bear': 'Big Bear', 'smugglers-notch': 'Smuggs', 'mad-river-glen': 'Mad River', 'bolton-valley': 'Bolton', magic: 'Magic', 'bretton-woods': 'Bretton', 'waterville-valley': 'Waterville', 'mount-sunapee': 'Sunapee', ragged: 'Ragged', 'pleasant-mountain': 'Pleasant' };
 // label side keeps the Summit County cluster apart
-const LABEL_SIDE = { 'winter-park': 'left', eldora: 'right', copper: 'left', 'arapahoe-basin': 'right', loveland: 'top', vail: 'bottom', 'beaver-creek': 'left', 'park-city': 'left', breckenridge: 'bottom', keystone: 'bottom', aspen: 'right', 'aspen-highlands': 'bottom', buttermilk: 'top', snowmass: 'left', 'crested-butte': 'right', steamboat: 'right', 'jackson-hole': 'right', alta: 'left', 'deer-valley': 'right', brighton: 'bottom', snowbird: 'bottom', solitude: 'top', snowbasin: 'right', 'big-sky': 'right', 'palisades-tahoe': 'left', northstar: 'right', heavenly: 'right', kirkwood: 'bottom', mammoth: 'right', 'big-bear': 'right' };
+const LABEL_SIDE = { 'winter-park': 'left', eldora: 'right', copper: 'left', 'arapahoe-basin': 'right', loveland: 'top', vail: 'bottom', 'beaver-creek': 'left', 'park-city': 'left', breckenridge: 'bottom', keystone: 'bottom', aspen: 'right', 'aspen-highlands': 'bottom', buttermilk: 'top', snowmass: 'left', 'crested-butte': 'right', steamboat: 'right', 'jackson-hole': 'right', alta: 'left', 'deer-valley': 'right', brighton: 'bottom', snowbird: 'bottom', solitude: 'top', snowbasin: 'right', 'big-sky': 'right', 'palisades-tahoe': 'left', northstar: 'right', heavenly: 'right', kirkwood: 'bottom', mammoth: 'right', 'big-bear': 'right', pico: 'left', stratton: 'bottom', sugarbush: 'left', stowe: 'right', okemo: 'left', 'mount-snow': 'bottom', 'jay-peak': 'top', 'mad-river-glen': 'left', 'smugglers-notch': 'left', 'bolton-valley': 'left', bromley: 'left', loon: 'bottom', cannon: 'left', 'bretton-woods': 'top', 'waterville-valley': 'bottom', 'mount-sunapee': 'bottom', gunstock: 'bottom', ragged: 'left', 'sunday-river': 'right', sugarloaf: 'top', saddleback: 'left', 'pleasant-mountain': 'right' };
 // zoomed out the Colorado cluster is too tight to name every resort: the busier names wait until the map is zoomed in
-const LABEL_ZOOM = { copper: 7.5, 'arapahoe-basin': 7.5, loveland: 7.5, eldora: 7.5, breckenridge: 7.5, keystone: 7.5, brighton: 7.5, 'beaver-creek': 7.5, 'park-city': 7.5, 'aspen-highlands': 7.5, buttermilk: 7.5, snowmass: 7.5, snowbird: 7.5, solitude: 7.5, 'winter-park': 6.8, 'palisades-tahoe': 7.5, northstar: 7.5, heavenly: 7.5, kirkwood: 7.5 };
+const LABEL_ZOOM = { copper: 7.5, 'arapahoe-basin': 7.5, loveland: 7.5, eldora: 7.5, breckenridge: 7.5, keystone: 7.5, brighton: 7.5, 'beaver-creek': 7.5, 'park-city': 7.5, 'aspen-highlands': 7.5, buttermilk: 7.5, snowmass: 7.5, snowbird: 7.5, solitude: 7.5, 'winter-park': 6.8, 'palisades-tahoe': 7.5, northstar: 7.5, heavenly: 7.5, kirkwood: 7.5,
+  // New England packs 28 areas into a few degrees: the best known are named first, the rest as the map is zoomed in
+  killington: 6, sugarloaf: 6, stowe: 7, 'sunday-river': 7, loon: 7, 'mount-snow': 7, 'jay-peak': 7.5, stratton: 7.5, sugarbush: 7.5, okemo: 7.5, 'bretton-woods': 7.5, saddleback: 7.5,
+  pico: 9, 'mad-river-glen': 8.5, 'smugglers-notch': 8.5, 'bolton-valley': 8.5, burke: 8, bromley: 8.5, magic: 9, cannon: 8, 'waterville-valley': 8, wildcat: 8, attitash: 8.5, 'mount-sunapee': 8, cranmore: 8.5, gunstock: 8, ragged: 8.5, 'pleasant-mountain': 8 };
 const OFFSET = { right: [4, 0], left: [-4, 0], top: [0, -4], bottom: [0, 4] };
 // All resorts: frame every resort and forecast point (the field around them is part of the picture). A chosen few: frame just those.
 const pointsBounds = () => { if (!scopeIsAll()) return scopeBounds(0.25, 0.3); const all = [...META.resorts, ...META.points]; return L.latLngBounds(all.map((p) => [p.lat, p.lon])).pad(0.12); };
@@ -84,7 +87,7 @@ const stepText = (st) => `${wdMd(st.date)} ${st.half ? 'PM' : 'AM'}`;
 
 function stopAnim() { clearTimeout(ANIM.timer); ANIM.timer = null; }
 
-// frs: one /api/frames answer per map grid the chosen resorts lie on (Rockies, California). Each is drawn as its own image on the one map.
+// frs: one /api/frames answer per map grid the chosen resorts lie on (Rockies, California, New England). Each is drawn as its own image on the one map.
 function drawMap(host, frs) {
   const fr = frs[0], edges = bandsFor(), n = fr.steps.length;
   const layers = frs.map((f) => ({ fr: f, g: f.grid, packed: unpackFrames(f), bounds: L.latLngBounds([f.grid.lat_min, f.grid.lon_min], [f.grid.lat_max, f.grid.lon_max]), urls: new Map(), vals: new Map() }));
@@ -97,7 +100,7 @@ function drawMap(host, frs) {
   if (ANIM.j < 0 || ANIM.j >= n) { ANIM.j = n - 1; ANIM.playing = false; }
 
   if (omap) { try { omap.remove(); } catch { /* already detached */ } omap = null; }
-  omap = L.map(host, { zoomSnap: 0.25, minZoom: layers.length > 1 ? 4 : 5, maxZoom: 12, maxBounds: bounds.pad(0.4), attributionControl: true, zoomControl: false });
+  omap = L.map(host, { zoomSnap: 0.25, minZoom: bounds.getEast() - bounds.getWest() > 30 ? 3 : layers.length > 1 ? 4 : 5, maxZoom: 12, maxBounds: bounds.pad(0.4), attributionControl: true, zoomControl: false });
   L.control.zoom({ position: 'topright' }).addTo(omap);
   baseTiles(omap, { relief: true, maxNativeZoom: 10, maxZoom: 12 });
   stateBorders(omap);
@@ -277,10 +280,10 @@ start({
     const [outlook, dg, ...got] = await Promise.all([api('/api/outlook', p), terrainDigest(), ...areas.map((region) => api('/api/frames', { ...p, metric: S.metric, region }).catch((e) => { if (/HTTP 404/.test(e.message)) return null; throw e; }))]);
     const frames = got.filter(Boolean);
     if (stale(my)) return;
-    setTitle('Overview', null, 'Rope Drop Report: ski snow forecast and open terrain for Rockies resorts');
+    setTitle('Overview', null, 'Rope Drop Report: ski snow forecast and open terrain for Rockies and New England resorts');
     const body = clear($('#body'));
     body.append(...[heroEl(outlook), drawTerrain(dg)].filter(Boolean));
-    const mapHost = h('div', { class: 'map', id: 'map', role: 'img', 'aria-label': 'Animated map of accumulated forecast snowfall around the Rockies resorts' });
+    const mapHost = h('div', { class: 'map', id: 'map', role: 'img', 'aria-label': 'Animated map of accumulated forecast snowfall around the resorts' });
     const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Map metric' }, ...[['median', 'Median'], ['mean', 'Mean'], ['p_total_ge', `Chance of ${S.TT}${IN}+`]].map(([v, t]) =>
       h('button', { type: 'button', 'aria-pressed': String(S.metric === v), onclick: () => { S.metric = v; changed(); } }, t)));
     const mapPanel = h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Forecast snowfall map'), seg), mapHost);

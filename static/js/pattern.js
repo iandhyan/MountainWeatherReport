@@ -551,12 +551,15 @@ start({
       h('div', { class: 'anim' }, ui.btn, ui.speed, ui.slider, ui.extent), presets, ui.legend);
     const co1 = chartCO(pt, PT.events), co2 = chartSnow(pt, PT.events);
     ui.cursor = () => { co1.sync(); co2.sync(); };
+    // the low tracks and their dates are about the Rockies: say so to a visitor who follows New England only
+    const eastOnly = scopedResorts().length && scopedResorts().every((r) => r.lon > -90);
     const side = h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', {}, scopeIsAll() ? 'Colorado point forecast' : `${scopeText()}: point forecast`), h('span', { class: 'small' }, `${pt.lat.toFixed(1)}°N ${Math.abs(pt.lon).toFixed(1)}°W`)),
       h('h3', { class: 'sub-h first' }, 'Trough and ridge timing'), eventChips(PT.events),
       h('h3', { class: 'sub-h' }, '500 mb height'), h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'key-line', style: 'border-color:var(--amt)' }), 'Ensemble mean'), h('span', {}, h('i', { class: 'key-line dash', style: 'border-color:var(--muted)' }), 'Climatological normal'), h('span', {}, h('i', { class: 'key-wash', style: 'background:var(--amt)' }), '±1 member spread')), co1.el,
       h('h3', { class: 'sub-h' }, 'Modeled snowfall'), co2.el,
       h('div', { class: 'small foot-note' }, `NOAA GEFS ensemble mean, ${meta.members} members. Cycle ${fmtRun(meta.init_utc)}.`));
-    clear(body).append(h('div', { class: 'grid-hero pat-grid' }, mapPanel, side));
+    clear(body).append(...[eastOnly ? h('p', { class: 'small muted' }, 'This page is drawn for the Rockies: track labels say when a low reaches them. The map covers New England too (choose Wide).') : null,
+      h('div', { class: 'grid-hero pat-grid' }, mapPanel, side)].filter(Boolean));
     buildMap(mapHost);
     await setView(PT.view);
     $('#pat-presets button').setAttribute('aria-pressed', 'true');

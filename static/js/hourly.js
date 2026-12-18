@@ -3,14 +3,14 @@
    3 hour blocks because that is the resolution the models report precipitation at. Four panels share one time axis. */
 
 const HOURLY_TYPES = [['snow', 'Snow', 'var(--cool)'], ['mix', 'Mix', 'var(--mix)'], ['rain', 'Rain', 'var(--warm)']];
-const hourOf = (t) => +new Date(t * 1000).toLocaleString('en-US', { timeZone: TZ, hour: 'numeric', hour12: false }) % 24;
-const clockLabel = (t) => new Date(t * 1000).toLocaleString('en-US', { timeZone: TZ, hour: 'numeric' }).replace(' AM', 'a').replace(' PM', 'p');
+const hourOf = (t) => +new Date(t * 1000).toLocaleString('en-US', { timeZone: CLOCK_TZ, hour: 'numeric', hour12: false }) % 24;
+const clockLabel = (t) => new Date(t * 1000).toLocaleString('en-US', { timeZone: CLOCK_TZ, hour: 'numeric' }).replace(' AM', 'a').replace(' PM', 'p');
 
 function drawHourly(host, d) {
   const n = d.n, H = d.hours, W = Math.max(300, host.clientWidth), mr = 12, iw = W - ML - mr, bw = iw / n;
   const x = (i) => ML + i * bw;
   const PANEL = [{ k: 'temp', title: 'Temperature (°F)', h: 150 }, { k: 'chance', title: 'Chance of precipitation', h: 84 },
-    { k: 'amt', title: 'Snowfall per 3 hours', h: 100 }, { k: 'cum', title: 'Accumulated snowfall since 00:00 today', h: 110 }];
+    { k: 'amt', title: 'Snowfall per 3 hours', h: 100 }, { k: 'cum', title: `Accumulated snowfall since ${CLOCK_TZ === TZ ? '00:00 today' : `${clockLabel(d.start)} ${TZ_NAME[CLOCK_TZ]}`}`, h: 110 }];
   let y0 = 34;
   for (const p of PANEL) { p.top = y0 + 16; p.bot = p.top + p.h; y0 = p.bot + 16; }
   const total = y0 + 18, svg = s('svg', { viewBox: `0 0 ${W} ${total}`, role: 'img', 'aria-label': 'Hourly forecast for today and the next four days' });
@@ -20,12 +20,14 @@ function drawHourly(host, d) {
   const nowX = d.now_index == null ? null : Math.max(0, Math.min(n, (Date.now() / 1000 - d.start) / 3600));
   if (nowX) for (const p of PANEL) svg.append(s('rect', { x: x(0), y: p.top, width: x(nowX) - x(0), height: p.h, fill: 'var(--ink)', opacity: 0.05 }));
   const edges = [0, ...H.t.map((t, i) => (i > 0 && hourOf(t) === 0 ? i : null)).filter((i) => i != null), n];
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: CLOCK_TZ });
   edges.forEach((i, k) => {
     if (i > 0 && i < n) svg.append(s('line', { x1: x(i), x2: x(i), y1: top - 14, y2: bottom, class: 'grid' }));
-    if (k < edges.length - 1) {
-      const t = H.t[edges[k]], wd = new Date(t * 1000).toLocaleDateString('en-US', { timeZone: TZ, weekday: 'short' }), md = new Date(t * 1000).toLocaleDateString('en-US', { timeZone: TZ, month: 'short', day: 'numeric' });
+    // west of the forecast's own clock the window opens with an hour of yesterday: too narrow to name
+    if (k < edges.length - 1 && x(edges[k + 1]) - x(i) >= 30) {
+      const t = H.t[edges[k]], wd = new Date(t * 1000).toLocaleDateString('en-US', { timeZone: CLOCK_TZ, weekday: 'short' }), md = new Date(t * 1000).toLocaleDateString('en-US', { timeZone: CLOCK_TZ, month: 'short', day: 'numeric' });
       const wide = (x(edges[k + 1]) - x(i)) > 90;
-      svg.append(s('text', { x: (x(i) + x(edges[k + 1])) / 2, y: top - 4, 'text-anchor': 'middle', class: 'strong', style: 'font-weight:600' }, (k === 0 && todayIso() === new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: TZ }) ? 'Today' : wd) + (wide ? ` ${md}` : '')));
+      svg.append(s('text', { x: (x(i) + x(edges[k + 1])) / 2, y: top - 4, 'text-anchor': 'middle', class: 'strong', style: 'font-weight:600' }, (today === new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: CLOCK_TZ }) ? 'Today' : wd) + (wide ? ` ${md}` : '')));
     }
   });
   for (const p of PANEL) svg.append(s('text', { x: ML + 2, y: p.top + 11, class: 'ink2', style: 'font-size:11px' }, p.title));
@@ -97,7 +99,7 @@ function drawHourly(host, d) {
       ['  Liquid, median', `${(b.liquid.p50 || 0).toFixed(2)}${IN}`, 'var(--ink-2)']);
     if (b.hrrr_snow_in != null) rows.push(['  HRRR', `${b.hrrr_snow_in.toFixed(2)}${IN}`, 'var(--ink)']);
     rows.push(['Accumulated', `${inch(C.p50[i])} (${f1(C.p10[i])} to ${inch(C.p90[i])})`, 'var(--amt)']);
-    showTip(e.clientX, e.clientY, new Date(H.t[i] * 1000).toLocaleString('en-US', { timeZone: TZ, weekday: 'short', hour: 'numeric' }) + past, rows);
+    showTip(e.clientX, e.clientY, new Date(H.t[i] * 1000).toLocaleString('en-US', { timeZone: CLOCK_TZ, weekday: 'short', hour: 'numeric' }) + past, rows);
   });
   hit.addEventListener('pointerleave', () => { cross.setAttribute('opacity', 0); hideTip(); });
   svg.append(hit);

@@ -205,6 +205,8 @@ start({
     const [data, rep, dg] = await Promise.all([api('/api/resort/' + RID, P()), snowReport(), terrainDigest()]);
     if (stale(my)) return;
     const o = data.summary, r = data.resort, ch = data.change;
+    CLOCK_TZ = r.tz || TZ;                   // times on this page are the resort's own
+    updateChip();
     const tids = await terrainIds();
     if (stale(my)) return;
     const groups = tids.has(RID) ? [...GROUPS, CONDITIONS] : GROUPS;

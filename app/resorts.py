@@ -7,6 +7,8 @@ The first three entries are carried over unchanged from basefile.py.
 """
 
 M_TO_FT = 3.28084
+STATE_AREA = {"CA": ("california", "America/Los_Angeles"), "VT": ("northeast", "America/New_York"),     # every other state: rockies, Mountain time
+              "NH": ("northeast", "America/New_York"), "ME": ("northeast", "America/New_York")}
 
 RESORTS = [
     {"id": "winter-park", "name": "Winter Park", "lat": 39.870, "lon": -105.782, "elev_m": 3261},
@@ -42,10 +44,40 @@ RESORTS = [
     {"id": "kirkwood", "name": "Kirkwood", "lat": 38.685, "lon": -120.065, "elev_m": 2680, "state": "CA"},
     {"id": "mammoth", "name": "Mammoth Mountain", "lat": 37.631, "lon": -119.033, "elev_m": 3000, "state": "CA"},
     {"id": "big-bear", "name": "Big Bear", "lat": 34.236, "lon": -116.875, "elev_m": 2316, "state": "CA"},
+    # New England: Vermont, New Hampshire, Maine. Same caveat: coordinates, mid-mountain elevations and heights are approximate, from memory.
+    {"id": "killington", "name": "Killington", "lat": 43.620, "lon": -72.800, "elev_m": 823, "state": "VT"},
+    {"id": "pico", "name": "Pico", "lat": 43.662, "lon": -72.843, "elev_m": 900, "state": "VT"},
+    {"id": "stratton", "name": "Stratton", "lat": 43.114, "lon": -72.907, "elev_m": 875, "state": "VT"},
+    {"id": "sugarbush", "name": "Sugarbush", "lat": 44.136, "lon": -72.894, "elev_m": 850, "state": "VT"},
+    {"id": "stowe", "name": "Stowe", "lat": 44.530, "lon": -72.782, "elev_m": 790, "state": "VT"},
+    {"id": "okemo", "name": "Okemo", "lat": 43.402, "lon": -72.717, "elev_m": 685, "state": "VT"},
+    {"id": "mount-snow", "name": "Mount Snow", "lat": 42.960, "lon": -72.920, "elev_m": 840, "state": "VT"},
+    {"id": "jay-peak", "name": "Jay Peak", "lat": 44.927, "lon": -72.505, "elev_m": 880, "state": "VT"},
+    {"id": "mad-river-glen", "name": "Mad River Glen", "lat": 44.202, "lon": -72.917, "elev_m": 800, "state": "VT"},
+    {"id": "smugglers-notch", "name": "Smugglers' Notch", "lat": 44.573, "lon": -72.775, "elev_m": 710, "state": "VT"},
+    {"id": "bolton-valley", "name": "Bolton Valley", "lat": 44.421, "lon": -72.850, "elev_m": 740, "state": "VT"},
+    {"id": "burke", "name": "Burke", "lat": 44.571, "lon": -71.892, "elev_m": 680, "state": "VT"},
+    {"id": "bromley", "name": "Bromley", "lat": 43.227, "lon": -72.938, "elev_m": 800, "state": "VT"},
+    {"id": "magic", "name": "Magic Mountain", "lat": 43.201, "lon": -72.773, "elev_m": 640, "state": "VT"},
+    {"id": "loon", "name": "Loon", "lat": 44.056, "lon": -71.630, "elev_m": 610, "state": "NH"},
+    {"id": "cannon", "name": "Cannon", "lat": 44.156, "lon": -71.699, "elev_m": 910, "state": "NH"},
+    {"id": "bretton-woods", "name": "Bretton Woods", "lat": 44.258, "lon": -71.465, "elev_m": 715, "state": "NH"},
+    {"id": "waterville-valley", "name": "Waterville Valley", "lat": 43.965, "lon": -71.527, "elev_m": 915, "state": "NH"},
+    {"id": "wildcat", "name": "Wildcat", "lat": 44.259, "lon": -71.239, "elev_m": 915, "state": "NH"},
+    {"id": "attitash", "name": "Attitash", "lat": 44.083, "lon": -71.229, "elev_m": 450, "state": "NH"},
+    {"id": "mount-sunapee", "name": "Mount Sunapee", "lat": 43.331, "lon": -72.080, "elev_m": 605, "state": "NH"},
+    {"id": "cranmore", "name": "Cranmore", "lat": 44.056, "lon": -71.110, "elev_m": 340, "state": "NH"},
+    {"id": "gunstock", "name": "Gunstock", "lat": 43.543, "lon": -71.365, "elev_m": 480, "state": "NH"},
+    {"id": "ragged", "name": "Ragged Mountain", "lat": 43.471, "lon": -71.842, "elev_m": 495, "state": "NH"},
+    {"id": "sunday-river", "name": "Sunday River", "lat": 44.473, "lon": -70.857, "elev_m": 600, "state": "ME"},
+    {"id": "sugarloaf", "name": "Sugarloaf", "lat": 45.031, "lon": -70.313, "elev_m": 860, "state": "ME"},
+    {"id": "saddleback", "name": "Saddleback", "lat": 44.937, "lon": -70.503, "elev_m": 1000, "state": "ME"},
+    {"id": "pleasant-mountain", "name": "Pleasant Mountain", "lat": 44.058, "lon": -70.825, "elev_m": 380, "state": "ME"},
 ]
 for _r in RESORTS:
     _r.setdefault("state", "CO")
-    _r["region"] = "california" if _r["state"] == "CA" else "rockies"     # which map grid the resort is drawn on (app/geo.py)
+    # region: which map grid the resort is drawn on (app/geo.py). tz: the clock the resort page shows times on and its snow report's days.
+    _r["region"], _r["tz"] = STATE_AREA.get(_r["state"], ("rockies", "America/Denver"))
 
 # Extra forecast points: NOT resorts. Each sits in a 0.25 degree model cell that no resort occupies,
 # so it contributes data the resorts do not. All are evaluated at one mid-mountain elevation so
@@ -67,6 +99,11 @@ BASE_SUMMIT_FT = {
     "jackson-hole": (6311, 10450), "alta": (8530, 10550), "deer-valley": (6570, 9570), "brighton": (8755, 10500), "snowbird": (7760, 11000), "solitude": (7988, 10488), "snowbasin": (6400, 9350), "big-sky": (7500, 11166),
     "palisades-tahoe": (6200, 9050), "northstar": (6330, 8610), "heavenly": (6540, 10067), "kirkwood": (7800, 9800),
     "mammoth": (8900, 11053), "big-bear": (6900, 8805),
+    "killington": (1165, 4241), "pico": (1967, 3967), "stratton": (1872, 3875), "sugarbush": (1483, 4083), "stowe": (1559, 3625), "okemo": (1144, 3344),
+    "mount-snow": (1900, 3600), "jay-peak": (1815, 3968), "mad-river-glen": (1600, 3637), "smugglers-notch": (1030, 3640), "bolton-valley": (1701, 3150), "burke": (1210, 3267),
+    "bromley": (1950, 3284), "magic": (1350, 2850), "loon": (950, 3050), "cannon": (1900, 4080), "bretton-woods": (1600, 3100), "waterville-valley": (1984, 4004),
+    "wildcat": (1950, 4062), "attitash": (600, 2350), "mount-sunapee": (1233, 2743), "cranmore": (500, 1700), "gunstock": (900, 2244), "ragged": (1000, 2250),
+    "sunday-river": (800, 3140), "sugarloaf": (1417, 4237), "saddleback": (2460, 4120), "pleasant-mountain": (600, 1900),
 }
 for _r in RESORTS:
     _b, _t = BASE_SUMMIT_FT[_r["id"]]
@@ -88,6 +125,17 @@ for _name, _lat, _lon in GRID:
 
 for _r in POINTS:
     _r["region"] = "rockies"
+
+# The same for New England, at a New England elevation: at POINT_ELEV_M (3300 m) every storm there would read as snow.
+NORTHEAST_POINT_ELEV_M = 700
+for _name, _lat, _lon in [
+    ("Southern Green Mountains", 42.75, -73.0), ("Brandon Gap", 43.75, -73.0), ("Northfield Range", 44.0, -72.75),
+    ("Cold Hollow", 44.75, -72.75), ("Northeast Kingdom", 44.75, -72.0), ("Squam Range", 43.75, -71.5),
+    ("Pilot Range", 44.5, -71.25), ("Dixville Notch", 44.75, -71.25), ("Tumbledown", 44.75, -70.5),
+    ("Chain of Ponds", 45.25, -70.5), ("Carrabassett", 44.75, -70.25),
+]:
+    POINTS.append({"id": f"pt-g{round(_lat * 100)}{round(-_lon * 100)}", "name": _name, "lat": _lat, "lon": _lon,
+                   "elev_m": NORTHEAST_POINT_ELEV_M, "region": "northeast"})
 for _r in RESORTS + POINTS:
     _r["elev_ft"] = round(_r["elev_m"] * M_TO_FT / 10) * 10
 for _r in RESORTS:
@@ -97,15 +145,17 @@ for _r in RESORTS:
 for _r in POINTS:
     _r["kind"] = "point"
 
-# States that have at least one resort, in the order the picker lists them (most resorts first, then A-Z).
-STATE_NAMES = {"CO": "Colorado", "UT": "Utah", "WY": "Wyoming", "MT": "Montana", "ID": "Idaho", "NM": "New Mexico", "CA": "California"}
-STATES = sorted({r["state"] for r in RESORTS}, key=lambda s: (-sum(1 for r in RESORTS if r["state"] == s), s))
+# States that have at least one resort, in the order the picker lists them: the West, then New England; within each, most resorts first, then A-Z.
+STATE_NAMES = {"CO": "Colorado", "UT": "Utah", "WY": "Wyoming", "MT": "Montana", "ID": "Idaho", "NM": "New Mexico", "CA": "California",
+               "VT": "Vermont", "NH": "New Hampshire", "ME": "Maine"}
+EAST_STATES = {s for s, (area, _) in STATE_AREA.items() if area == "northeast"}
+STATES = sorted({r["state"] for r in RESORTS}, key=lambda s: (s in EAST_STATES, -sum(1 for r in RESORTS if r["state"] == s), s))
 
 
 
 def picker_payload() -> dict:
     """What the resort picker needs (GET /api/resorts): the states that have resorts, and each resort's place and elevation."""
-    return {"states": [{"id": s, "name": STATE_NAMES.get(s, s)} for s in STATES],
+    return {"states": [{"id": s, "name": STATE_NAMES.get(s, s), "east": s in EAST_STATES} for s in STATES],
             "resorts": [{k: r[k] for k in ("id", "name", "state", "lat", "lon", "elev_ft")} for r in RESORTS]}
 
 

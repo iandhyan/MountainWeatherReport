@@ -100,8 +100,8 @@ function drawScenarios(host, data) {
       svg.append(s('line', { x1: x(t), x2: x(t), y1: top, y2: bot, class: 'grid' }));
       if (i % stride === 0) {
         const d = new Date(t * 1000);
-        svg.append(s('text', { x: x(t), y: bot + 14, 'text-anchor': 'middle', style: 'font-size:11px' }, d.toLocaleDateString('en-US', { timeZone: TZ, weekday: 'short' }).slice(0, 2)));
-        svg.append(s('text', { x: x(t), y: bot + 27, 'text-anchor': 'middle', class: 'ink2', style: 'font-size:11px' }, d.toLocaleDateString('en-US', { timeZone: TZ, month: 'short', day: 'numeric' })));
+        svg.append(s('text', { x: x(t), y: bot + 14, 'text-anchor': 'middle', style: 'font-size:11px' }, d.toLocaleDateString('en-US', { timeZone: CLOCK_TZ, weekday: 'short' }).slice(0, 2)));
+        svg.append(s('text', { x: x(t), y: bot + 27, 'text-anchor': 'middle', class: 'ink2', style: 'font-size:11px' }, d.toLocaleDateString('en-US', { timeZone: CLOCK_TZ, month: 'short', day: 'numeric' })));
       }
     });
     const now = Date.now() / 1000;
@@ -171,7 +171,7 @@ function drawScenarios(host, data) {
       if (tt == null) { cross.setAttribute('opacity', 0); hideTip(); focus(null); return; }
       focus(near);
       cross.setAttribute('x1', x(tt)); cross.setAttribute('x2', x(tt)); cross.setAttribute('opacity', 1);
-      showTip(e.clientX, e.clientY, (cumMode ? 'Total through ' : 'Snow in the 6 hours to ') + new Date(tt * 1000).toLocaleString('en-US', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric' }), rows);
+      showTip(e.clientX, e.clientY, (cumMode ? 'Total through ' : 'Snow in the 6 hours to ') + new Date(tt * 1000).toLocaleString('en-US', { timeZone: CLOCK_TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric' }), rows);
     });
     hit.addEventListener('pointerleave', () => { cross.setAttribute('opacity', 0); hideTip(); focus(null); });
     svg.append(hit);

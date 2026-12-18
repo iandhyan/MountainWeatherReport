@@ -120,8 +120,8 @@ function scopeText() {
   return rs.length <= 2 ? rs.map((r) => r.name).join(', ') : `${rs.length} resorts`;
 }
 // Map bounds around the chosen resorts. A single resort (or a tight cluster) never zooms closer than minHalf degrees from the centre.
-function scopeBounds(pad = 0.12, minHalf = 0.3) {
-  const rs = scopedResorts(), lats = rs.map((r) => r.lat), lons = rs.map((r) => r.lon);
+function scopeBounds(pad = 0.12, minHalf = 0.3, rs = scopedResorts()) {
+  const lats = rs.map((r) => r.lat), lons = rs.map((r) => r.lon);
   let [la0, la1, lo0, lo1] = [Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)];
   const dLa = (la1 - la0) * pad, dLo = (lo1 - lo0) * pad;
   [la0, la1, lo0, lo1] = [la0 - dLa, la1 + dLa, lo0 - dLo, lo1 + dLo];
@@ -136,6 +136,10 @@ function scopePicker(opts) {
   const pending = new Set(S.resorts === 'all' ? R.map((r) => r.id) : Array.isArray(S.resorts) ? S.resorts : []);
   const groups = ROSTER.states.map((st) => ({ ...st, list: R.filter((r) => r.state === st.id).sort((a, b) => a.name.localeCompare(b.name)) })).filter((g) => g.list.length);
   const boxes = new Map(), stateBoxes = new Map(), counts = new Map(), details = [];
+  // one button for each side of the country, for a visitor who skis one of them
+  const eastern = new Set(ROSTER.states.filter((st) => st.east).map((st) => st.id));
+  const sides = [['All West', R.filter((r) => !eastern.has(r.state))], ['All East', R.filter((r) => eastern.has(r.state))]].filter(([, list]) => list.length);
+  const sideBtns = sides.map(([label, list]) => h('button', { type: 'button', class: 'btn', onclick: () => { pending.clear(); list.forEach((r) => pending.add(r.id)); sync(); } }, label));
 
   const allBtn = h('button', { type: 'button', class: 'btn', onclick: () => { if (pending.size === total) pending.clear(); else R.forEach((r) => pending.add(r.id)); sync(); } }, 'All resorts');
   const chips = h('div', { class: 'pick-chips', role: 'group', 'aria-label': 'Selected resorts' });
@@ -170,6 +174,7 @@ function scopePicker(opts) {
       counts.get(g.id).className = 'ct' + (n ? ' on' : '');
     }
     allBtn.setAttribute('aria-pressed', String(pending.size === total));
+    sides.forEach(([, list], i) => sideBtns[i].setAttribute('aria-pressed', String(pending.size === list.length && list.every((r) => pending.has(r.id)))));
     clear(chips);
     if (!pending.size) chips.append(h('span', { class: 'small muted' }, 'No resorts chosen yet'));
     else if (pending.size === total) chips.append(h('span', { class: 'pick-chip' }, `All ${total} resorts`));
@@ -184,7 +189,7 @@ function scopePicker(opts) {
     opts.onLoad();
   }
   const root = h('div', { class: 'picker' },
-    h('div', { class: 'pick-row' }, allBtn, h('span', { class: 'pick-or' }, 'or by state'), h('div', { class: 'dds' }, ...dd)),
+    h('div', { class: 'pick-row' }, allBtn, ...sideBtns, h('span', { class: 'pick-or' }, 'or by state'), h('div', { class: 'dds' }, ...dd)),
     chips,
     h('div', { class: 'pick-foot' }, note, h('span', { class: 'sp' }), clearBtn, opts.onCancel ? h('button', { type: 'button', class: 'btn', onclick: opts.onCancel }, 'Cancel') : null, loadBtn));
   // a click in the picker outside an open dropdown closes it; so does Escape (which then does not also close the dialog)
@@ -248,14 +253,16 @@ const pct = (v) => (v == null ? '–' : Math.round(v * 100) + '%');
 const dt = (iso) => new Date(iso + 'T12:00:00');
 const wdShort = (iso) => dt(iso).toLocaleDateString('en-US', { weekday: 'short' });
 const mdShort = (iso) => dt(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-const TZ = 'America/Denver';
+const TZ = 'America/Denver';          // forecast days are cut on this clock
+let CLOCK_TZ = TZ;                    // clock times are shown on this one: a resort page uses the resort's own zone
+const TZ_NAME = { 'America/Denver': 'Mountain', 'America/Los_Angeles': 'Pacific', 'America/New_York': 'Eastern' };
 const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: TZ });
 const isToday = (iso) => iso === todayIso();
 const wdMd = (iso) => `${isToday(iso) ? 'Today' : wdShort(iso)} ${mdShort(iso)}`;
 const todayNote = () => (isToday(META.dates[0]) ? h('p', { class: 'small muted', style: 'margin-top:8px' }, 'Today is the full calendar day, including hours already past (model values).') : '');
-const fmtRun = (unix) => new Date(unix * 1000).toLocaleString('en-US', { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric' });
-const fmtClock = (unix) => new Date(unix * 1000).toLocaleString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
-const fmtDay = (unix) => new Date(unix * 1000).toLocaleString('en-US', { timeZone: TZ, weekday: 'short', hour: 'numeric' });
+const fmtRun = (unix) => new Date(unix * 1000).toLocaleString('en-US', { timeZone: CLOCK_TZ, month: 'short', day: 'numeric', hour: 'numeric' });
+const fmtClock = (unix) => new Date(unix * 1000).toLocaleString('en-US', { timeZone: CLOCK_TZ, hour: 'numeric', minute: '2-digit' });
+const fmtDay = (unix) => new Date(unix * 1000).toLocaleString('en-US', { timeZone: CLOCK_TZ, weekday: 'short', hour: 'numeric' });
 const ago = (sec) => (sec < 90 ? 'just now' : sec < 5400 ? `${Math.round(sec / 60)} min ago` : sec < 172800 ? `${Math.round(sec / 3600)} h ago` : `${Math.round(sec / 86400)} days ago`);
 const resortName = (id) => (META.resorts.find((r) => r.id === id) || {}).name || id;
 const metricFmt = (m, v) => (m === 'p_total_ge' || m === 'p_any_ge' ? pct(v) : inch(v));
@@ -278,7 +285,7 @@ function rampRgb(t) { const st = rampStops(), x = Math.max(0, Math.min(1, t)) * 
 const rampCss = (t) => `rgb(${rampRgb(t).map(Math.round).join(',')})`;
 const rampGradient = () => `linear-gradient(90deg,${[0, 1, 2, 3, 4, 5, 6].map((i) => rampCss(i / 6)).join(',')})`;
 
-const STATE_NAME = { CO: 'Colorado', UT: 'Utah', WY: 'Wyoming', MT: 'Montana', CA: 'California' };      // in the order the lists show them
+const STATE_NAME = { CO: 'Colorado', UT: 'Utah', WY: 'Wyoming', MT: 'Montana', CA: 'California', VT: 'Vermont', NH: 'New Hampshire', ME: 'Maine' };      // in the order the lists show them
 
 // ---------- base map shared by every map page ----------
 // A quiet light gray base (no roads, trails or contours) with a faint hillshade so ranges still read, and state lines drawn over the data.
@@ -576,7 +583,7 @@ function updateChip() {
   c.dataset.level = age.level;
   const fr = $('#foot-run');                  // the bar's chip is hidden on a phone, so the footer says it too
   if (fr) { clear(fr).append('Newest model run: ', h('span', { class: 'foot-run', 'data-level': age.level }, `${fmtRun(latest)}${age.label ? ` (${age.label})` : ''}`)); }
-  c.title = ['Forecast model run times (Mountain time)', ...runs.map((r) => `${r.short}  ${fmtRun(r.init_utc)}`),
+  c.title = [`Forecast model run times (${TZ_NAME[CLOCK_TZ]} time)`, ...runs.map((r) => `${r.short}  ${fmtRun(r.init_utc)}`),
     ...(age.level !== 'ok' ? ['', 'Newer runs are normally stored within a few hours of posting. This one is overdue: the data job may have missed a pass.'] : [])].join('\n');
 }
 

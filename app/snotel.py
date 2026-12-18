@@ -23,6 +23,7 @@ ELEMENTS = "WTEQ,SNWD,PREC,TMAX,TMIN"
 MAX_KM = 40.0                       # a station farther than this is not used for a resort
 POLL_S = 6 * 3600
 TZ = "America/Denver"
+SNOTEL_STATES = {"AK", "AZ", "CA", "CO", "ID", "MT", "NM", "NV", "OR", "SD", "UT", "WA", "WY"}     # the states NRCS runs SNOTEL in
 
 
 def local_today(now: datetime | None = None) -> date:
@@ -110,10 +111,11 @@ class Snotel:
     def ensure_stations(self) -> dict[str, dict]:
         got = self.assignment()
         tried = set(self.archive.kv_get("snotel_tried") or [])
-        todo = [r for r in RESORTS if r["id"] not in got and r["id"] not in tried]      # resorts added since the last assignment
+        gauged = [r for r in RESORTS if r.get("state", "CO") in SNOTEL_STATES]      # there are no SNOTEL gauges in New England
+        todo = [r for r in gauged if r["id"] not in got and r["id"] not in tried]      # resorts added since the last assignment
         if got and not todo:
             return got
-        todo = todo or RESORTS
+        todo = todo or gauged
         last = None
         for base in BASES:
             try:

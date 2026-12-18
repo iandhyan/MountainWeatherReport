@@ -5,7 +5,7 @@ import pytest
 from app import geo
 from app.archive import Archive
 from app.fetch import Client
-from app.resorts import BY_ID, RESORTS
+from app.resorts import BY_ID, NORTHEAST_POINT_ELEV_M, POINT_ELEV_M, POINTS, RESORTS
 from app.snotel import Snotel
 
 
@@ -13,7 +13,8 @@ def test_every_resort_has_a_state_and_a_sensible_elevation_range():
     ids = {r["id"] for r in RESORTS}
     assert {"jackson-hole", "alta", "deer-valley", "brighton", "big-sky"} <= ids
     assert {"palisades-tahoe", "northstar", "heavenly", "kirkwood", "mammoth", "big-bear"} <= ids
-    assert {r["state"] for r in RESORTS} == {"CO", "UT", "WY", "MT", "CA"}
+    assert {"killington", "stowe", "sugarbush", "loon", "wildcat", "sunday-river", "sugarloaf"} <= ids
+    assert {r["state"] for r in RESORTS} == {"CO", "UT", "WY", "MT", "CA", "VT", "NH", "ME"}
     for r in RESORTS:
         assert r["base_m"] < r["elev_m"] < r["top_m"], r["id"]
 
@@ -56,6 +57,7 @@ def test_resorts_added_later_get_a_station_without_touching_the_ones_already_ass
     a = Archive(tmp_path / "a.db")
     a.kv_set("snotel_assign", {"vail": {"triplet": "842:CO:SNTL", "name": "Vail Mountain", "lat": 39.62, "lon": -106.38, "elev_ft": 10300.0, "km": 3.0}})
     a.kv_set("snotel_tried", [r["id"] for r in RESORTS if r["state"] in ("CO", "CA")])     # Colorado and California were handled earlier (California: see the test below)
+    # (New England is not in the list, and is never asked about: see the last test)
     c = FakeStations()
     got = Snotel(a, c).ensure_stations()
     assert got["vail"]["km"] == 3.0                                    # unchanged
@@ -96,8 +98,9 @@ def test_forecast_requests_wait_for_the_next_minute_when_the_allowance_is_nearly
 # ---------- California: its own map grid ----------
 def test_every_resort_is_on_exactly_one_grid_and_california_is_not_on_the_rockies_one():
     assert set(geo.REGIONS) == set(geo.GRID) == {r["region"] for r in RESORTS}
+    area = {"CA": ("california", "America/Los_Angeles"), **{s: ("northeast", "America/New_York") for s in ("VT", "NH", "ME")}}
     for r in RESORTS:
-        assert r["region"] == ("california" if r["state"] == "CA" else "rockies")
+        assert (r["region"], r["tz"]) == area.get(r["state"], ("rockies", "America/Denver")), r["id"]
     b = geo.BOUNDS
     assert not any(b["lon_min"] < r["lon"] < b["lon_max"] for r in RESORTS if r["state"] == "CA")      # one Rockies grid could not hold them
 
@@ -132,7 +135,27 @@ def test_the_rockies_grid_is_unchanged_by_the_regions():
 def test_california_resorts_look_up_snotel_stations_in_california(tmp_path):
     a = Archive(tmp_path / "a.db")
     a.kv_set("snotel_assign", {"vail": {"triplet": "842:CO:SNTL", "name": "Vail Mountain", "lat": 39.62, "lon": -106.38, "elev_ft": 10300.0, "km": 3.0}})
-    a.kv_set("snotel_tried", [r["id"] for r in RESORTS if r["state"] != "CA"])
+    a.kv_set("snotel_tried", [r["id"] for r in RESORTS if r["state"] != "CA" and r["region"] != "northeast"])
     c = FakeStations()
     got = Snotel(a, c).ensure_stations()
     assert c.calls == ["CA"] and got["mammoth"]["triplet"] == "574:CA:SNTL"                                          # only the state with resorts not yet looked at
+
+
+# ---------- New England ----------
+def test_new_england_map_points_are_read_at_a_new_england_elevation():
+    ne = [p for p in POINTS if p["region"] == "northeast"]
+    assert len(ne) >= 8 and {p["elev_m"] for p in ne} == {NORTHEAST_POINT_ELEV_M}
+    assert NORTHEAST_POINT_ELEV_M < 1000                              # the western points sit at 3300 m: every eastern storm would be snow there
+    assert {p["elev_m"] for p in POINTS if p["region"] == "rockies"} == {POINT_ELEV_M}
+    b = geo.REGIONS["northeast"]
+    for p in ne:
+        assert b["lat_min"] < p["lat"] < b["lat_max"] and b["lon_min"] < p["lon"] < b["lon_max"], p["id"]
+
+
+def test_states_with_no_snotel_gauges_are_never_asked_about(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    a.kv_set("snotel_assign", {"vail": {"triplet": "842:CO:SNTL", "name": "Vail Mountain", "lat": 39.62, "lon": -106.38, "elev_ft": 10300.0, "km": 3.0}})
+    a.kv_set("snotel_tried", [r["id"] for r in RESORTS if r["region"] != "northeast"])      # only New England is new
+    c = FakeStations()
+    got = Snotel(a, c).ensure_stations()                               # asking would return no rows and fail every pass
+    assert c.calls == [] and list(got) == ["vail"]

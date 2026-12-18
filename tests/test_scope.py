@@ -18,7 +18,9 @@ def src(name):
 def test_picker_lists_every_resort_under_a_known_state():
     p = picker_payload()
     states = {s["id"] for s in p["states"]}
-    assert {"CO", "UT", "WY", "MT", "CA"} <= states
+    assert {"CO", "UT", "WY", "MT", "CA", "VT", "NH", "ME"} <= states
+    assert [s["id"] for s in p["states"] if s["east"]] == ["VT", "NH", "ME"]
+    assert [s["east"] for s in p["states"]] == sorted(s["east"] for s in p["states"])      # the West first, then New England
     assert len(p["resorts"]) == len(RESORTS) == len({r["id"] for r in p["resorts"]})
     assert all(r["state"] in states for r in p["resorts"])
     assert all(s["name"] and s["name"] != s["id"] for s in p["states"])          # a full name, not just the code
@@ -55,6 +57,7 @@ def test_picker_has_all_button_state_dropdowns_chips_and_load():
     assert "'All resorts'" in pick and "'details'" in pick and "pick-chip" in pick and "'Load'" in pick
     assert "loadBtn.disabled = !pending.size" in pick                           # nothing chosen, nothing to load
     assert "ROSTER.states" in pick                                              # one dropdown per state, from the server's list
+    assert "'All West'" in pick and "'All East'" in pick
 
 
 def test_changing_the_choice_redraws_the_page_the_way_the_page_asks():
