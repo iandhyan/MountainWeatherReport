@@ -71,13 +71,14 @@ def radar_net(monkeypatch):
     monkeypatch.setattr(R, "latest_runs", lambda now=None: (state["hrrr"], state["gfs"]))
     monkeypatch.setattr(R, "fetch_refc", lambda url: b"")
     monkeypatch.setattr(R, "decode", lambda b: (None, None, None))
-    monkeypatch.setattr(R, "regrid_hrrr", lambda lat, lon, dbz, fill=None: np.full((6, 6), 35.0, np.float32))
-    monkeypatch.setattr(R, "regrid_gfs", lambda lat, lon, dbz: np.full((6, 6), 35.0, np.float32))
+    monkeypatch.setattr(R, "regrid_hrrr", lambda lat, lon, dbz, fill=None, domain=None: np.full((6, 6), 35.0, np.float32))
+    monkeypatch.setattr(R, "regrid_gfs", lambda lat, lon, dbz, domain=None: np.full((6, 6), 35.0, np.float32))
     return state
 
 
-def frame_files(store):
-    return [n for n in store.list() if R.FRAME_RE.match(n)]
+def frame_files(store, area="west"):
+    east = area == "east"
+    return [n for n in store.list() if R.FRAME_RE.match(n) and n.startswith("east_") == east]
 
 
 def test_radar_build_writes_frames_and_manifest_to_the_store(mk, radar_net):
@@ -106,12 +107,46 @@ def test_radar_second_build_reuses_frames_and_a_new_run_replaces_the_old_ones(mk
     first = set(frame_files(store))
     store.puts.clear()
     svc.build(T0 + timedelta(hours=1, minutes=30))                  # same runs: nothing to render
-    assert store.puts == ["manifest.json"]
+    assert store.puts == ["manifest.json", "manifest_east.json"]
     radar_net["hrrr"] = radar_net["gfs"] = T0 + timedelta(hours=6)   # the next synoptic run lands
     svc.build(T0 + timedelta(hours=7))
     now = set(frame_files(store))
     assert now and not (now & first)                                 # every old frame was removed, only after the manifest moved on
     assert all(R.FRAME_RE.match(n) for n in now)
+
+
+def test_radar_builds_an_eastern_area_beside_the_western_one(mk, radar_net):
+    store = mk("radar")
+    svc = R.RadarService(store=store, workers=4)
+    west = svc.build(T0 + timedelta(hours=1))
+    east = json.loads(store.get("manifest_east.json"))
+    assert (west["area"], east["area"]) == ("west", "east") and west["runs"] == east["runs"]
+    assert {f["url"].rsplit("/", 1)[1] for f in east["frames"]} == set(frame_files(store, "east"))
+    assert len(east["frames"]) >= len(west["frames"])                 # the eastern day starts two hours earlier
+    assert svc.snapshot("east")["bounds"] == east["bounds"] != svc.snapshot()["bounds"]
+    web = R.RadarService(store=mk("radar", key=False), follow=True)
+    assert web.snapshot("east")["frames"] and web.snapshot("west")["frames"]
+
+
+def test_radar_downloads_each_message_once_for_both_areas(mk, radar_net, monkeypatch):
+    urls = []
+    monkeypatch.setattr(R, "fetch_refc", lambda url: urls.append(url) or b"")
+    store = mk("radar")
+    R.RadarService(store=store, workers=1).build(T0 + timedelta(hours=1))
+    own = [u for u in urls if "hrrr" in u]
+    assert own and len(own) == len(set(own))
+    assert len(urls) - len(own) <= len(set(u for u in urls if "gfs" in u)) + len(own)      # a GFS hour: once as a frame, once as the fill
+
+
+def test_radar_run_rebuilds_when_the_eastern_manifest_is_missing(mk, radar_net):
+    store = mk("radar")
+    R.RadarService(store=store, workers=4).build(T0 + timedelta(hours=1))
+    store.delete(["manifest_east.json"])
+    fresh = R.RadarService(store=mk("radar"), workers=4)
+    built = []
+    fresh.build = lambda now=None: built.append(1)
+    fresh._run(False)
+    assert built == [1]
 
 
 def test_radar_build_does_not_delete_what_is_not_a_frame(mk, radar_net):

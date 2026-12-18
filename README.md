@@ -1,6 +1,6 @@
 # Rope Drop Report
 
-A self-hosted snow forecast for Colorado, Utah, Wyoming and Montana ski areas. It stores every ensemble run of six weather models (ECMWF IFS and AIFS, GFS, GEM, NOAA AIGEFS, Google WeatherNext 2) and shows what they say about snow at 16 resorts: totals with ranges, chance of a big storm, how the forecast changed since yesterday, rain/snow line, hourly detail, short-range HRRR snowfall, a model radar loop and 15-day storm tracks (the large-scale pressure pattern).
+A self-hosted snow forecast for ski areas in the Rockies, California and New England. It stores every ensemble run of six weather models (ECMWF IFS and AIFS, GFS, GEM, NOAA AIGEFS, Google WeatherNext 2) and shows what they say about snow at 59 resorts: totals with ranges, chance of a big storm, how the forecast changed since yesterday, rain/snow line, hourly detail, short-range HRRR snowfall, a model radar loop and 15-day storm tracks (the large-scale pressure pattern).
 
 Everything is free data and a free-tier-friendly design: run it on your own computer in a few minutes, or host a public copy for a few dollars a month.
 
@@ -100,7 +100,7 @@ All data is free and needs no key, but each source has terms you should read bef
 
 ## Made for Colorado
 
-The resort list (`app/resorts.py`: 16 resorts, 4 hand-placed points and a model grid), the Mountain time zone, the radar/pattern map bounds and the I-70 corridor view are specific to the Rockies. Pointing it at another region means editing those; a config-file version is a good first contribution (see CONTRIBUTING.md). Some resort coordinates and elevations are approximate.
+The resort list (`app/resorts.py`, with its hand-placed points and map grids), the Mountain-time day boundaries, the radar/pattern map bounds and the I-70 corridor view are specific to the places covered. Pointing it at another region means editing those; a config-file version is a good first contribution (see CONTRIBUTING.md). Some resort coordinates and elevations are approximate.
 
 ## Development
 

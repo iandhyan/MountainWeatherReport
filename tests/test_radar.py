@@ -70,3 +70,18 @@ def test_frame_name_pattern_blocks_traversal():
     assert R.FRAME_RE.match(R.frame_name("gfs", run, 360))
     for bad in ("../manifest.json", "..\\x.png", "hrrr_x.png", "manifest.json"):
         assert not R.FRAME_RE.match(bad)
+
+
+def test_the_eastern_area_reaches_past_every_new_england_resort_and_has_its_own_names():
+    from app.blobstore import IMMUTABLE
+    from app.resorts import RESORTS
+    s, w, n, e = R.EAST.bounds
+    east = [r for r in RESORTS if r["region"] == "northeast"]
+    assert east and all(s + 1 < r["lat"] < n - 1 and w + 1 < r["lon"] < e - 1 for r in east)
+    run = datetime(2026, 11, 16, 12, tzinfo=UTC)
+    name = R.frame_name("hrrr", run, 6, R.EAST)
+    assert name.startswith("east_hrrr_") and R.FRAME_RE.match(name) and R.EAST.tag != R.WEST.tag
+    for n_ in (name, R.frame_name("gfs", run, 6)):              # both are cached on the web machine's disk
+        assert IMMUTABLE.match(n_)
+    assert not IMMUTABLE.match("manifest_east.json")
+    assert R._local_midnight_utc(run, R.EAST) == datetime(2026, 11, 16, 5, tzinfo=UTC)

@@ -358,7 +358,7 @@ class R2Store(BlobStore):
                 raise self._fail(f"delete of {n}", r)
 
 
-IMMUTABLE = re.compile(r"^(?:(?:hrrr|gfs)_\d{8}T\d{2}_f\d{3}_[0-9a-f]{6}\.png|gefs_\d+\.npz|clim500\.npz)$")
+IMMUTABLE = re.compile(r"^(?:(?:east_)?(?:hrrr|gfs)_\d{8}T\d{2}_f\d{3}_[0-9a-f]{6}\.png|gefs_\d+\.npz|clim500\.npz)$")
 
 
 class CachedStore(BlobStore):

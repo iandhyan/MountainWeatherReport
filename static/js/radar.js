@@ -1,6 +1,10 @@
 'use strict';
 /* Radar: NOAA model-simulated reflectivity (HRRR then GFS) frames over a Leaflet map. Frames are built by app/radar.py. */
 let RM = null, rmap = null, overlay = null, playTimer = null, frameIdx = 0, siteLayer = null;
+let RAREA = null;                                     // 'west' | 'east': the part of the country the frames cover
+let RWANT = null;                                     // the side a visitor picked with the switch, when both are chosen
+const radarAreaOf = (r) => (r.lon > -90 ? 'east' : 'west');
+const radarAreas = () => ['west', 'east'].filter((a) => scopedResorts().some((r) => radarAreaOf(r) === a));
 const STEP_SHORT_MS = 550, STEP_LONG_MS = 1200;      // time on each frame while playing: first 48 hours, then the long range
 const rfmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
@@ -17,16 +21,24 @@ function radarShow(i) {
 // All resorts: the whole set, which spans Colorado to Montana.
 function radarScope(animate) {
   siteLayer.clearLayers();
-  const rs = scopedResorts();
+  const rs = scopedResorts().filter((r) => radarAreaOf(r) === RAREA);
   for (const r of rs) L.circleMarker([r.lat, r.lon], { radius: 5, color: cssVar('--ink'), weight: 2, fillColor: cssVar('--page'), fillOpacity: 1 })
     .bindTooltip(r.name, { permanent: rs.length <= 4, direction: 'right', offset: [6, 0], className: 'map-label' }).on('click', () => { location.href = `/resort/${r.id}`; }).addTo(siteLayer);
-  rmap.fitBounds(scopeBounds(0.2, 1.2), { animate: !!animate, padding: [10, 10] });
+  if (rs.length) rmap.fitBounds(scopeBounds(0.2, 1.2, rs), { animate: !!animate, padding: [10, 10] });
+}
+
+// West / East, only for a visitor whose resorts are on both sides of the country
+function radarSwitch() {
+  const areas = radarAreas();
+  if (areas.length < 2) return null;
+  return h('div', { class: 'seg', role: 'group', 'aria-label': 'Radar area' }, ...areas.map((a) =>
+    h('button', { type: 'button', 'aria-pressed': String(a === RAREA), onclick: () => { if (a !== RAREA) { RWANT = a; radarLoad(); } } }, a === 'east' ? 'East' : 'West')));
 }
 
 function radarBuild(m) {
   const wrap = h('div', { class: 'radar-wrap' },
     h('div', { id: 'radar-map', role: 'application', 'aria-label': 'Model-simulated radar map' }),
-    h('div', { class: 'radar-title overlay' }, h('h1', {}, 'Radar'), h('span', { class: 'small' }, 'Model-simulated reflectivity (HRRR, then GFS)')),
+    h('div', { class: 'radar-title overlay' }, h('h1', {}, 'Radar'), h('span', { class: 'small' }, 'Model-simulated reflectivity (HRRR, then GFS)'), radarSwitch()),
     h('div', { class: 'radar-key overlay' }, h('div', {}, 'Reflectivity, dBZ'),
       h('div', { class: 'ramp' }, ...m.legend.map((l) => h('i', { style: `background:${l.color}` }))),
       h('div', { class: 'tk' }, h('span', {}, m.legend[0].dbz), h('span', {}, m.legend[m.legend.length - 1].dbz + '+'))),
@@ -73,20 +85,35 @@ function radarBuild(m) {
   [m.now_index - 1, m.now_index + 1].forEach((i) => { if (m.frames[i]) new Image().src = m.frames[i].url; });
 }
 
+// Fetch one area's frames and draw it, replacing whatever map is on screen. A later call (another area) makes an earlier one give up.
+let radarTurn = 0;
+async function radarLoad() {
+  const turn = ++radarTurn, areas = radarAreas();
+  RAREA = areas.includes(RWANT) ? RWANT : areas[0] || 'west';
+  clearTimeout(playTimer); playTimer = null;
+  if (rmap) { rmap.remove(); rmap = null; }
+  const body = clear($('#body'));
+  const msg = waitNote('Loading radar frames…', 'radar-msg overlay');
+  body.append(h('div', { class: 'radar-wrap' }, msg));
+  for (;;) {
+    let m;
+    try { m = await (await fetch(`/api/radar/manifest?area=${RAREA}`)).json(); } catch { if (turn !== radarTurn) return; msg.set('Server unreachable'); await sleep(3000); continue; }
+    if (turn !== radarTurn) return;
+    if (m.frames && m.frames.length) { RM = m; $('#ttl')?.remove(); $('#toolbar')?.remove(); radarBuild(m); return; }
+    msg.set(m.state === 'error' ? `Radar failed: ${m.error}` : m.state === 'ready' ? 'Radar frames for this area are not built yet' : `Building frames: ${m.progress.done} of ${m.progress.total}`);
+    await sleep(3000);
+  }
+}
+
 start({
   nav: 'radar', windowTools: false, needsData: false,
-  onScope() { if (rmap) radarScope(true); },
+  onScope() {
+    const areas = radarAreas();
+    if (!rmap || (areas.length && !areas.includes(RAREA))) radarLoad();
+    else { $('.radar-title .seg')?.remove(); const sw = radarSwitch(); if (sw) $('.radar-title').append(sw); radarScope(true); }
+  },
   async render() {
     if (rmap) return;
-        const body = clear($('#body'));
-    const msg = waitNote('Loading radar frames…', 'radar-msg overlay');
-    body.append(h('div', { class: 'radar-wrap' }, msg));
-    for (;;) {
-      let m;
-      try { m = await (await fetch('/api/radar/manifest')).json(); } catch { msg.set('Server unreachable'); await sleep(3000); continue; }
-      if (m.frames && m.frames.length) { RM = m; $('#ttl').remove(); $('#toolbar').remove(); radarBuild(m); return; }
-      msg.set(m.state === 'error' ? `Radar failed: ${m.error}` : `Building frames: ${m.progress.done} of ${m.progress.total}`);
-      await sleep(3000);
-    }
+    await radarLoad();
   },
 });
