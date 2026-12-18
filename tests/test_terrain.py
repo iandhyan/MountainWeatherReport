@@ -125,6 +125,98 @@ def test_a_row_with_no_labels_listed_is_matched_by_name_on_the_published_map(tmp
     assert bouncer and all({f["id"]: f["status"] for f in lab["features"]}[i] == "open" for i in bouncer)
 
 
+# ---- a run open only part of the way down: read from its note and the map, no per-run setup ----
+def _x(i, name, xs, y=0.0, kind="trail"):
+    """A line along y: (x in 0.0001 degrees) points, so a run and the trails that cross it can be laid out by hand."""
+    return {"type": "Feature", "properties": {"id": i, "name": name, "kind": kind, "difficulty": "easy"},
+            "geometry": {"type": "LineString", "coordinates": [[x * 1e-4, y] for x in xs]}}
+
+
+def _cross(i, name, x):                           # a trail running across the run at x
+    return {"type": "Feature", "properties": {"id": i, "name": name, "kind": "trail", "difficulty": "easy"},
+            "geometry": {"type": "LineString", "coordinates": [[x * 1e-4, -1e-3], [x * 1e-4, 1e-3]]}}
+
+
+RUN = _x(1, "Too Much", range(0, 101, 10))        # 11 vertices, vertex k at x = 10 k
+
+
+def test_a_note_is_read_for_where_the_run_is_open_to():
+    t = terrain.stop_targets
+    assert t("Upper Too Much is open to the traverse to Oh No Bowl. Alpine Lift is not open.") == [("the traverse", True)]
+    assert t("Upper Cabin Shoot is open to the road with access to Slot Car Track.") == [("the road", True), ("Slot Car Track", False)]
+    assert t("Open from the top down to Easy Road then Easy Road to carefree") == [("Easy Road", False)]
+    assert t("Open to A-Road") == [("A-Road", False)]
+    assert t("Upper American Flyer to High Point Bypass") == [("High Point Bypass", False)]
+    for plain in ("CLOSES AT 3:00PM.", "Open in the morning, closed for race training in the afternoon.", "From Main Vein to East Village Only.",
+                  "No access back to Center Village", ""):
+        assert t(plain) == [], plain
+
+
+def test_a_generic_stop_takes_the_trail_of_that_kind_not_the_place_it_leads_to():
+    geo = [RUN, _cross(2, "Oh No", 20), _cross(3, "Bee Traverse", 70), _cross(4, "Other Traverse", 90)]
+    note = "Upper Too Much is open to the traverse to Oh No Bowl. Alpine Lift is not open."
+    assert terrain.stop_vertex(note, RUN["geometry"]["coordinates"], geo[1:]) == (7, "Bee Traverse")    # first traverse from the top; not "Oh No"
+
+
+def test_a_named_stop_with_a_second_clause_and_the_resorts_own_spelling():
+    others = [_cross(2, "Slot Car Track", 20), _cross(3, "EZ Road", 40), _cross(4, "EZ Road", 80)]
+    c = RUN["geometry"]["coordinates"]
+    assert terrain.stop_vertex("Open to the road with access to Slot Car Track.", c, others[:1]) == (2, "Slot Car Track")    # no trail ends in "road"
+    assert terrain.stop_vertex("Open to the road with access to Slot Car Track.", c, others) == (4, "EZ Road")           # one does: "the road" is it
+    assert terrain.stop_vertex("Open from the top down to Easy Road", c, others) is None                      # the map says "EZ Road"
+    assert terrain.stop_vertex("Open from the top down to Easy Road", c, others, {terrain.norm("Easy Road"): terrain.norm("EZ Road")}) == (4, "EZ Road")
+
+
+def test_no_stop_when_nothing_of_that_name_meets_the_run_or_it_meets_only_at_an_end():
+    c = RUN["geometry"]["coordinates"]
+    assert terrain.stop_vertex("Open to A-Road", c, [_cross(2, "EZ Road", 40)]) is None
+    assert terrain.stop_vertex("Open to the traverse", c, [_cross(2, "Bee Traverse", 1)]) is None              # 1% down: not a stop
+    assert terrain.stop_vertex("Open to the traverse", c, [{**_cross(2, "Bee Traverse", 50), "properties": {"id": 2, "name": "Bee Traverse", "kind": "lift"}}]) is None
+
+
+def test_build_view_splits_a_part_open_run_only_while_its_note_says_so():
+    geo = {"type": "FeatureCollection", "features": [RUN, _cross(2, "Bee Traverse", 70)]}
+    note = "Upper Too Much is open to the traverse to Oh No Bowl."
+    v = terrain.build_view("x", [item("Too Much", "open", note=note)], geo)
+    by = {f["id"]: f for f in v["features"]}
+    assert by[1]["split"] == {"at": 7, "rest": "closed", "by": "Bee Traverse"} and by[1]["status"] == "open"
+    assert "split" not in by[2]
+    assert "split" not in terrain.build_view("x", [item("Too Much", "open")], geo)["features"][0]                   # the note went: the whole run
+    assert "split" not in terrain.build_view("x", [item("Too Much", "open", note="Closes at 3pm")], geo)["features"][0]
+    # a run the map draws in two pieces is not guessed at
+    two = {"type": "FeatureCollection", "features": [RUN, {**RUN, "properties": {**RUN["properties"], "id": 9}}, _cross(2, "Bee Traverse", 70)]}
+    assert not any("split" in f for f in terrain.build_view("x", [item("Too Much", "open", note=note)], two)["features"])
+
+
+def test_a_section_row_is_never_split():
+    geo = {"type": "FeatureCollection", "features": [RUN, _cross(2, "Bee Traverse", 70)]}
+    v = terrain.build_view("x", [item("Too Much (U)", "open", note="Open to the traverse")], geo, sections={terrain.skey("Too Much (U)"): frozenset({1})})
+    assert "split" not in v["features"][0]
+
+
+def test_coppers_live_notes_split_where_the_map_says():
+    geo = terrain.load_geo("copper")
+    notes = {"Too Much": "<p>Upper Too Much is open to the traverse to Oh No Bowl. Alpine Lift is not open.</p>",
+             "Triple Treat": "<p>Upper Triple Treat is open to the traverse to Oh No Bowl. Alpine Lift is not open.</p>",
+             "Cabin Chute": "<p>Upper Cabin Shoot is open to the road with access to Slot Car Track.</p>",
+             "Coppertone": "<p>Open from the top down to Easy Road then Easy Road to carefree</p>",
+             "I-Dropper": "<p>Open to A-Road</p>"}
+    items = [item(n, "open", note=terrain.operational(terrain.clean_note(h))) for n, h in notes.items()]
+    v = terrain.build_view("copper", items, geo, terrain.load_aliases("copper"), terrain.load_sections("copper")["ways"])
+    names = {f["properties"]["id"]: f["properties"].get("name") for f in geo["features"]}
+    got = {names[f["id"]]: f["split"]["by"] for f in v["features"] if f.get("split")}
+    assert got == {"Too Much": "Bee Traverse", "Triple Treat": "Bee Traverse", "Cabin Chute": "Slot Car Track", "Coppertone": "EZ Road"}
+
+
+def test_a_note_that_says_upper_x_to_y_is_kept_as_operating_information():
+    assert terrain.operational("Upper American Flyer to High Point Bypass") == "Upper American Flyer to High Point Bypass"
+
+
+def test_the_page_cuts_a_part_open_run_where_the_server_says():
+    js = (Path(__file__).resolve().parent.parent / "static" / "js" / "terrain.js").read_text(encoding="utf-8")
+    assert "function tsplit(" in js and js.count("tsplit(geo0, view0)") == 2 and "split.at" in js and "restOf" in js
+
+
 def _line(i, name, coords):
     return {"type": "Feature", "properties": {"id": i, "name": name, "kind": "trail", "difficulty": "easy"},
             "geometry": {"type": "LineString", "coordinates": coords}}
@@ -642,7 +734,7 @@ def test_topo_map_prints_trail_and_lift_names():
 
 def test_terrain_script_requests_no_new_outside_hosts():
     hosts = set(re.findall(r"https?://([^/'\"`]+)", (ROOT / "static" / "js" / "terrain.js").read_text(encoding="utf-8")))
-    assert hosts <= {"server.arcgisonline.com", "www.w3.org"}, hosts
+    assert hosts <= {"server.arcgisonline.com", "basemap.nationalmap.gov", "www.w3.org"}, hosts
 
 
 def test_the_page_shows_a_bang_and_the_note_on_every_view():

@@ -6,11 +6,15 @@
         no token, SNOW_PUBLIC unset    open: the single-user local app, as before
         no token, SNOW_PUBLIC=1        closed
     status          a public /api/status loses the request log, error text and storage sizes
-    rate limit      one token bucket per client address, in this process only
+    rate limit      one token bucket per client (an IPv6 client is its whole /64, which one subscriber can rotate through freely),
+                    in this process only; /api/ has its own bucket, and static files and pages have a looser one (bandwidth)
+    public errors   on a public site an internal error's text (pool host, database role, bucket endpoint) never goes to a stranger
+    headers         nosniff, referrer policy, no framing by other sites, HSTS behind TLS
 """
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import threading
 import time
 from math import ceil
@@ -19,7 +23,11 @@ from fastapi import HTTPException, Request
 
 HEAVY_PATHS = ("/api/frames", "/api/pattern/frames")      # multi-megabyte responses count as several requests
 HEAVY_COST = 5
+PAYLOAD_PREFIXES = ("/api/hourly/", "/api/example/")      # read one resort's stored forecast payloads from the database (egress) the first time
+PAYLOAD_COST = 4
 MAX_CLIENTS = 10_000
+STATIC_HEAVY_COST = 5            # a big static file (the 3D map library, a resort's trail geometry) counts as several requests
+UNCOUNTED = ("/healthz",)        # the host's own health check
 
 
 # ---------------------------------------------------------------- refresh
@@ -72,6 +80,17 @@ def make_metrics_guard(settings):
 
 
 # ---------------------------------------------------------------- status
+PUBLIC_ERROR = "unavailable"
+
+
+def public_error(err, settings) -> str | None:
+    """What a visitor may be told about an internal error. A public site says only that something is unavailable (the real text can
+    name the database pooler, the role with its project reference and the bucket's account endpoint); a private one keeps the text."""
+    if not err:
+        return None
+    return PUBLIC_ERROR if settings.public else str(err)
+
+
 def public_status(st: dict) -> dict:
     """Same shape as /api/status with the internals blanked (the pages keep working; they read these keys)."""
     out = dict(st)
@@ -122,30 +141,79 @@ class RateLimiter:
             del self._b[k]
 
 
+def normalize_client(addr: str) -> str:
+    """Group addresses that one subscriber controls: an IPv6 /64 (a home or phone line gets that many at once, so counting each
+    address would give an attacker an endless supply of fresh budgets) becomes one key; an IPv4-mapped address is its IPv4."""
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return addr
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.IPv6Address(int(ip) >> 64 << 64)) + "/64"        # (an address with a %scope suffix has none left here)
+    return str(ip)
+
+
 def client_key(request: Request) -> str:
     """The caller's address. Behind a proxy (Fly) the proxy sets the real address in a header."""
     h = request.headers
     ip = h.get("fly-client-ip") or (h.get("x-forwarded-for") or "").split(",")[0].strip()
-    return ip or (request.client.host if request.client else "unknown")
+    return normalize_client(ip or (request.client.host if request.client else "unknown"))
 
 
 def request_cost(path: str) -> float:
-    return HEAVY_COST if path in HEAVY_PATHS else 1.0
+    if path in HEAVY_PATHS:
+        return HEAVY_COST
+    return PAYLOAD_COST if path.startswith(PAYLOAD_PREFIXES) else 1.0
+
+
+def static_cost(path: str) -> float:
+    """Pages and static files: one request, or several for the big files (the library behind the 3D map, trail geometry)."""
+    return STATIC_HEAVY_COST if path.endswith((".geojson", ".json")) or "/vendor/maplibre/" in path else 1.0
 
 
 def retry_after(seconds: float) -> str:
     return str(max(1, ceil(seconds)))
 
 
-def add_rate_limit(app, limiter: RateLimiter) -> None:
-    """Give every /api/ request a per-client budget (pages and static files are cheap and uncounted)."""
+def add_rate_limit(app, limiter: RateLimiter | None, page_limiter: RateLimiter | None = None) -> None:
+    """Give every /api/ request a per-client budget. With `page_limiter`, pages and static files draw on a second, much looser budget
+    (a first view of the 3D map is a few hundred small tile requests), so a loop pulling files cannot run the bandwidth bill up."""
     from fastapi.responses import JSONResponse
 
     @app.middleware("http")
     async def rate_limit(request, call_next):
         path = request.url.path
         if path.startswith("/api/"):
-            ok, wait = limiter.allow(client_key(request), request_cost(path))
-            if not ok:
-                return JSONResponse({"detail": "Too many requests"}, status_code=429, headers={"Retry-After": retry_after(wait)})
+            ok, wait = limiter.allow(client_key(request), request_cost(path)) if limiter is not None else (True, 0.0)
+        elif page_limiter is not None and path not in UNCOUNTED:
+            ok, wait = page_limiter.allow(client_key(request), static_cost(path))
+        else:
+            ok, wait = True, 0.0
+        if not ok:
+            return JSONResponse({"detail": "Too many requests"}, status_code=429, headers={"Retry-After": retry_after(wait)})
         return await call_next(request)
+
+
+# ---------------------------------------------------------------- headers
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    # no other site may frame ours (clickjacking); the Terrain page frames itself (?embed=1), which 'self' allows. The rest only closes
+    # doors the pages never use. A script-src policy would need the Leaflet and MapLibre pages tested in a browser first.
+    "Content-Security-Policy": "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'",
+    "X-Frame-Options": "SAMEORIGIN",
+}
+HSTS = "max-age=31536000"
+
+
+def add_security_headers(app) -> None:
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        resp = await call_next(request)
+        for k, v in SECURITY_HEADERS.items():
+            resp.headers.setdefault(k, v)
+        if request.headers.get("x-forwarded-proto") == "https":
+            resp.headers.setdefault("Strict-Transport-Security", HSTS)
+        return resp

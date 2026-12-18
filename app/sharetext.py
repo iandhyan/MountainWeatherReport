@@ -18,7 +18,7 @@ NAME_MAX = 40
 DIFFS = (("green", "green"), ("blue", "blue"), ("black", "black"), ("dbl", "double black"), ("park", "terrain park"))
 
 CREDIT = ("Open/closed status is read from the resort's own public status feed. Map: OpenStreetMap contributors (ODbL), "
-          "Esri shaded relief, USGS 3DEP elevation. Not affiliated with the resort.")
+          "USGS aerial imagery (snow shown by elevation, not observed), USGS 3DEP elevation. Not affiliated with the resort.")
 
 
 def clean(name: object) -> str:

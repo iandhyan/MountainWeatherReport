@@ -60,14 +60,14 @@ def test_mp4_arguments_make_a_phone_safe_file_from_numbered_frames():
     assert isinstance(c, list) and all(isinstance(x, str) for x in c)                    # a list, never a shell line
 
 
-def test_gif_arguments_halve_the_rate_loop_forever_and_can_shrink():
+def test_gif_arguments_drop_to_a_gif_rate_loop_forever_and_can_shrink():
     c = ms.gif_cmd("ff", "/t/f%04d.png", 24, "/o/orbit.gif")
     vf = c[c.index("-vf") + 1]
-    assert vf.startswith("fps=12,split") and "palettegen" in vf and "paletteuse" in vf and ",scale=" not in vf
+    assert vf.startswith("fps=15,split") and "palettegen" in vf and "paletteuse" in vf and ",scale=" not in vf
     assert c[c.index("-loop") + 1] == "0"
     small = ms.gif_cmd("ff", "/t/f%04d.png", 24, "/o/orbit.gif", width=720)[c.index("-vf") + 1]
     assert "scale=720:-1" in small
-    assert ms.GIF_WIDTHS[0] is None and list(ms.GIF_WIDTHS[1:]) == sorted(ms.GIF_WIDTHS[1:], reverse=True)    # full size first, then smaller
+    assert None not in ms.GIF_WIDTHS and list(ms.GIF_WIDTHS) == sorted(ms.GIF_WIDTHS, reverse=True)    # no full-size attempt (it never fits and would encode the clip twice), then smaller
 
 
 def test_output_paths_take_only_plain_names():
@@ -135,3 +135,17 @@ def test_the_script_never_uses_the_published_map_images_or_a_model_service():
     share = page[page.index("// ---------- share clips"):page.index("// ---------- loading ----------")]
     assert "published" not in share and "/map" not in share           # a share frame is the relief map only
     json.dumps({"ok": True})
+
+
+def test_a_clip_is_drawn_on_the_gpu_unless_software_is_asked_for():
+    import importlib.util
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "scripts" / "make_share.py").read_text(encoding="utf-8")
+    assert "--use-angle=swiftshader" in src.split("if a.software:")[1][:120]              # only behind --software
+    assert 'args = ["--ignore-gpu-blocklist", "--enable-webgl", "--hide-scrollbars"]' in src
+    spec = importlib.util.spec_from_file_location("make_share_x", Path(__file__).resolve().parent.parent / "scripts" / "make_share.py")
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    assert mod.is_software("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)")
+    assert mod.is_software("llvmpipe (LLVM 15.0.7, 256 bits)")
+    assert not mod.is_software("ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)")
+    assert not mod.is_software("ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)")

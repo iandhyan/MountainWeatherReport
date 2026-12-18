@@ -21,6 +21,8 @@ Defaults reproduce the original single-process, local behaviour, so a plain `uvi
     SNOW_PATTERN_KEEP   GEFS pattern cycles to keep in storage (default 6)
     SNOW_PUBLIC=1  the site is open to strangers (always true for SNOW_ROLE=web): /api/status hides internals, requests are
                    rate-limited (SNOW_RATE_LIMIT per minute per client, default 240; 0 = off) and POST /api/refresh is closed
+    SNOW_STATIC_RATE_LIMIT   pages and static files per minute per client on a public site (default 1200; 0 = off)
+    SNOW_MAX_MISSES   answers the response cache may compute at the same time (default 3); the rest wait a few seconds, then get a 503
     SNOW_ADMIN_TOKEN   (secret) lets a caller who sends `Authorization: Bearer <token>` use POST /api/refresh
     SNOW_WATCH_S   how often a web-only process checks the archive for a newer run (default 300 for SNOW_ROLE=web)
     SNOW_CONTACT   contact string put in the User-Agent of outbound requests (recommended for a public deployment)
@@ -117,6 +119,8 @@ class Settings:
     public: bool = False         # exposed to strangers: trims /api/status, rate-limits, no open refresh
     admin_token: str = ""        # (SECRET) bearer token that unlocks POST /api/refresh; unset = see app/security.py
     rate_limit: int = 0          # API requests per minute per client (0 = off); on by default when public
+    static_rate_limit: int = 0   # static files and pages per minute per client (0 = off); on by default when public. A first view of the 3D map is a few hundred small files
+    max_misses: int = 3          # answers the response cache may compute at once (the rest wait, then get a 503), so a flood of uncached requests cannot starve the cached ones
     watch_s: float = 0           # a web-only process looks for newer runs in the archive this often (seconds)
     cache_mb: int = 32           # response cache cap in megabytes (0 = off)
     cache_ttl_s: float = 60.0    # reuse time for answers that read the database
@@ -183,6 +187,8 @@ class Settings:
             public=public,
             admin_token=env.get("SNOW_ADMIN_TOKEN", "").strip(),
             rate_limit=int(_days(env, "SNOW_RATE_LIMIT")) if env.get("SNOW_RATE_LIMIT", "").strip() else (240 if public else 0),
+            static_rate_limit=int(_days(env, "SNOW_STATIC_RATE_LIMIT")) if env.get("SNOW_STATIC_RATE_LIMIT", "").strip() else (1200 if public else 0),
+            max_misses=max(1, int(_days(env, "SNOW_MAX_MISSES"))) if env.get("SNOW_MAX_MISSES", "").strip() else 3,
             watch_s=_days(env, "SNOW_WATCH_S") if env.get("SNOW_WATCH_S", "").strip() else (300.0 if role == "web" else 0.0),
             cache_mb=int(_days(env, "SNOW_CACHE_MB")) if env.get("SNOW_CACHE_MB", "").strip() else 32,
             cache_ttl_s=_days(env, "SNOW_CACHE_TTL_S") if env.get("SNOW_CACHE_TTL_S", "").strip() else 60.0,

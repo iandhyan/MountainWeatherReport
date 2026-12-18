@@ -36,7 +36,8 @@ from .ingest import AI_MODELS, MODEL_NAME, MODELS, N_DAYS
 from . import pattern as pat
 from .radar import RadarService, make_router
 from .resorts import BY_ID, I70, LOC_BY_ID, LOCS, POINTS, RESORTS, picker_payload
-from .security import RateLimiter, add_rate_limit, make_metrics_guard, make_refresh_guard, public_status, refresh_mode
+from .security import (RateLimiter, add_rate_limit, add_security_headers, make_metrics_guard, make_refresh_guard, public_error,
+                       public_status, refresh_mode)
 from .service import LEVELS, Service, pick
 from .snotel import Snotel, local_midnight_ts, local_today
 from .stations import station_points
@@ -60,20 +61,50 @@ HRRR_ON = settings.hrrr
 PATTERN_ON = settings.pattern
 refresh_guard = make_refresh_guard(settings)
 metrics_guard = make_metrics_guard(settings)
-cache = ResponseCache(settings.cache_mb * 1024 * 1024) if settings.cache_mb > 0 else None
+cache = ResponseCache(settings.cache_mb * 1024 * 1024, max_misses=settings.max_misses) if settings.cache_mb > 0 else None
 
 
 def _cache():
     return cache
 
 
+def _snap(x, step: float, lo: float, hi: float) -> float:
+    return min(hi, max(lo, round(round(x / step) * step, 4)))
+
+
+def snap_params(kw: dict) -> dict:
+    """Make near-identical requests the same request. The pages only ever send a handful of settings (threshold 1/3/6, large-event
+    5 values, orographic 1.0 to 1.6 in tenths), but the API takes any float, and each distinct value was a new cache entry and a new
+    computation: a loop of `?threshold=3.0001`, `3.0002`, ... would never hit the cache. Values snap to the nearest step the pages
+    use (unchanged for everything they send); `models` and `resorts` become sorted, de-duplicated lists; a map point snaps to a
+    quarter degree (the forecast grid is half a degree). Unknown names are kept so the route still answers 422 for them."""
+    out = dict(kw)
+    if isinstance(out.get("threshold"), (int, float)):
+        out["threshold"] = _snap(out["threshold"], 0.5, 0.5, 60.0)
+    if isinstance(out.get("tt"), (int, float)):
+        out["tt"] = _snap(out["tt"], 1.0, 1.0, 200.0)
+    if isinstance(out.get("orog"), (int, float)):
+        out["orog"] = _snap(out["orog"], 0.1, 0.5, 2.0)
+    if isinstance(out.get("lat"), (int, float)):
+        out["lat"] = _snap(out["lat"], 0.25, 20.0, 65.0)
+    if isinstance(out.get("lon"), (int, float)):
+        out["lon"] = _snap(out["lon"], 0.25, -170.0, -60.0)
+    if isinstance(out.get("models"), str):
+        want = sorted({x for x in out["models"].split(",") if x})
+        out["models"] = "" if want == sorted(MODEL_IDS) else ",".join(want)
+    if isinstance(out.get("resorts"), str):
+        out["resorts"] = ",".join(sorted({x for x in out["resorts"].split(",") if x}))
+    return out
+
+
 # Answers built only from the loaded dataset stay valid until a new run changes it; answers that also read the database
 # (history, HRRR, SNOTEL, rollups) are reused for SNOW_CACHE_TTL_S as well. See app/cache.py.
-by_dataset = cached(_cache, svc.version, ttl=1800)
-by_dataset_and_db = cached(_cache, svc.version, ttl=settings.cache_ttl_s)
-hourly_cache = cached(_cache, svc.version, ttl=300)              # depends on the clock, so it expires on its own
-by_time = cached(_cache, None, ttl=300)                          # pattern cycles arrive every few hours
+by_dataset = cached(_cache, svc.version, ttl=1800, normalize=snap_params)
+by_dataset_and_db = cached(_cache, svc.version, ttl=settings.cache_ttl_s, normalize=snap_params)
+hourly_cache = cached(_cache, svc.version, ttl=300, normalize=snap_params)              # depends on the clock, so it expires on its own
+by_time = cached(_cache, None, ttl=300, normalize=snap_params)                          # pattern cycles arrive every few hours
 limiter = RateLimiter(settings.rate_limit) if settings.rate_limit > 0 else None
+page_limiter = RateLimiter(settings.static_rate_limit) if settings.static_rate_limit > 0 else None      # pages and static files: much looser
 
 _housekeeping_lock = threading.Lock()
 
@@ -161,7 +192,9 @@ async def lifespan(_: FastAPI):
     pattern.stop()
 
 
-app = FastAPI(title="Rockies snow outlook", lifespan=lifespan)
+# a public site has no interactive API docs: they list every route (the closed ones too), load their script from a CDN and are not rate limited
+app = FastAPI(title="Rockies snow outlook", lifespan=lifespan,
+              **({"docs_url": None, "redoc_url": None, "openapi_url": None} if settings.public else {}))
 
 
 @app.exception_handler(EgressPaused)
@@ -171,23 +204,32 @@ async def _reads_paused(request, exc):
 app.add_middleware(GZipMiddleware, minimum_size=20000)
 
 
+# Files that change only when someone rebuilds them by hand (the vendored libraries and fonts, the terrain elevation tiles and trail
+# geometry) are kept by browsers for a day; without this a returning visitor, or a script, fetched every one of them again each time.
+STATIC_KEEP = ("/static/vendor/", "/static/data/")
+
+
 @app.middleware("http")
 async def revalidate_static(request, call_next):
-    """Browsers must re-check scripts and styles on every load (a cheap ETag check), so an edited file is never served stale."""
+    """Our own scripts and styles are re-checked on every load (a cheap ETag check), so an edited file is never served stale; files
+    that never change under their name are cached for a day (and cost nothing on a repeat visit)."""
     resp = await call_next(request)
-    if request.url.path.startswith("/static/"):
-        resp.headers["Cache-Control"] = "no-cache"
+    path = request.url.path
+    if path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "public, max-age=86400" if path.startswith(STATIC_KEEP) else "no-cache"
     return resp
 
 
-if limiter is not None:
-    add_rate_limit(app, limiter)
+if limiter is not None or page_limiter is not None:
+    add_rate_limit(app, limiter, page_limiter)
+if settings.public:
+    add_security_headers(app)
 
 
 metrics.add_measurement(app)       # last, so it is outermost: it also times the rate limiter and the compression layer
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
-app.include_router(make_router(radar, refresh_guard))
+app.include_router(make_router(radar, refresh_guard, public=settings.public))
 
 WeightMode = Literal["run", "model"]
 Level = Literal["base", "mid", "top"]
@@ -200,7 +242,7 @@ MODEL_IDS = [m["id"] for m in MODELS]
 def ds():
     if svc.dataset is None:
         raise HTTPException(status_code=503, detail={"state": svc.state, "progress": svc.ingestor.progress,
-                                                      "error": svc.ingestor.last_error})
+                                                      "error": public_error(svc.ingestor.last_error, settings)})
     return svc.dataset
 
 
@@ -755,7 +797,7 @@ def hrrr_one(rid: str, orog: float = Query(1.0, ge=0.5, le=2.0), weight: WeightM
         raise HTTPException(404, "unknown resort")
     got = archive.hrrr_latest(rid)
     if got is None:
-        return {"available": False, "state": hrrr.state, "progress": hrrr.progress, "error": hrrr.last_error, "on": HRRR_ON,
+        return {"available": False, "state": hrrr.state, "progress": hrrr.progress, "error": public_error(hrrr.last_error, settings), "on": HRRR_ON,
                 "next_check": hrrr.next_check}
     run_key, init_ts, fetched_at, p = got
     cum = p["cum_in"]
@@ -824,7 +866,7 @@ def observed(rid: str, days: int = Query(30, ge=7, le=120)):
         raise HTTPException(404, "unknown resort")
     obs = snotel.observed(rid, days)
     return {"resort": rid, **obs, "verification": _verification(rid, obs) if obs["station"] else None,
-            "status": {"on": SNOTEL_ON, "last_ok": snotel.last_ok, "error": snotel.last_error, "next_try": snotel.next_try,
+            "status": {"on": SNOTEL_ON, "last_ok": snotel.last_ok, "error": public_error(snotel.last_error, settings), "next_try": snotel.next_try,
                        "stored_rows": archive.obs_summary()["rows"]}}
 
 
@@ -925,7 +967,7 @@ def terrain_map(rid: str):
 def _pattern():
     d = pattern.data()
     if d is None:
-        raise HTTPException(503, detail={"state": pattern.state, "progress": pattern.progress, "error": pattern.error})
+        raise HTTPException(503, detail={"state": pattern.state, "progress": pattern.progress, "error": public_error(pattern.error, settings)})
     return d
 
 
@@ -941,7 +983,7 @@ def pattern_meta():
             "units": {k: pat.LAYERS[k]["unit"] for k in layers},
             "grid": {"nx": int(len(lon)), "ny": int(len(lat)), "lat_max": float(lat[0]), "lat_min": float(lat[-1]),
                      "lon_min": float(lon[0]), "lon_max": float(lon[-1])},
-            "state": pattern.state, "error": pattern.error}
+            "state": pattern.state, "error": public_error(pattern.error, settings)}
 
 
 @app.get("/api/pattern/frames")

@@ -9,6 +9,11 @@ One Fly machine serves the site, so a bounded dictionary in the process is all t
     bound     total bytes (SNOW_CACHE_MB). Least recently used entries go first; an entry bigger than half the cap is not kept.
     stampede  concurrent identical requests compute once (a per-key lock), the rest take the stored answer.
 
+flood     at most `max_misses` answers are computed at once. A request that has to wait longer than `wait_s` for a slot gets a 503 with
+              Retry-After, while answers already in the cache keep being served: a stream of requests that all miss (every one
+              asking for a slightly different setting) cannot starve the ones that hit. `normalize` snaps a request's arguments to the
+              values the pages can send before the key is made, so near-identical requests share an entry.
+
 Only successful answers are stored: an exception (for example 503 while loading) passes straight through.
 A client that sends `If-None-Match` with the current ETag gets a bodyless 304.
 """
@@ -23,7 +28,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from fastapi import Response
+from fastapi import HTTPException, Response
 from fastapi.encoders import jsonable_encoder
 
 from . import metrics
@@ -39,10 +44,17 @@ class Entry:
     expires: float | None
 
 
+class Busy(RuntimeError):
+    """Every compute slot stayed taken for the whole wait."""
+
+
 class ResponseCache:
-    def __init__(self, max_bytes: int, clock=time.monotonic):
+    def __init__(self, max_bytes: int, clock=time.monotonic, max_misses: int = 0, wait_s: float = 10.0):
         self.max_bytes = max_bytes
         self._clock = clock
+        self._slots = threading.BoundedSemaphore(max_misses) if max_misses > 0 else None       # 0 = unlimited
+        self.wait_s = wait_s
+        self.refused = 0
         self._d: OrderedDict[tuple, Entry] = OrderedDict()
         self._bytes = 0
         self._lock = threading.Lock()
@@ -98,6 +110,21 @@ class ResponseCache:
             self._bytes = 0
 
     @contextmanager
+    def slot(self):
+        """Hold one of the compute slots while an answer is built; raises Busy when none frees up within `wait_s`."""
+        if self._slots is None:
+            yield
+            return
+        if not self._slots.acquire(timeout=self.wait_s):
+            with self._lock:
+                self.refused += 1
+            raise Busy("too many answers are being built at once")
+        try:
+            yield
+        finally:
+            self._slots.release()
+
+    @contextmanager
     def flight(self, key: tuple):
         """Serialise work on one key; the lock record is removed when the last user leaves (bounded memory)."""
         with self._lock:
@@ -116,7 +143,7 @@ class ResponseCache:
         with self._lock:
             total = self.hits + self.misses
             return {"entries": len(self._d), "bytes": self._bytes, "max_bytes": self.max_bytes, "hits": self.hits,
-                    "misses": self.misses, "evictions": self.evictions,
+                    "misses": self.misses, "evictions": self.evictions, "refused": self.refused,
                     "hit_rate": round(self.hits / total, 3) if total else None}
 
 
@@ -137,19 +164,23 @@ def _response(entry: Entry) -> Response:
     return Response(content=entry.body, media_type="application/json", headers=headers)
 
 
-def cached(cache_getter, version_getter=None, ttl: float | None = None, name: str | None = None):
+def cached(cache_getter, version_getter=None, ttl: float | None = None, name: str | None = None, normalize=None):
     """Cache a route function's result.
 
     cache_getter()    -> the ResponseCache, or None when caching is off (the function then runs as normal)
     version_getter()  -> the current dataset version; None means "no dataset yet", which bypasses the cache so the function
                          can raise its usual 503. Pass no getter for answers that do not depend on the forecast dataset.
     ttl               seconds an entry stays valid (None = until the version changes).
+    normalize         optional function(kwargs) -> kwargs, applied before the key is made AND before the route runs, so the cached answer
+                      is the one for the snapped values (see the module note on floods).
     """
     def deco(fn):
         label = name or fn.__name__
 
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
+            if normalize is not None:
+                kwargs = normalize(kwargs)
             cache = cache_getter()
             version = version_getter() if version_getter else "-"
             if cache is None or version is None:
@@ -161,7 +192,12 @@ def cached(cache_getter, version_getter=None, ttl: float | None = None, name: st
                 with cache.flight(key):
                     e = cache.get(key, version)                  # another request may have filled it while this one waited
                     if e is None:
-                        body = encode(fn(*args, **kwargs))
+                        try:
+                            with cache.slot():
+                                body = encode(fn(*args, **kwargs))
+                        except Busy:
+                            raise HTTPException(503, "The server is busy building other answers; try again in a moment.",
+                                                headers={"Retry-After": "3"})
                         e = Entry(body, make_etag(body), version, None if ttl is None else cache._clock() + ttl)
                         cache.put(key, e)
                         with cache._lock:

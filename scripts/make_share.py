@@ -4,8 +4,8 @@
     python scripts/make_share.py --resort winter-park --base http://127.0.0.1:8001 --site https://your.site.example
 
 It reads only a running site's public pages and API (`--base`: a scratch server of this repo, or the hosted site once it has the
-`/changes` route), so it needs no keys. It opens `/terrain?resort=<id>&share=1` (the 3D map with what opened since yesterday in gold and
-since last Sunday in teal), turns the camera one frame at a time with `window.__share.frame(bearing)`, takes a screenshot of each and
+`/changes` route), so it needs no keys. It opens `/terrain?resort=<id>&share=1` (the 3D map with what opened since yesterday in a bolder version
+of each run's difficulty colour, earlier since last Sunday in the plain colour, and what was already open muted), turns the camera one frame at a time with `window.__share.frame(bearing)`, takes a screenshot of each and
 encodes them. Output, in `share_out/<resort>/<day>/` (git-ignored): orbit.mp4, orbit.gif, poster.png, caption_reddit.md,
 caption_short.txt, changes.json. Nothing is posted anywhere: you look at the files and post them yourself.
 
@@ -31,8 +31,8 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-GIF_BUDGET = 15 * 1024 * 1024          # bytes: Reddit takes more, but a GIF past this is slow on a phone
-GIF_WIDTHS = (None, 720, 540)          # None = full size; tried in order until the file fits
+GIF_BUDGET = 20 * 1024 * 1024          # bytes: Reddit's own limit for a GIF; past it the upload is refused
+GIF_WIDTHS = (720, 540, 480)               # a GIF at the full 1080 px never fits the budget, so it is not tried: widths in order until the file fits
 RESORT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 EXIT_OK, EXIT_START, EXIT_QUIET, EXIT_NO_HISTORY, EXIT_OLD, EXIT_NO_3D = 0, 2, 3, 4, 5, 6
 
@@ -44,6 +44,12 @@ def bearings(start: float, frames: int) -> list[float]:
     if frames < 2:
         raise ValueError("a lap needs at least 2 frames")
     return [round((start + i * 360.0 / frames) % 360, 4) for i in range(frames)]
+
+
+def is_software(renderer: str) -> bool:
+    """True when the WebGL renderer string names a software rasteriser (the clip would not look like the site on a visitor's GPU)."""
+    r = (renderer or "").lower()
+    return any(w in r for w in ("swiftshader", "llvmpipe", "software", "basic render"))
 
 
 def opened_total(changes: dict) -> int:
@@ -63,15 +69,15 @@ def decide(changes: dict, today_local: str, force: bool = False) -> tuple[int, s
 
 def mp4_cmd(ffmpeg: str, pattern: str, fps: int, out: str) -> list[str]:
     """Frames -> H.264 in an MP4 every platform plays (yuv420p, even sides, fast start)."""
-    return [ffmpeg, "-y", "-loglevel", "error", "-framerate", str(fps), "-i", pattern, "-c:v", "libx264", "-preset", "slow", "-crf", "20",
+    return [ffmpeg, "-y", "-loglevel", "error", "-framerate", str(fps), "-i", pattern, "-c:v", "libx264", "-preset", "slow", "-crf", "16",
             "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-movflags", "+faststart", out]
 
 
-def gif_cmd(ffmpeg: str, pattern: str, in_fps: int, out: str, width: int | None = None, out_fps: int = 12) -> list[str]:
+def gif_cmd(ffmpeg: str, pattern: str, in_fps: int, out: str, width: int | None = None, out_fps: int = 15) -> list[str]:
     """Frames -> a looping GIF with its own palette (every second frame, `out_fps`, and optionally scaled to `width`)."""
     scale = f",scale={width}:-1:flags=lanczos" if width else ""
-    vf = (f"fps={out_fps}{scale},split[a][b];[a]palettegen=max_colors=160:stats_mode=diff[p];"
-          f"[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle")
+    vf = (f"fps={out_fps}{scale},split[a][b];[a]palettegen=max_colors=256:stats_mode=diff[p];"
+          f"[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle")
     return [ffmpeg, "-y", "-loglevel", "error", "-framerate", str(in_fps), "-i", pattern, "-vf", vf, "-loop", "0", out]
 
 
@@ -124,7 +130,9 @@ def capture(a, frames_dir: Path) -> dict:
     except ImportError:
         raise SystemExit("playwright is not installed: python -m pip install -r requirements-share.txt")
     side = a.size // 2                                                   # CSS pixels; two device pixels each, so the labels are legible on a phone
-    args = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--enable-webgl", "--hide-scrollbars"]
+    args = ["--ignore-gpu-blocklist", "--enable-webgl", "--hide-scrollbars"]          # the machine's own GPU: the picture is the one the site draws in a browser
+    if a.software:
+        args += ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
     url = f"{a.base.rstrip('/')}/terrain?resort={a.resort}&share=1"
     errors: list[str] = []
     with sync_playwright() as pw:
@@ -140,14 +148,22 @@ def capture(a, frames_dir: Path) -> dict:
             if err:
                 raise SystemExit(f"{EXIT_NO_3D}: the page could not draw the 3D map: {err}")
             info = page.evaluate("window.__share.info")
+            gl = page.evaluate("() => { const g = document.createElement('canvas').getContext('webgl'); const e = g && g.getExtension('WEBGL_debug_renderer_info'); return e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'unknown'; }")
+            print(f"renderer: {gl}")
+            if is_software(gl) and not a.software:
+                raise SystemExit(f"{EXIT_START}: the browser is drawing with software WebGL ({gl}), not the GPU, so the clip would not look like the site. "
+                                 "Close other GPU-heavy programs or use --software to render it anyway.")
             print(f"page ready: {info['resort']} - {[r['text'] + ': ' + r['n'] for r in info['rows']] or 'no windows'} - zoom {info['zoom']:.2f}")
-            for b in bearings(info["bearing"], 18):                       # warm-up: every tile of the lap, once
+            for b in bearings(info["bearing"], 36) * 2:                    # warm-up, twice round: every tile of the lap is in memory before the first frame
                 page.evaluate("b => window.__share.frame(b)", b)
             for i, b in enumerate(bearings(info["bearing"], a.frames)):
                 page.evaluate("b => window.__share.frame(b)", b)
                 page.screenshot(path=str(frames_dir / f"f{i:04d}.png"), type="png")
                 if i % 20 == 0:
                     print(f"  frame {i + 1}/{a.frames}")
+            bad = page.evaluate("window.__share.errors ? window.__share.errors() : 0")
+            if bad:
+                print(f"WARNING: {bad} map tile or draw failures while taking frames: some frames may be missing terrain. Run again when the machine is idle.")
         finally:
             browser.close()
     errors = [e for e in errors if "404" not in e]                       # a tile outside its ring is a 404 on purpose (MapLibre uses the parent)
@@ -163,11 +179,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--site", default="", help="public address for the caption's link (left out when not given)")
     ap.add_argument("--out", default="share_out", help="folder for the results")
     ap.add_argument("--size", type=int, default=1080, help="pixels per side of the video")
-    ap.add_argument("--frames", type=int, default=120, help="frames in one lap")
-    ap.add_argument("--fps", type=int, default=24, help="frames a second of the MP4 (the lap lasts frames/fps seconds)")
+    ap.add_argument("--frames", type=int, default=360, help="frames in one lap (1 degree each: fewer look stepped)")
+    ap.add_argument("--fps", type=int, default=30, help="frames a second of the MP4 (the lap lasts frames/fps seconds)")
     ap.add_argument("--browser", default="msedge", help="msedge, chrome, or chromium (Playwright's own download)")
     ap.add_argument("--tz", default="America/Denver", help="the resort's clock, for 'is the newest day today'")
     ap.add_argument("--force", action="store_true", help="make a clip even on a quiet or out-of-date day")
+    ap.add_argument("--software", action="store_true", help="render with software WebGL (SwiftShader) instead of the GPU: slow, and not what a browser shows")
     ap.add_argument("--no-gif", action="store_true")
     ap.add_argument("--keep-frames", action="store_true", help="also keep the PNG frames in <out>/frames (for tuning the look)")
     a = ap.parse_args(argv)

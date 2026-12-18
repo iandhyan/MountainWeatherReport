@@ -31,8 +31,6 @@ jobs:
       SNOW_STORAGE: r2
       SNOW_R2_ENDPOINT: ${{ vars.SNOW_R2_ENDPOINT }}
       SNOW_R2_BUCKET: ${{ vars.SNOW_R2_BUCKET || 'snow-blobs' }}
-      SNOW_R2_ACCESS_KEY_ID: ${{ secrets.SNOW_R2_ACCESS_KEY_ID }}
-      SNOW_R2_SECRET_ACCESS_KEY: ${{ secrets.SNOW_R2_SECRET_ACCESS_KEY }}
       SNOW_PATTERN_KEEP: ${{ vars.SNOW_PATTERN_KEEP || '2' }}
     steps:
       - uses: actions/checkout@v4
@@ -44,5 +42,9 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Native ecCodes is found
         run: python -c "import eccodes; print('ecCodes', eccodes.codes_get_api_version())"
+      # the bucket's write token is given to this one step only: `pip install` above runs third-party setup code and must not see it
       - name: Pattern cycle
+        env:
+          SNOW_R2_ACCESS_KEY_ID: ${{ secrets.SNOW_R2_ACCESS_KEY_ID }}
+          SNOW_R2_SECRET_ACCESS_KEY: ${{ secrets.SNOW_R2_SECRET_ACCESS_KEY }}
         run: python -m app.ingest_once --only pattern --summary "$GITHUB_STEP_SUMMARY"

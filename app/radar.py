@@ -458,8 +458,9 @@ class RadarService:
 
 
 # ---- FastAPI ------------------------------------------------------------------------------
-def make_router(service: RadarService, refresh_guard=None):
-    """`refresh_guard`: an optional FastAPI dependency run before POST /refresh (it raises to refuse)."""
+def make_router(service: RadarService, refresh_guard=None, public: bool = False):
+    """`refresh_guard`: an optional FastAPI dependency run before POST /refresh (it raises to refuse). `public`: the site is open to
+    strangers, so the manifest says only that an error happened, never its text (it can name hosts and buckets)."""
     from fastapi import APIRouter, Depends, HTTPException
     from fastapi.responses import FileResponse, RedirectResponse
 
@@ -467,7 +468,13 @@ def make_router(service: RadarService, refresh_guard=None):
 
     @router.get("/manifest")
     def manifest():
-        return service.snapshot()
+        out = service.snapshot()
+        if public:
+            if out.get("error"):
+                out["error"] = "unavailable"
+            if out.get("failed_frames"):
+                out["failed_frames"] = ["unavailable"] * len(out["failed_frames"])
+        return out
 
     @router.get("/frames/{name}")
     def frame(name: str):

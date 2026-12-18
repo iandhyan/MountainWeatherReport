@@ -7,7 +7,7 @@ description: Add a ski resort to the Terrain page (open/closed runs and lifts on
 
 The Terrain page (`/terrain`) shows which runs and lifts are open, two ways:
 
-- **Relief map**: OpenStreetMap run and lift lines on a faded Esri hillshade, coloured by the live status.
+- **Relief map**: OpenStreetMap run and lift lines on USGS aerial imagery with snow painted on by elevation (Esri hillshade in the 2D fallback), coloured by the live status.
 - **Published map**: the resort's own trail-map PDF, with the NAME of every open run and lift lit up and everything else dimmed.
 
 Both views join the resort's live status list to map features **by name only**. A resort needs six files, and each one belongs to

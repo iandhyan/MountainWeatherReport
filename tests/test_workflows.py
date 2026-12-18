@@ -21,6 +21,23 @@ def steps_of(d):
     return [s for j in d["jobs"].values() for s in j.get("steps", [])]
 
 
+def run_env(name, job):
+    """What the job's run step sees: the job's env plus that step's own (the write credentials are given to the step that needs
+    them, not to the whole job, so `pip install` cannot read them)."""
+    j = load(name)["jobs"][job]
+    step = next(s for s in j["steps"] if "python -m app.ingest_once" in s.get("run", ""))
+    return {**j["env"], **step.get("env", {})}
+
+
+def test_write_credentials_are_not_in_the_job_env_where_pip_install_could_read_them():
+    for name, job in (("ingest.yml", "ingest"), ("terrain.yml", "terrain"), ("pattern.yml", "pattern")):
+        j = load(name)["jobs"][job]
+        leaked = [k for k, v in j["env"].items() if "secrets." in str(v)]
+        assert not leaked, f"{name}: {leaked} are job-wide; give them to the step that runs the job only"
+        installs = [s for s in j["steps"] if "pip install" in s.get("run", "")]
+        assert installs and not any("secrets." in str(s.get("env", "")) for s in installs)
+
+
 def test_the_expected_workflows_exist():
     assert {p.name for p in FILES} == {"ci.yml", "ingest.yml", "pattern.yml", "terrain.yml", "keepalive.yml"}
 
@@ -69,7 +86,7 @@ def test_pattern_job_gets_no_database_credentials():
     text = (WF / "pattern.yml").read_text(encoding="utf-8")
     assert "SNOW_DB_URL" not in text and "SNOW_DB_" not in text
     assert "--only pattern" in text
-    env = load("pattern.yml")["jobs"]["pattern"]["env"]
+    env = run_env("pattern.yml", "pattern")
     assert env["SNOW_STORAGE"] == "r2" and env["SNOW_R2_SECRET_ACCESS_KEY"] == "${{ secrets.SNOW_R2_SECRET_ACCESS_KEY }}"
 
 
@@ -78,13 +95,13 @@ def test_data_jobs_write_files_to_r2_and_no_longer_get_the_supabase_service_key(
     """The files moved to R2 (no egress fee), so nothing needs the all-powerful Supabase service-role key any more."""
     text = (WF / name).read_text(encoding="utf-8")
     assert "secrets.SNOW_SUPABASE_KEY" not in text
-    env = load(name)["jobs"][name.split(".")[0]]["env"]
+    env = run_env(name, name.split(".")[0])
     assert env["SNOW_R2_ENDPOINT"] == "${{ vars.SNOW_R2_ENDPOINT }}"                   # an address, not a secret
     assert env["SNOW_R2_ACCESS_KEY_ID"] == "${{ secrets.SNOW_R2_ACCESS_KEY_ID }}"
 
 
 def test_ingest_job_configuration():
-    env = load("ingest.yml")["jobs"]["ingest"]["env"]
+    env = run_env("ingest.yml", "ingest")
     assert env["SNOW_ROLE"] == "ingest" and env["SNOW_STORAGE"] == "r2" and env["SNOW_DB_SCHEMA"] == "snow"
     assert env["SNOW_DB_URL"] == "${{ secrets.SNOW_DB_URL }}" and "SNOW_SUPABASE_KEY" not in env
     assert env["SNOW_SUPABASE_URL"] == "${{ vars.SNOW_SUPABASE_URL }}"              # the project URL is not a secret
@@ -166,7 +183,7 @@ def test_terrain_job_polls_every_run_and_is_not_part_of_the_weather_job():
     d = load("terrain.yml")
     text = (WF / "terrain.yml").read_text(encoding="utf-8")
     assert "--only terrain" in text and "--due" not in text and "SNOW_R2_" not in text and "SNOW_SUPABASE_KEY" not in text
-    env = d["jobs"]["terrain"]["env"]
+    env = run_env("terrain.yml", "terrain")
     assert env["SNOW_ROLE"] == "ingest" and env["SNOW_DB_URL"] == "${{ secrets.SNOW_DB_URL }}"
     assert "terrain.yml" in (WF / "keepalive.yml").read_text(encoding="utf-8")
 

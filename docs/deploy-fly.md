@@ -80,7 +80,8 @@ The two things that keep it there: forecast runs stay compressed until a single 
 ## Operating notes
 
 - **Logs:** `fly logs`. **Restart:** `fly machine restart`. **Remove everything:** `fly apps destroy <name>`.
-- **Rate limiting** is per machine and trusts Fly's `Fly-Client-IP` header for the visitor's address, which is correct behind Fly's proxy. Do not point another proxy at this app without checking that header.
+- **Rate limiting** is per machine and trusts Fly's `Fly-Client-IP` header for the visitor's address, which is correct behind Fly's proxy; an IPv6 visitor counts as its whole /64. `/api/` has `SNOW_RATE_LIMIT` (240 a minute) and pages plus static files have `SNOW_STATIC_RATE_LIMIT` (1200). `SNOW_MAX_MISSES` (3) caps how many uncached answers are built at once. Do not point another proxy (Cloudflare, say) at this app without changing `client_key` in `app/security.py`: Fly would then see the proxy's address for every visitor, and the whole site would share one budget. Also lock the origin so `<app>.fly.dev` cannot be used to go around the proxy.
+- **Fly has no hard spend cap.** Set a billing alert in the dashboard (and one on Supabase and R2): the limiters above bound a single visitor, not a crowd.
 - **The site never fetches data itself.** If the pages go stale, look at the GitHub Actions `ingest` runs (weather) or `terrain` runs (open lifts and trails), not at Fly.
 - **A database blip** does not restart the machine: `/healthz` checks only that the process is up, and the site keeps serving the dataset it has loaded until the database returns.
 

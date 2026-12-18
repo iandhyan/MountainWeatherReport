@@ -300,3 +300,63 @@ def test_storage_settings_validation():
         Settings.from_env({"SNOW_STORAGE": "supabase"})
     s = Settings.from_env({"SNOW_PATTERN_KEEP": "2", "SNOW_SUPABASE_BUCKET": "demo"})
     assert s.pattern_keep == 2 and s.supabase_bucket == "demo" and s.storage == "local"
+
+
+# ---------- names that do not exist (the web tier takes names from strangers) ----------
+def test_a_name_the_bucket_does_not_have_is_asked_for_once_not_on_every_request(r2, tmp_path):
+    web = CachedStore(r2_store(r2, RO), tmp_path)
+    name = "hrrr_20261119T12_f000_aaaaaa.png"                     # fits the pattern, is not in the bucket
+    for _ in range(5):
+        assert web.file_path(name) is None
+    assert sum(1 for m, p, _ in r2.log if m == "GET" and p.endswith(name)) == 1
+
+
+def test_a_missing_name_is_asked_for_again_once_it_has_been_stored_or_the_wait_is_over(r2, tmp_path, monkeypatch):
+    import time
+    web = CachedStore(r2_store(r2, RO), tmp_path)
+    name = "hrrr_20261119T12_f000_bbbbbb.png"
+    assert web.file_path(name) is None
+    r2_store(r2).put(name, b"PNG", "image/png")
+    assert web.file_path(name) is None                            # still inside the wait: a stranger cannot make us poll the bucket
+    real = time.monotonic
+    monkeypatch.setattr("app.blobstore.time.monotonic", lambda: real() + CachedStore.MISS_TTL_S + 1)
+    assert web.file_path(name).read_bytes() == b"PNG"
+
+
+def test_remembered_misses_are_bounded(r2, tmp_path, monkeypatch):
+    monkeypatch.setattr(CachedStore, "MISS_MAX", 20)
+    web = CachedStore(r2_store(r2, RO), tmp_path)
+    for i in range(200):
+        web.file_path(f"hrrr_20261119T12_f000_{i:06x}.png")
+    assert len(web._miss) <= 20
+
+
+def test_one_slow_download_does_not_hold_up_a_different_name(tmp_path):
+    import threading
+    from app.blobstore import LocalStore
+
+    class Slow(LocalStore):
+        def __init__(self, root):
+            super().__init__(root)
+            self.gate, self.inside = threading.Event(), threading.Event()
+
+        def get(self, name):
+            if name.endswith("cccccc.png"):
+                self.inside.set()
+                self.gate.wait(5)                                 # a bucket round trip that takes its time
+                return None
+            return b"PNG"
+
+    remote = Slow(tmp_path / "remote")
+    web = CachedStore(remote, tmp_path / "volume")
+    slow_name, other = "hrrr_20261119T12_f000_cccccc.png", "hrrr_20261119T12_f000_dddddd.png"
+    t = threading.Thread(target=lambda: web.file_path(slow_name))
+    t.start()
+    assert remote.inside.wait(5)
+    got = {}
+    t2 = threading.Thread(target=lambda: got.setdefault("p", web.file_path(other)))
+    t2.start()
+    t2.join(3)
+    assert not t2.is_alive() and got["p"].read_bytes() == b"PNG"  # served while the other name's bucket call is still in flight
+    remote.gate.set()
+    t.join(5)

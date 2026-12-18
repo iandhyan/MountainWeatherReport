@@ -22,6 +22,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
@@ -368,11 +369,16 @@ class CachedStore(BlobStore):
     `file_path(name)` makes the file available locally and returns its path, so the app can serve it without sending the browser to
     the bucket (and so without the bucket's egress being charged for every visitor)."""
 
+    MISS_TTL_S = 60.0           # an object the bucket does not have is not asked for again this soon
+    MISS_MAX = 2048             # names remembered as missing (bounded: a stranger can invent any number of valid-looking names)
+
     def __init__(self, remote: BlobStore, root: str | Path, max_mb: float = 300):
         self.remote = remote
         self.root = Path(root)
         self.max_bytes = int(max_mb * 1_000_000)
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()                      # short: bookkeeping and trimming, never a network call
+        self._miss: dict[str, float] = {}                  # name -> when the "not there" answer expires
+        self._fetching: dict[str, list] = {}               # name -> [lock, users]: one download per name, other names go on in parallel
 
     def _local(self, name: str) -> Path:
         return self.root / check_name(name)
@@ -386,15 +392,39 @@ class CachedStore(BlobStore):
             return p
         from .egress import METER
         with self._lock:
-            if p.is_file():
-                return p
-            METER.check()                                  # a spent read budget stops new downloads, never serving what is held
-            data = self.remote.get(name)
-            if data is None:
-                return None
-            LocalStore(self.root).put(name, data)
-            self._trim(keep=p)
-        return p
+            if self._miss.get(name, 0.0) > time.monotonic():
+                return None                                # asked for and absent a moment ago: no second bucket request
+            rec = self._fetching.setdefault(name, [threading.Lock(), 0])
+            rec[1] += 1
+        try:
+            # the lock is per name and the bucket call happens under it, not under self._lock: a stream of requests for names that do
+            # not exist (any 6 hex digits fit the pattern) used to queue every real download behind one bucket round trip each
+            with rec[0]:
+                if p.is_file():
+                    return p
+                METER.check()                              # a spent read budget stops new downloads, never serving what is held
+                data = self.remote.get(name)
+                if data is None:
+                    with self._lock:
+                        self._remember_missing(name)
+                    return None
+                LocalStore(self.root).put(name, data)
+                with self._lock:
+                    self._trim(keep=p)
+            return p
+        finally:
+            with self._lock:
+                rec[1] -= 1
+                if rec[1] == 0:
+                    self._fetching.pop(name, None)
+
+    def _remember_missing(self, name: str) -> None:        # caller holds self._lock
+        now = time.monotonic()
+        if len(self._miss) >= self.MISS_MAX:
+            self._miss = {k: t for k, t in self._miss.items() if t > now}
+            if len(self._miss) >= self.MISS_MAX:
+                self._miss.clear()
+        self._miss[name] = now + self.MISS_TTL_S
 
     def _trim(self, keep: Path) -> None:
         """Delete the oldest files until the folder fits the cap again (never the one just written)."""
@@ -415,6 +445,8 @@ class CachedStore(BlobStore):
 
     def put(self, name, data, content_type="application/octet-stream", cache=None):
         self.remote.put(name, data, content_type, cache)
+        with self._lock:
+            self._miss.pop(name, None)
 
     def exists(self, name):
         return self._local(name).is_file() or self.remote.exists(name)

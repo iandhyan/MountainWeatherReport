@@ -27,6 +27,7 @@ kept and only the trails are updated.
 """
 from __future__ import annotations
 
+import collections
 import difflib
 import html
 import importlib
@@ -170,7 +171,9 @@ def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] |
     in pieces) and all take that name's status.
     `sections` (feed name folded with `skey` -> feature ids, see `load_sections`) takes a row to exactly those features, whatever
     they are called: a run the feed lists in sections that the map draws as one name. Such a row never goes through
-    name matching, so it is never "unmatched" and never merges with its sibling rows."""
+    name matching, so it is never "unmatched" and never merges with its sibling rows.
+    A feature may carry `split` {"at": vertex, "rest": status, "by": trail name}: its note says the run is open only down to where `by`
+    meets it (`stop_vertex`). The page cuts the line there: the first piece takes `status`, the second `rest`."""
     aliases = aliases or {}
     sections = sections or {}
     by_key: dict[tuple[str, str], list[dict]] = {}
@@ -221,22 +224,113 @@ def build_view(rid: str, items: list[dict], geo: dict, aliases: dict[str, str] |
             resolved[slot] = (item, how)
 
     out, counts = [], {k: {"open": 0, "scheduled": 0, "total": 0} for k in ("trail", "lift")}
+    pieces = collections.Counter(f"{f['properties']['kind']}|{norm(f['properties'].get('name', ''))}" for f in feats)
     for f in feats:
         p = f["properties"]
         slot = f"{p['kind']}|{norm(p.get('name', ''))}"
         hit = (claimed[p["id"]], "section") if p["id"] in claimed else resolved.get(slot)
-        out.append({"id": p["id"],
-                    "status": hit[0]["status"] if hit else "unknown",
-                    "matched": hit[1] if hit else "none",
-                    "difficulty": (hit[0].get("difficulty") if hit else None),
-                    "groomed": (hit[0].get("groomed") if hit else None),
-                    "note": (hit[0].get("note") if hit else None)})
+        row = {"id": p["id"],
+               "status": hit[0]["status"] if hit else "unknown",
+               "matched": hit[1] if hit else "none",
+               "difficulty": (hit[0].get("difficulty") if hit else None),
+               "groomed": (hit[0].get("groomed") if hit else None),
+               "note": (hit[0].get("note") if hit else None)}
+        # open only part of the way (see "a run that is open only part of the way down"): one line, drawn in one piece, whose note says where
+        if hit and hit[1] != "section" and p["kind"] == "trail" and hit[0].get("note") and pieces[slot] == 1 and f["geometry"]["type"] == "LineString":
+            stop = stop_vertex(hit[0]["note"], f["geometry"]["coordinates"], (g for g in feats if g is not f), aliases)
+            if stop:
+                row["split"] = {"at": stop[0], "rest": "closed", "by": stop[1]}
+        out.append(row)
     for it in items:                                 # counts come from the feed itself, not from what drew on the map
         c = counts[it["kind"]]
         c["total"] += 1
         c["open"] += it["status"] == "open"
         c["scheduled"] += it["status"] == "scheduled"
     return {"features": out, "unmatched": sorted(set(unmatched)), "counts": counts}
+
+
+# ---------- a run that is open only part of the way down ----------
+# The feeds give a run ONE status and put the rest in its note: "Upper Too Much is open to the traverse to Oh No Bowl. Alpine Lift is not
+# open.", "Open from the top down to Easy Road", "Open to A-Road". The map used to draw the whole line open. The rule below is general, not a
+# list of runs: read WHERE the run stops from the note (`stop_targets`), find the trail it names where that trail meets this one on the
+# map (`stop_vertex`), and `build_view` reports `split` on the feature: the page cuts the line at that vertex, the upper piece takes the
+# run's status and the rest reads closed. A note we cannot place (no trail of that name meets the run, a run drawn in several pieces)
+# changes nothing: the run keeps one status and its "!" note. OSM draws pistes downhill, so the line's start is its top.
+_OPEN_TO = re.compile(r"\bopen(?:s|ed)?\s+(?:from the top\s+)?(?:down\s+)?to\s+(?P<t>[^.;]+)", re.I)
+_UPPER_TO = re.compile(r"^\s*upper\b[^.;]*?\bto\s+(?P<t>[^.;]+)", re.I)             # "Upper American Flyer to High Point Bypass"
+_STOP_SEP = re.compile(r"\s+(with access to|past|to|then|and)\s+", re.I)
+_STOP_FOLLOW = {"with access to", "past"}      # a later clause names a stop too ("to the road with access to Slot Car Track"); "to Oh No Bowl" is where you go on to
+SPLIT_EDGE = 0.04                              # a meeting this near either end of the run is not a stop
+
+
+def stop_targets(note: str) -> list[tuple[str, bool]]:
+    """[(name as the note says it, generic)] in the order to try them: where the resort says the run is open to. `generic` is "the
+    traverse" / "the road" (a kind of trail, not its name). [] when the note does not say a run is open to somewhere."""
+    m = _OPEN_TO.search(note or "") or _UPPER_TO.match(note or "")
+    if not m:
+        return []
+    parts = _STOP_SEP.split(m.group("t").strip())            # [clause, separator, clause, separator, clause ...]
+    clauses = [parts[0]] + [parts[i + 1] for i in range(1, len(parts) - 1, 2) if parts[i].lower() in _STOP_FOLLOW]
+    return [(c.strip(), c.strip().lower().startswith("the ")) for c in clauses if c.strip()]
+
+
+def meetings(coords: list, others: Iterable[dict]) -> list[tuple[int, str]]:
+    """[(vertex index of `coords`, name)] where another named trail ends on the line, shares a vertex with it or crosses it, away from
+    the line's two ends, along the line. Several for one trail when it meets the line more than once."""
+    import numpy as np
+
+    def metres(c):
+        c = np.asarray(c, float)
+        return np.c_[c[:, 0] * np.cos(np.radians(coords[0][1])), c[:, 1]] * 111000.0
+
+    P = metres(coords)
+    seg = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    total = float(seg[-1]) or 1.0
+    found: dict[tuple[int, str], None] = {}
+    for f in others:
+        name = f["properties"].get("name")
+        if not name or f["properties"].get("kind") != "trail" or f["geometry"]["type"] != "LineString" or len(f["geometry"]["coordinates"]) < 2:
+            continue
+        Q = metres(f["geometry"]["coordinates"])
+        d = np.linalg.norm(P[:, None, :] - Q[None, :, :], axis=2)                  # vertex to vertex
+        for qi in range(len(Q)):
+            j = int(d[:, qi].argmin())
+            if d[j, qi] < (6 if qi in (0, len(Q) - 1) else 2):
+                found[(j, name)] = None
+        a, b = P[:-1, None, :], P[1:, None, :]                                       # segment crossings, no shared vertex
+        c, e = Q[None, :-1, :], Q[None, 1:, :]
+        r, s2 = b - a, e - c
+        den = r[..., 0] * s2[..., 1] - r[..., 1] * s2[..., 0]
+        den = np.where(np.abs(den) < 1e-9, np.nan, den)
+        t = ((c[..., 0] - a[..., 0]) * s2[..., 1] - (c[..., 1] - a[..., 1]) * s2[..., 0]) / den
+        u = ((c[..., 0] - a[..., 0]) * r[..., 1] - (c[..., 1] - a[..., 1]) * r[..., 0]) / den
+        for i, _k in zip(*np.nonzero((t >= 0) & (t <= 1) & (u >= 0) & (u <= 1))):
+            found[(int(i if t[i, _k] < 0.5 else i + 1), name)] = None
+    return sorted((j, n) for j, n in found if SPLIT_EDGE * total < seg[j] < (1 - SPLIT_EDGE) * total)
+
+
+def stop_vertex(note: str, coords: list, others: Iterable[dict], aliases: dict[str, str] | None = None) -> tuple[int, str] | None:
+    """(vertex, name of the trail it stops at) for a run whose note says it is open down to somewhere that meets it on the map, else None.
+    The note's first clause is tried first: a generic one ("the traverse") takes a trail whose last word is that word, a named one
+    ("Easy Road", "A-Road") a trail of that name (spelling a little off is fine). Only if that finds nothing, the clauses after
+    "with access to". A name the resort uses that the map spells otherwise goes through the resort's alias file. When a trail meets the
+    run more than once, the first meeting from the top."""
+    targets = stop_targets(note)
+    if not targets:
+        return None
+    met = meetings(coords, others)
+    if not met:
+        return None
+    for text, generic in targets:
+        want = norm(text)
+        if not want:
+            continue
+        want = (aliases or {}).get(want) or want
+        for j, name in met:                                    # top first
+            n = norm(name)
+            if (generic and n.split()[-1:] == want.split()[-1:]) or (not generic and (n == want or difflib.SequenceMatcher(None, n, want).ratio() >= FUZZY_CUTOFF)):
+                return j, name
+    return None
 
 
 _ORDER = {"open": 0, "hold": 1, "scheduled": 2, "closed": 3}
@@ -801,7 +895,7 @@ def operational(note: str) -> str:
     clock = bool(_CLOCK.search(note))
     if len(note) > _BLURB_LEN and not clock:
         return ""
-    return note if clock or _NOTE_WORDS.search(note) else ""
+    return note if clock or _NOTE_WORDS.search(note) or _UPPER_TO.match(note) else ""      # "Upper American Flyer to High Point Bypass": open down to there
 
 
 # the feed's own status wording that carries a note the plain status lacks (Mtn Powder: "Lower Open", "Open Ski & Ride School Only")

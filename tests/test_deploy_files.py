@@ -111,7 +111,7 @@ def test_compose_runs_the_full_target_with_persistent_volumes():
 
 # ---------- self-hosted assets ----------
 PAGES = sorted((ROOT / "static" / "pages").glob("*.html"))
-TILE_HOSTS = ("server.arcgisonline.com",)
+TILE_HOSTS = ("server.arcgisonline.com", "basemap.nationalmap.gov")
 
 
 def test_no_page_asks_google_for_fonts_and_every_page_loads_the_local_ones():

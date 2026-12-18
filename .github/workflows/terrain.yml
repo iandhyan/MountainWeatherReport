@@ -36,7 +36,6 @@ jobs:
     timeout-minutes: 350       # the loop stops itself at 330 (app/terrain_hold.py MAX_MIN); a hosted job is killed at 360
     env:
       SNOW_ROLE: ingest
-      SNOW_DB_URL: ${{ secrets.SNOW_DB_URL }}
       SNOW_DB_SCHEMA: snow
       SNOW_CONTACT: ${{ vars.SNOW_CONTACT }}
       # a pass reads about 30 KB per resort (about 6 MB over a day of nine passes); the cap only stops a bug from reading a run's worth
@@ -50,7 +49,10 @@ jobs:
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements.txt
       # No --lenient: this job exists for terrain, so a feed that broke should show as a failed run (the summary names the resort)
+      # the database credential is given to this one step only: `pip install` above runs third-party setup code and must not see it
       - name: Terrain
+        env:
+          SNOW_DB_URL: ${{ secrets.SNOW_DB_URL }}
         run: python -m app.ingest_once --only terrain --hold --handover-file "$RUNNER_TEMP/handover" --summary "$GITHUB_STEP_SUMMARY"
       # Marks remain today and this run is at its time limit: start the next one (it begins with a poll of its own). `always()` so a
       # failed pass still hands on. Never when the loop ended because the day is over, or when it crashed early (no file: no loop of

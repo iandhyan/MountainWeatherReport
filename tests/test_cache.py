@@ -193,3 +193,69 @@ def test_concurrent_identical_requests_compute_once():
     for t in threads:
         t.join(10)
     assert out == [200] * 5 and len(calls) == 1
+
+
+# ---------- a flood of requests that all miss ----------
+def test_only_a_few_answers_are_computed_at_once_and_a_waiter_gets_a_503_not_a_hang():
+    import pytest
+    from fastapi import HTTPException
+    c = ResponseCache(100_000, max_misses=1, wait_s=0.2)
+    release, started = threading.Event(), threading.Event()
+
+    @cached(lambda: c, lambda: "v1", ttl=None)
+    def slow(n: int):
+        started.set()
+        release.wait(5)
+        return {"n": n}
+
+    @cached(lambda: c, lambda: "v1", ttl=None)
+    def quick(n: int):
+        return {"n": n}
+
+    quick(n=1)                                                    # already cached: needs no slot
+    t = threading.Thread(target=lambda: slow(n=1))
+    t.start()
+    assert started.wait(5)
+    with pytest.raises(HTTPException) as e:
+        slow(n=2)                                                 # a different key: needs a slot, none free
+    assert e.value.status_code == 503 and e.value.headers["Retry-After"]
+    assert quick(n=1).status_code == 200                          # the answers already held keep being served while the slot is busy
+    assert c.stats()["refused"] == 1
+    release.set()
+    t.join(5)
+    assert slow(n=2).status_code == 200                           # the slot came back
+
+
+def test_a_failing_computation_gives_its_slot_back():
+    import pytest
+    c = ResponseCache(100_000, max_misses=1, wait_s=0.2)
+
+    @cached(lambda: c, lambda: "v1", ttl=None)
+    def boom(n: int):
+        raise ValueError("bad")
+
+    for _ in range(3):
+        with pytest.raises(ValueError):
+            boom(n=1)                                             # three failures in a row: were the slot leaked, the second would be a 503
+
+
+def test_normalize_makes_near_identical_requests_one_entry_and_one_computation():
+    calls = []
+
+    @cached(lambda: c, lambda: "v1", ttl=None, normalize=lambda kw: {**kw, "x": round(kw["x"])})
+    def f(x: float):
+        calls.append(x)
+        return {"x": x}
+    c = ResponseCache(100_000)
+    for x in (3.0, 3.0001, 2.9, 3.2):
+        f(x=x)
+    assert calls == [3]                                           # the function also ran with the snapped value, so the entry is true for all
+    assert c.stats()["entries"] == 1 and c.stats()["hits"] == 3
+
+
+def test_no_slot_limit_by_default():
+    c = ResponseCache(1000)
+    with c.slot():
+        with c.slot():
+            with c.slot():
+                pass
