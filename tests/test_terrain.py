@@ -667,6 +667,7 @@ def test_history_lists_days_and_what_opened_or_closed(tmp_path):
     assert empty["days"] == [] and empty["latest"] is None
     terrain.record_day(a, "copper", [item("Super Bee", "open", "lift"), item("Hoodoo", "closed"), item("Bouncer", "open")], now=DEC6_10AM)
     terrain.record_day(a, "copper", [item("Super Bee", "closed", "lift"), item("Hoodoo", "open"), item("Bouncer", "open")], now=DEC7_10AM)
+    terrain.record_day(a, "copper", [item("American Eagle", "open", "lift")], now=DEC7_10AM)      # a lift runs, so Super Bee's stop counts
     h = terrain.history(a, "copper", days=30)
     assert [d["day"] for d in h["days"]] == ["2025-12-06", "2025-12-07"]
     assert h["latest"] == "2025-12-07" and h["previous"] == "2025-12-06"

@@ -451,8 +451,7 @@ def store(archive, rid: str, items: list[dict], now: float | None = None, live: 
 
 
 def _store(archive, rid: str, items: list[dict], now: float | None, live: bool) -> tuple[str, dict | None, list[dict]]:
-    """`store`, also returning the document that was there before and the items that are stored now (what `poll` needs to say
-    what opened, without a second read of the same document)."""
+    """`store`, also returning the document that was there before and the items that are stored now (what the digest counts)."""
     old = archive.kv_get(kv_key(rid))
     if not live and old:
         kept = [i for i in old.get("items", []) if i.get("kind") == "lift"]
@@ -543,7 +542,13 @@ def _counts(names: dict[str, str]) -> list[int]:
 
 
 def record_day(archive, rid: str, items: list[dict], now: float | None = None, live: bool = True) -> str:
-    """Fold one poll into the day's document and the per-day summary (one read, one write). Returns the day. With `live` False
+    """`_record_day`, returning only the day."""
+    return _record_day(archive, rid, items, now, live)[0]
+
+
+def _record_day(archive, rid: str, items: list[dict], now: float | None, live: bool) -> tuple[str, dict, dict]:
+    """Fold one poll into the day's document and the per-day summary (one read, one write). Returns the day, its document and the summary (what
+    `record_poll` needs, without a second read). With `live` False
     (see `lifts_live`) only the trails are folded in: a night poll's "closed" lifts say nothing about the day."""
     now = time.time() if now is None else now
     day = day_of(now, resort_tz(rid))
@@ -562,16 +567,46 @@ def record_day(archive, rid: str, items: list[dict], now: float | None = None, l
     summary = got.get(k2) or {"v": 1, "days": {}}
     summary["days"][day] = {"trail": _counts(doc["trail"]), "lift": _counts(doc["lift"]), "polls": doc["polls"]}
     archive.kv_set_many({k1: doc, k2: summary})
-    return day
+    return day, doc, summary
+
+
+# ---------- one day against another ----------
+# What is new is a difference between DAYS, never between two polls: lifts read closed before they spin up and some feeds shut their
+# runs overnight, so comparing polls "closes" and "opens" the whole mountain every day. A day document holds each name's best status
+# of the day, which has none of that in it.
+def day_base(days: dict, day: str, kind: str) -> str | None:
+    """The day `day` is compared with, for runs or lifts (`kind`): the last earlier polled day with anything of that kind open, so
+    a day the resort was shut (or no poll found a lift running) does not make the next one "all new". Before the first opening it
+    is the last earlier day that listed the kind. Days that are copies (see `fill_gaps`) are not used. None = nothing earlier."""
+    listed = [d for d, e in days.items() if d < day and e[kind][1] and not e.get("filled_from")]
+    return max((d for d in listed if days[d][kind][0]), default=max(listed, default=None))
+
+
+def day_delta(doc: dict, bases: dict[str, dict | None]) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """(opened, closed) names by kind: day document `doc` against `bases[kind]`, the day document that kind is compared with.
+    Only names both days list are compared (a feed that adds or drops rows is a change of feed, not of snow; a day with no lift
+    reading must not make every lift new). A day with nothing of a kind open reports no closures of that kind: it is a shut day or
+    a morning before the lifts run."""
+    opened, closed = {}, {}
+    for kind in ("lift", "trail"):
+        now, was = doc.get(kind) or {}, (bases.get(kind) or {}).get(kind) or {}
+        both = sorted(n for n in now if n in was)
+        running = any(st == "open" for st in now.values())
+        opened[kind] = [n for n in both if now[n] == "open" and was[n] != "open"]
+        closed[kind] = [n for n in both if running and was[n] == "open" and now[n] != "open"]
+    return opened, closed
 
 
 # ---------- the digest (Outlook, Resorts, the resort page's strip) and the log of new terrain ----------
 # terrain/summary   {resort id: {"trail": [open, total], "lift": [open, total], "checked": ts}}: one small read for every resort
-# terrain/events    newest first, what a poll found opened or closed since the poll before it. Capped (EVENTS_MAX entries, EVENTS_DAYS
-#                   days, EVENT_NAMES names per list) so it stays a few tens of KB however busy opening week is.
+# terrain/events    {"v": 2, "events": [...], "done": {resort id: last day whose closures are in}}. One entry per resort and day,
+#                   newest day first: what is open that day and was not on the day it is compared with (`day_base`). Today's entry
+#                   holds openings only, because a run or lift not open yet may still open; the day's closures are added by the first
+#                   poll of a later day. Capped (EVENTS_MAX entries, EVENTS_DAYS days, EVENT_NAMES names per list).
 SUMMARY_KEY = KV_PREFIX + "summary"
 EVENTS_KEY = KV_PREFIX + "events"
-EVENTS_MAX, EVENTS_DAYS, EVENT_NAMES = 80, 7, 8
+EVENTS_V = 2
+EVENTS_MAX, EVENTS_DAYS, EVENT_NAMES = 160, 7, 8
 
 
 def _best(items: list[dict]) -> dict[str, dict[str, str]]:
@@ -584,41 +619,57 @@ def _best(items: list[dict]) -> dict[str, dict[str, str]]:
     return out
 
 
-def changes_between(old_items: list[dict], new_items: list[dict]) -> dict | None:
-    """What a poll found: {"o": {kind: [names]}, "c": {...}, "n": counts, "first": bool}, or None when nothing opened or closed.
-    Only names both documents list are compared (a feed that adds or drops rows is a change of feed, not of snow). `first` says
-    no run was open before this poll; `record_poll` keeps it only if no earlier day of the history had an open run either."""
-    a, b = _best(old_items), _best(new_items)
-    opened = {k: sorted(n for n, st in b[k].items() if st == "open" and n in a[k] and a[k][n] != "open") for k in a}
-    closed = {k: sorted(n for n, st in b[k].items() if st != "open" and a[k].get(n) == "open") for k in a}
+def _day_entry(rid: str, day: str, doc: dict, days: dict, docs: dict, final: bool) -> dict | None:
+    """The log entry of one day (without its time `t`), or None when nothing is new. `final`: the day is over, list closures."""
+    at = {k: day_base(days, day, k) for k in ("lift", "trail")}
+    opened, closed = day_delta(doc, {k: docs.get(day_key(rid, d)) if d else None for k, d in at.items()})
+    if not final:
+        closed = {}
     if not any(opened.values()) and not any(closed.values()):
         return None
     cut = lambda d: {k: v[:EVENT_NAMES] for k, v in d.items() if v}         # noqa: E731
     cnt = lambda d: {k: len(v) for k, v in d.items() if v}                  # noqa: E731
-    return {"o": cut(opened), "c": cut(closed), "on": cnt(opened), "cn": cnt(closed),
-            "first": bool(opened["trail"]) and not any(st == "open" for st in a["trail"].values())}
+    first = bool(opened["trail"]) and not any(e["trail"][0] for d, e in days.items() if d < day)     # the first open run on record
+    return {"id": rid, "day": day, "base": max(d for d in at.values() if d), "o": cut(opened), "c": cut(closed),
+            "on": cnt(opened), "cn": cnt(closed), "first": first}
 
 
-def record_poll(archive, rid: str, old: dict | None, items: list[dict], now: float) -> None:
-    """After a good poll: refresh the resort's line in the digest, and log what opened or closed since the stored document. The
-    first poll of a resort (nothing to compare with) logs nothing, so a new resort never announces its whole map."""
+def record_poll(archive, rid: str, items: list[dict], today: str, doc: dict, summary: dict, now: float) -> None:
+    """After a good poll: refresh the resort's line in the digest and its entries in the log of new terrain. `today`, `doc` and
+    `summary` come from `_record_day`. Rewrites today's entry and finishes the days that ended since the last time (adding their
+    closures); a resort not in the log yet gets its last EVENTS_DAYS from the stored day documents. A first recorded day has nothing
+    to compare with, so a new resort never announces its whole map. Reads the comparison day (about 5 KB) and the log."""
     best = _best(items)
     got = archive.kv_get(SUMMARY_KEY) or {"v": 1, "resorts": {}}
     got["resorts"][rid] = {"trail": _counts(best["trail"]), "lift": _counts(best["lift"]), "checked": now}
     archive.kv_set(SUMMARY_KEY, got)
-    if not old:
-        return
-    ch = changes_between(old.get("items", []), items)
-    if not ch:
-        return
-    if ch["first"]:                                  # the first open run on record, not just the first one of this morning
-        today = day_of(now, resort_tz(rid))
-        seen = (archive.kv_get(days_key(rid)) or {"days": {}})["days"]
-        ch["first"] = not any(v["trail"][0] for d, v in seen.items() if d < today)
-    doc = archive.kv_get(EVENTS_KEY) or {"v": 1, "events": []}
-    horizon = now - EVENTS_DAYS * 86400
-    doc["events"] = ([{"t": now, "id": rid, **ch}] + [e for e in doc["events"] if e["t"] >= horizon])[:EVENTS_MAX]
-    archive.kv_set(EVENTS_KEY, doc)
+
+    days = summary["days"]
+    log = archive.kv_get(EVENTS_KEY)
+    if not log or log.get("v") != EVENTS_V:           # entries of the old poll-to-poll log are wrong: start again
+        log = {"v": EVENTS_V, "events": [], "done": {}}
+    log["events"] = [e for e in log["events"] if "day" in e]      # a job still running the old code adds entries without one
+    done = log["done"].get(rid, "")
+    horizon = _day_plus(today, -EVENTS_DAYS)
+    todo = [d for d in sorted(days) if max(done, horizon) < d <= today and not days[d].get("filled_from")]
+    want = {day_key(rid, d) for d in todo if d != today}
+    want |= {day_key(rid, b) for d in todo for b in (day_base(days, d, "lift"), day_base(days, d, "trail")) if b}
+    docs = archive.kv_get_many(sorted(want)) if want else {}
+    mine = {e["day"]: e for e in log["events"] if e["id"] == rid}
+    for d in todo:
+        ddoc = doc if d == today else docs.get(day_key(rid, d))
+        if ddoc:
+            entry = _day_entry(rid, d, ddoc, days, docs, final=d < today)
+            had = mine.pop(d, None)
+            if entry:
+                same = had and had["o"] == entry["o"] and had["on"] == entry["on"]       # `t` = when the openings last changed
+                entry["t"] = had["t"] if same else now if d == today else (ddoc.get("last") or now)
+                mine[d] = entry
+        if d < today:
+            log["done"][rid] = d
+    events = [e for e in log["events"] if e["id"] != rid] + list(mine.values())
+    log["events"] = sorted((e for e in events if e["day"] > horizon), key=lambda e: (e["day"], e["t"]), reverse=True)[:EVENTS_MAX]
+    archive.kv_set(EVENTS_KEY, log)
 
 
 def digest(archive, days: int = EVENTS_DAYS, now: float | None = None) -> dict:
@@ -630,36 +681,37 @@ def digest(archive, days: int = EVENTS_DAYS, now: float | None = None) -> dict:
     cut = (time.time() if now is None else now) - max(days, 1) * 86400
     rows = [{"id": rid, "name": BY_ID[rid]["name"], "state": BY_ID[rid].get("state") or "CO", **v, "lifts_only": lifts_only(rid)}
             for rid, v in sm["resorts"].items() if rid in RESORT_IDS and rid in BY_ID]
-    return {"resorts": rows, "events": [e for e in ev["events"] if e["t"] >= cut and e["id"] in RESORT_IDS],
+    return {"resorts": rows, "events": [e for e in ev["events"] if "day" in e and e["t"] >= cut and e["id"] in RESORT_IDS],
             "updated": max((v["checked"] for v in sm["resorts"].values()), default=None)}
 
 
-def history(archive, rid: str, days: int = 60) -> dict | None:
-    """What /api/terrain/<id>/history serves: open counts by day, and what opened or closed on the newest day compared with the
-    day before it. Reads the summary, then two day documents (about 10 KB in all, memoised on the web tier). None = unknown resort."""
+def history(archive, rid: str, days: int = 60, now: float | None = None) -> dict | None:
+    """What /api/terrain/<id>/history serves: open counts by day, and what opened or closed on the newest day compared with the day
+    before it (`day_base`, `day_delta`). `closed` is empty while that day is not over (`complete` False): something not open yet may
+    still open. Reads the summary, then two or three day documents (about 10 KB, memoised on the web tier). None = unknown resort."""
     if rid not in RESORT_IDS:
         return None
     summary = _read(archive, days_key(rid)) or {"days": {}}
     keys = sorted(summary["days"])
     series = [{"day": d, **summary["days"][d]} for d in keys[-max(days, 1):]]
-    out = {"id": rid, "days": series, "latest": None, "previous": None, "opened": [], "closed": []}
+    out = {"id": rid, "days": series, "latest": None, "previous": None, "complete": True, "opened": [], "closed": []}
     if not keys:
         return out
-    newest, prev = keys[-1], (keys[-2] if len(keys) > 1 else None)
-    want = [day_key(rid, newest)] + ([day_key(rid, prev)] if prev else [])
-    docs = (getattr(archive, "kv_get_many_read", None) or archive.kv_get_many)(want)
-    a = docs.get(day_key(rid, newest))
-    b = docs.get(day_key(rid, prev)) if prev else None
+    newest = keys[-1]
     out["latest"] = newest
-    if a and b:
-        out["previous"] = prev
-        for kind in ("lift", "trail"):
-            for name in sorted(a[kind]):
-                now_open, was_open = a[kind][name] == "open", b[kind].get(name) == "open"
-                if now_open and not was_open:
-                    out["opened"].append({"kind": kind, "name": name})
-                elif was_open and not now_open:
-                    out["closed"].append({"kind": kind, "name": name})
+    out["complete"] = newest < day_of(time.time() if now is None else now, resort_tz(rid))
+    at = {k: day_base(summary["days"], newest, k) for k in ("lift", "trail")}
+    bases = {d for d in at.values() if d}
+    if not bases:
+        return out
+    docs = (getattr(archive, "kv_get_many_read", None) or archive.kv_get_many)([day_key(rid, d) for d in sorted(bases | {newest})])
+    a = docs.get(day_key(rid, newest))
+    if a:
+        out["previous"] = max(bases)
+        opened, closed = day_delta(a, {k: docs.get(day_key(rid, d)) if d else None for k, d in at.items()})
+        out["opened"] = [{"kind": k, "name": n} for k in ("lift", "trail") for n in opened[k]]
+        if out["complete"]:
+            out["closed"] = [{"kind": k, "name": n} for k in ("lift", "trail") for n in closed[k]]
     return out
 
 
@@ -710,14 +762,24 @@ def window_changes(archive, rid: str) -> dict | None:
     difficulty colour when the live document has it), those that were open and are not now (`closed`), and the ids of the map
     features that lit up (`ids`: the same name matching as the page, so a run the feed lists in sections lights only its pieces).
     A day document holds each name's BEST status of its day, so "opened since Sunday" means: not open at any poll on Sunday, open at
-    some poll today. Reads the summary and up to three day documents (about 25 KB, memoised on the web tier). None = unknown resort."""
+    some poll today. Names are compared by `day_delta`, and a base day with nothing of a kind open gives way to the last day that
+    had (label and `base` stay the window's). Reads the summary and about three day documents (25 KB, memoised on the web tier).
+    None = unknown resort."""
     if rid not in RESORT_IDS:
         return None
     summary = _read(archive, days_key(rid)) or {"days": {}}
     plan = window_days(list(summary["days"]))
     if plan is None:
         return {"id": rid, "today": max(summary["days"], default=None), "windows": []}
-    want = {plan["today"], *(w["base"] for w in plan["windows"])}
+    def kind_base(base: str, kind: str) -> str:
+        """The window's day, unless nothing of this kind was open on it: then the last day before it when something was."""
+        if (summary["days"][base].get(kind) or [1])[0]:
+            return base
+        had = [d for d, e in summary["days"].items() if d < base and e[kind][0] and not e.get("filled_from")]
+        return max(had, default=base)
+
+    at = {w["base"]: {k: kind_base(w["base"], k) for k in ("lift", "trail")} for w in plan["windows"]}
+    want = {plan["today"], *at, *(d for by_kind in at.values() for d in by_kind.values())}
     docs = (getattr(archive, "kv_get_many_read", None) or archive.kv_get_many)([day_key(rid, d) for d in sorted(want)])
     today = docs.get(day_key(rid, plan["today"]))
     if not today:
@@ -725,21 +787,20 @@ def window_changes(archive, rid: str) -> dict | None:
     live = load(archive, rid) or {}
     hard = {(i["kind"], i["name"]): i.get("difficulty") for i in live.get("items", [])}
     geo = load_geo(rid)
-    now_ids = _open_ids(rid, _day_items(today), geo) if geo else set()
     windows = []
     for w in plan["windows"]:
         before = docs.get(day_key(rid, w["base"]))
         if not before:
             continue
-        opened, closed = [], []
-        for kind in ("lift", "trail"):
-            for name in sorted(today[kind]):
-                was, now = before[kind].get(name) == "open", today[kind][name] == "open"
-                if now and not was:
-                    opened.append({"kind": kind, "name": name, "difficulty": hard.get((kind, name))})
-                elif was and not now:
-                    closed.append({"kind": kind, "name": name})
-        ids = sorted(now_ids - _open_ids(rid, _day_items(before), geo)) if geo else []
+        bases = {k: docs.get(day_key(rid, d)) or before for k, d in at[w["base"]].items()}
+        new, gone = day_delta(today, bases)
+        opened = [{"kind": k, "name": n, "difficulty": hard.get((k, n))} for k in ("lift", "trail") for n in new[k]]
+        closed = [{"kind": k, "name": n} for k in ("lift", "trail") for n in gone[k]]
+        ids = []
+        if geo:                                        # the map lights the same names: only those both days list
+            then = [i for k in ("trail", "lift") for i in _day_items(bases[k]) if i["kind"] == k]
+            now = [i for i in _day_items(today) if i["name"] in (bases[i["kind"]].get(i["kind"]) or {})]
+            ids = sorted(_open_ids(rid, now, geo) - _open_ids(rid, then, geo))
         windows.append({"key": w["key"], "base": w["base"], "label": w["label"], "merged": w["merged"],
                         "filled_from": before.get("filled_from"),       # the base day is a copy of this real day (see `fill_gaps`)
                         "opened": opened, "closed": closed, "ids": ids})
@@ -1140,10 +1201,10 @@ def poll(archive, client, rid: str, now: float | None = None) -> tuple[str, list
         return "empty", unmapped      # a feed that returns nothing is treated as a failure: never replace good data with it
     now = time.time() if now is None else now
     live = lifts_live(now, resort_tz(rid))
-    out, old, kept = _store(archive, rid, items, now, live)
-    record_day(archive, rid, items, now, live)    # every good poll, changed or not: each day with a poll gets its document
+    out, _, kept = _store(archive, rid, items, now, live)
+    today, doc, summary = _record_day(archive, rid, items, now, live)    # every good poll, changed or not: each day gets its document
     try:                                          # the digest and the log are extras: their trouble never costs the status
-        record_poll(archive, rid, old, kept, now)
+        record_poll(archive, rid, kept, today, doc, summary, now)
     except Exception:
         pass
     if reports:                                   # after the terrain is safely stored: a snow-report problem never costs the status

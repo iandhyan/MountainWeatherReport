@@ -32,73 +32,141 @@ def test_a_section_listed_twice_counts_once_as_its_most_open_one(tmp_path):
     assert terrain.digest(a)["resorts"][0]["trail"] == [1, 2]
 
 
-def test_the_first_poll_logs_nothing_then_what_opens_and_closes_is_logged(tmp_path):
+# DEC6_10AM is 10:00 in Denver on Sat 2025-12-06; D(n) is n days later at the same hour
+def D(n, hour=10):
+    return DEC6_10AM + n * 24 * H + (hour - 10) * H
+
+
+def lifts(status, *names):
+    return [item(n, status, "lift") for n in names]
+
+
+def log(a, now):
+    return terrain.digest(a, now=now)["events"]
+
+
+def test_a_first_day_logs_nothing_and_the_next_one_logs_what_opened(tmp_path):
     a = Archive(tmp_path / "a.db")
-    poll(a, RID, [item("A", "closed"), item("B", "open"), item("Zephyr", "closed", "lift")], DEC6_10AM)
-    assert terrain.digest(a)["events"] == []                      # nothing to compare with: a new resort never announces its whole map
-    poll(a, RID, [item("A", "open"), item("B", "closed"), item("Zephyr", "open", "lift")], DEC6_10AM + H)
-    (e,) = terrain.digest(a, now=DEC6_10AM + 2 * H)["events"]
-    assert e["id"] == RID and e["t"] == DEC6_10AM + H
-    assert e["o"] == {"trail": ["A"], "lift": ["Zephyr"]} and e["c"] == {"trail": ["B"]}
-    assert e["first"] is False                                    # B was open before
+    poll(a, RID, [item("A", "closed"), item("B")], D(0))
+    poll(a, RID, [item("A"), item("B")], D(0, 12))
+    assert log(a, D(0, 13)) == []                                 # nothing to compare with: a new resort never announces its whole map
+    poll(a, RID, [item("A"), item("B"), item("C", "closed")], D(1))
+    poll(a, RID, [item("A"), item("B"), item("C")], D(1, 12))
+    assert log(a, D(1, 13)) == []                                 # C was not listed the day before: a change of feed, not of snow
+    poll(a, RID, [item("A"), item("B"), item("C")], D(2))
+    poll(a, RID, [item("A", "closed"), item("B"), item("C")], D(3))
+    poll(a, RID, [item("A"), item("B"), item("C")], D(4))
+    (e,) = [x for x in log(a, D(4, 11)) if x["day"] == "2025-12-10"]
+    assert (e["base"], e["t"], e["o"]) == ("2025-12-09", D(4), {"trail": ["A"]})
+
+
+def test_lifts_reading_closed_before_they_spin_up_are_not_news(tmp_path):
+    """The Keystone case: every morning the whole mountain reads closed, an hour later it is open."""
+    a = Archive(tmp_path / "a.db")
+    for n in range(3):
+        poll(a, RID, lifts("open", "Ruby", "Peru", "Ranger") + [item("A")], D(n))
+        poll(a, RID, lifts("closed", "Ruby", "Peru", "Ranger") + [item("A", "closed")], D(n + 1, 9))
+        assert log(a, D(n + 1, 9)) == []                          # not "3 lifts closed"
+        poll(a, RID, lifts("open", "Ruby", "Peru", "Ranger") + [item("A")], D(n + 1))
+        assert log(a, D(n + 1, 11)) == []                         # and not "3 lifts opened"
+
+
+def test_a_day_has_one_entry_of_openings_and_its_closures_arrive_the_next_day(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    poll(a, RID, [item("A", "closed"), item("B"), item("C", "closed")], D(0))
+    poll(a, RID, [item("A"), item("B", "closed"), item("C", "closed")], D(1))
+    poll(a, RID, [item("A"), item("B", "closed"), item("C")], D(1, 13))
+    (e,) = log(a, D(1, 14))
+    assert e["o"] == {"trail": ["A", "C"]} and e["c"] == {} and e["t"] == D(1, 13) and e["first"] is False
+    poll(a, RID, [item("A"), item("B", "closed"), item("C")], D(1, 15))       # nothing more: the time does not move
+    assert log(a, D(1, 16))[0]["t"] == D(1, 13)
+    poll(a, RID, [item("A"), item("B", "closed"), item("C")], D(2))           # the 7th is over
+    (e,) = log(a, D(2, 11))
+    assert (e["day"], e["o"], e["c"], e["t"]) == ("2025-12-07", {"trail": ["A", "C"]}, {"trail": ["B"]}, D(1, 13))
 
 
 def test_the_day_a_resort_goes_from_nothing_open_to_something_is_marked_first(tmp_path):
     a = Archive(tmp_path / "a.db")
-    poll(a, RID, [item("A", "closed"), item("B", "closed")], DEC6_10AM)
-    poll(a, RID, [item("A", "open"), item("B", "closed")], DEC6_10AM + H)
-    assert terrain.digest(a, now=DEC6_10AM + 2 * H)["events"][0]["first"] is True
+    poll(a, RID, [item("A", "closed"), item("B", "closed")], D(0))
+    poll(a, RID, [item("A"), item("B", "closed")], D(1))
+    assert log(a, D(1, 11))[0]["first"] is True
 
 
-def test_a_resort_that_was_open_on_an_earlier_day_does_not_open_for_the_first_time_each_morning(tmp_path):
+def test_a_day_with_nothing_open_is_not_compared_with(tmp_path):
+    """A shut day (or one whose only polls found the lifts stopped) must not make the next day "all new"."""
     a = Archive(tmp_path / "a.db")
-    poll(a, RID, [item("A", "open"), item("B", "closed")], DEC6_10AM)
-    poll(a, RID, [item("A", "closed"), item("B", "closed")], DEC6_10AM + 8 * H)       # trails read closed overnight
-    poll(a, RID, [item("A", "open"), item("B", "closed")], DEC6_10AM + 24 * H)        # next morning
-    assert terrain.digest(a, now=DEC6_10AM + 25 * H)["events"][0]["first"] is False
+    poll(a, RID, lifts("open", "Ruby", "Peru") + [item("A")], D(0))
+    poll(a, RID, lifts("closed", "Ruby", "Peru") + [item("A", "closed")], D(1))
+    poll(a, RID, lifts("open", "Ruby", "Peru") + [item("A")], D(2))
+    assert log(a, D(2, 11)) == []
 
 
-def test_an_unchanged_poll_and_a_feed_that_adds_rows_log_nothing(tmp_path):
+def test_a_day_of_night_polls_only_does_not_make_every_lift_new(tmp_path):
     a = Archive(tmp_path / "a.db")
-    poll(a, RID, [item("A", "closed")], DEC6_10AM)
-    poll(a, RID, [item("A", "closed")], DEC6_10AM + H)
-    poll(a, RID, [item("A", "closed"), item("Brand new", "open")], DEC6_10AM + 2 * H)
-    assert terrain.digest(a)["events"] == []
+    poll(a, RID, [item("Ruby", "open", "lift"), item("A")], D(0))
+    poll(a, RID, [item("Ruby", "closed", "lift"), item("A")], D(1, 22))       # lifts not folded in at night
+    poll(a, RID, [item("Ruby", "open", "lift"), item("A")], D(2))
+    assert log(a, D(2, 11)) == []
+    assert terrain.history(a, RID, now=D(2, 11))["opened"] == []
 
 
-def test_a_night_poll_does_not_log_lifts_as_closed(tmp_path):
+def test_the_resort_history_holds_closures_back_until_the_day_is_over(tmp_path):
     a = Archive(tmp_path / "a.db")
-    poll(a, RID, [item("Zephyr", "open", "lift"), item("A", "open")], DEC6_10AM)
-    night = DEC6_10AM + 12 * H                                    # 22:00 in Denver: every lift reads closed
-    poll(a, RID, [item("Zephyr", "closed", "lift"), item("A", "open")], night)
-    assert terrain.digest(a)["events"] == []
-    assert terrain.digest(a)["resorts"][0]["lift"] == [1, 1]
+    poll(a, RID, [item("A"), item("B")], D(0))
+    poll(a, RID, [item("A"), item("B", "closed")], D(1))
+    h = terrain.history(a, RID, now=D(1, 11))
+    assert h["complete"] is False and h["closed"] == [] and h["previous"] == "2025-12-06"
+    h = terrain.history(a, RID, now=D(2))
+    assert h["complete"] is True and h["closed"] == [{"kind": "trail", "name": "B"}]
+
+
+def test_the_old_poll_to_poll_log_is_dropped_and_rebuilt_from_the_stored_days(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    for n, rows in enumerate([[item("A"), item("B", "closed")], [item("A", "closed"), item("B")], [item("A"), item("B")]]):
+        terrain.record_day(a, RID, rows, now=D(n))
+    a.kv_set(terrain.EVENTS_KEY, {"v": 1, "events": [{"t": D(2), "id": RID, "o": {"trail": ["junk"]}, "c": {}}]})
+    assert log(a, D(2, 11)) == []                                 # never served, even before the next poll
+    poll(a, RID, [item("A"), item("B")], D(2, 11))
+    got = [(e["day"], e["o"], e["c"]) for e in log(a, D(2, 12))]
+    assert got == [("2025-12-08", {"trail": ["A"]}, {}), ("2025-12-07", {"trail": ["B"]}, {"trail": ["A"]})]
+
+
+def test_an_entry_added_by_a_job_still_on_the_old_code_does_not_break_the_log(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    poll(a, RID, [item("A", "closed")], D(0))
+    doc = a.kv_get(terrain.EVENTS_KEY)
+    a.kv_set(terrain.EVENTS_KEY, {**doc, "events": [{"t": D(0, 11), "id": "copper", "o": {"trail": ["X"]}, "c": {}}]})
+    poll(a, RID, [item("A")], D(1))
+    assert [(e["id"], e["day"]) for e in log(a, D(1, 11))] == [(RID, "2025-12-07")]
+
+
+def test_a_feed_that_adds_rows_logs_nothing(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    poll(a, RID, [item("A", "closed")], D(0))
+    poll(a, RID, [item("A", "closed"), item("Brand new", "open")], D(1))
+    assert log(a, D(1, 11)) == []
 
 
 def test_the_log_is_capped_in_entries_names_and_days(tmp_path):
     a = Archive(tmp_path / "a.db")
     names = [f"Run {i}" for i in range(30)]
-    poll(a, RID, [item(n, "closed") for n in names], 1_000.0)
-    poll(a, RID, [item(n, "open") for n in names], 1_000.0 + H)
+    poll(a, RID, [item(n, "closed") for n in names], D(0))
+    poll(a, RID, [item(n) for n in names], D(1))
     e = a.kv_get(terrain.EVENTS_KEY)["events"][0]
     assert len(e["o"]["trail"]) == terrain.EVENT_NAMES and e["on"]["trail"] == 30
-    for i in range(terrain.EVENTS_MAX + 20):                      # flip one run back and forth
-        poll(a, RID, [item("Run 0", "closed" if i % 2 else "open")] + [item(n) for n in names[1:]], 1_000.0 + (i + 2) * 60)
-    assert len(a.kv_get(terrain.EVENTS_KEY)["events"]) == terrain.EVENTS_MAX
-    # an entry older than the window is dropped the next time one is written
-    old_t = a.kv_get(terrain.EVENTS_KEY)["events"][0]["t"]
-    poll(a, RID, [item("Run 0", "open")] + [item(n) for n in names[1:]], old_t + (terrain.EVENTS_DAYS + 1) * 86400)
-    left = a.kv_get(terrain.EVENTS_KEY)["events"]
-    assert len(left) == 1 and left[0]["t"] > old_t
+    for n in range(2, terrain.EVENTS_DAYS + 5):                   # one run flips every other day
+        poll(a, RID, [item("Run 0", "closed" if n % 2 else "open")] + [item(x) for x in names[1:]], D(n))
+    kept = [e["day"] for e in a.kv_get(terrain.EVENTS_KEY)["events"]]
+    assert kept == sorted(kept, reverse=True) and len(kept) == len(set(kept)) <= terrain.EVENTS_DAYS
 
 
 def test_the_digest_asks_only_for_recent_events_and_known_resorts(tmp_path, monkeypatch):
     a = Archive(tmp_path / "a.db")
     import time
     now = time.time()
-    a.kv_set(terrain.EVENTS_KEY, {"v": 1, "events": [{"t": now - 60, "id": RID, "o": {"trail": ["A"]}, "c": {}},
-                                                      {"t": now - 10 * 86400, "id": RID, "o": {"trail": ["Old"]}, "c": {}},
-                                                      {"t": now - 60, "id": "nowhere", "o": {"trail": ["X"]}, "c": {}}]})
+    a.kv_set(terrain.EVENTS_KEY, {"v": 2, "events": [{"t": now - 60, "day": "d", "id": RID, "o": {"trail": ["A"]}, "c": {}},
+                                                      {"t": now - 10 * 86400, "day": "d", "id": RID, "o": {"trail": ["Old"]}, "c": {}},
+                                                      {"t": now - 60, "day": "d", "id": "nowhere", "o": {"trail": ["X"]}, "c": {}}]})
     ev = terrain.digest(a, days=7)["events"]
     assert [e["o"]["trail"] for e in ev] == [["A"]]
 

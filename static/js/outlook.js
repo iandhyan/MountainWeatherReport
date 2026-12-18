@@ -261,7 +261,8 @@ function drawTerrain(dg) {
     h('div', { class: 'panel-head' }, h('h2', {}, 'Open terrain'),
       h('span', { class: 'small' }, dg.updated ? `Checked ${ago(now - dg.updated)}` : null, ' ', h('a', { href: '/terrain' }, 'Trail maps'))),
     h('div', { class: 'cols2' },
-      h('div', {}, h('h3', { class: 'sub-h first' }, 'New terrain'), alerts),
+      h('div', {}, h('h3', { class: 'sub-h first' }, 'New terrain'),
+        h('p', { class: 'small muted' }, 'Compared with the day before. Closures appear once a day is over.'), alerts),
       h('div', {}, h('h3', { class: 'sub-h first' }, 'Open now'), table)));
 }
 

@@ -17,7 +17,7 @@ start({
 
     // open terrain from the terrain job's digest, under the name; a resort with a feed shows it, others show only the height
     const tb = dg ? Object.fromEntries(dg.resorts.map((t) => [t.id, t])) : {}, nowS = Date.now() / 1000;
-    const fresh = new Set(dg ? dg.events.filter((e) => e.on && nowS - e.t < 86400).map((e) => e.id) : []);
+    const fresh = new Set(dg ? dg.events.filter((e) => (e.on.trail || e.on.lift) && nowS - e.t < 86400).map((e) => e.id) : []);
     const terrainText = (t) => (t.lifts_only ? `${plural(t.lift[0], 'lift')} open` : `${t.trail[0]} of ${plural(t.trail[1], 'run')} open`);
     const rowEl = ({ id, r, m }) => h('a', { class: 'rl-row', href: `/resort/${id}` },
       h('span', { class: 'rl-nm' }, m.name, fresh.has(id) ? h('span', { class: 'rl-new', title: 'Terrain opened in the last 24 hours' }, 'New terrain') : null,

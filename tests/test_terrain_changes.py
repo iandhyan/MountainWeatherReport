@@ -76,7 +76,7 @@ def test_opened_and_closed_names_come_with_the_live_difficulty(tmp_path):
 def test_a_name_open_in_the_morning_of_the_base_day_is_not_new(tmp_path):
     """A day document keeps each name's best status of its day, so a run that ran Sunday and is open now did not 'open since Sunday'."""
     a = Archive(tmp_path / "a.db")
-    put_day(a, "winter-park", "2026-12-13", [item("Sleepers", "open")])       # open at some poll on Sunday
+    put_day(a, "winter-park", "2026-12-13", [item("Sleepers", "open"), item("Hot Rod", "closed")])       # Sleepers ran at some poll on Sunday
     put_day(a, "winter-park", "2026-12-17", [item("Sleepers", "open"), item("Hot Rod", "open")])
     w = terrain.window_changes(a, "winter-park")["windows"]
     assert [(x["label"], x["merged"], [o["name"] for o in x["opened"]]) for x in w] == [("since Dec 13", True, ["Hot Rod"])]   # one old day: one window
@@ -100,6 +100,18 @@ def test_a_lift_that_opened_lights_its_line(tmp_path):
     put_day(a, "winter-park", "2026-12-17", [item(lift["properties"]["name"], "open", "lift")])
     ids = terrain.window_changes(a, "winter-park")["windows"][0]["ids"]
     assert lift["properties"]["id"] in ids
+
+
+def test_lifts_not_yet_running_are_not_closures_and_a_shut_base_day_is_not_compared_with(tmp_path):
+    a = Archive(tmp_path / "a.db")
+    lifts = lambda st: [item("Zephyr Express", st, "lift"), item("Super Gauge", st, "lift")]          # noqa: E731
+    put_day(a, "winter-park", "2026-12-15", lifts("open"))
+    put_day(a, "winter-park", "2026-12-16", lifts("closed"))                    # a shut day
+    put_day(a, "winter-park", "2026-12-17", lifts("open"))
+    w = terrain.window_changes(a, "winter-park")["windows"][0]
+    assert w["opened"] == [] and w["ids"] == [] and w["base"] == "2026-12-16"
+    put_day(a, "winter-park", "2026-12-18", lifts("closed"))                    # a morning before they spin up
+    assert terrain.window_changes(a, "winter-park")["windows"][0]["closed"] == []
 
 
 def test_no_history_gives_no_windows_and_an_unknown_resort_is_none(tmp_path):

@@ -144,6 +144,7 @@ def test_an_unknown_resort_or_too_little_history_is_left_alone(tmp_path):
 
 def test_a_filled_day_reads_like_any_other_to_the_share_windows(tmp_path):
     a = live_like(tmp_path)
+    put_day(a, "winter-park", "2026-12-14", {"Sleepers": "open", "Hot Rod": "open", "Mary Jane": "closed"}, {"Zephyr Express": "closed"})
     put_day(a, "winter-park", "2026-12-16", {"Sleepers": "open", "Hot Rod": "open", "Mary Jane": "closed"})
     put_day(a, "winter-park", "2026-12-17", {"Sleepers": "open", "Hot Rod": "open", "Mary Jane": "open"})
     terrain.fill_gaps(a, "winter-park")

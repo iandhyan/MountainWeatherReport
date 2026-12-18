@@ -57,7 +57,7 @@ function drawTerrainNow(dg, name) {
   const tiles = [
     lo ? null : tile('Runs open', `${row.trail[0]} of ${row.trail[1]}`, row.trail[0] ? 'Open now' : 'None open'),
     tile('Lifts open', `${row.lift[0]} of ${row.lift[1]}`, row.lift[0] ? 'Open now' : 'None open'),
-    tile('Last opened', lastUp ? kindCounts(lastUp.on) : 'Nothing new', lastUp ? `${fmtRun(lastUp.t)} (${ago(now - lastUp.t)})` : `In the last ${TERRAIN_NEW_DAYS} days`)].filter(Boolean);
+    tile('Last opened', lastUp ? kindCounts(lastUp.on) : 'Nothing new', lastUp ? eventDay(lastUp.day) : `In the last ${TERRAIN_NEW_DAYS} days`)].filter(Boolean);
   return h('section', { class: 'reported terrain-now', 'aria-label': `Open terrain at ${name}` },
     h('div', { class: 'rep-head' }, h('h2', {}, 'Open terrain'), h('span', { class: 'small muted' }, `Checked ${ago(now - row.checked)}${lo ? ' · lift status only, the resort publishes no run status' : ''}`),
       h('a', { class: 'small', href: `/resort/${RID}?tab=terrain` }, 'Map and history')),
@@ -147,7 +147,7 @@ async function drawTerrainTab(host, name) {
   const names = (list) => (list.length ? list.map((x) => x.name + (x.kind === 'lift' ? ' (lift)' : '')).join(', ') : 'None');
   host.append(h('h3', { style: 'margin:18px 0 6px' }, hist.previous ? `${wdMd(hist.latest)} compared with ${wdMd(hist.previous)}` : 'Since the day before'),
     hist.previous
-      ? kvRows([['Opened', names(hist.opened)], ['Closed', names(hist.closed)]])
+      ? kvRows([['Opened', names(hist.opened)], ['Closed', hist.complete ? names(hist.closed) : 'Listed once the day is over']])
       : h('p', { class: 'small muted' }, 'Shown once two days have been stored.'),
     h('details', { class: 'small', style: 'margin-top:12px' }, h('summary', {}, 'Table'),
       h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Day'), lo ? null : h('th', {}, 'Runs open'), h('th', {}, 'Lifts open'), h('th', {}, 'Status checks'))),

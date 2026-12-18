@@ -436,10 +436,12 @@ function kindNames(names, counts, room) {
   const shown = [...runs, ...lifts.map((n) => `${n} (lift)`)], more = total - shown.length;
   return shown.join(', ') + (more > 0 ? `, and ${more} more` : '');
 }
+// The log has one entry per resort and day: what that day had open that the day before did not (closures once the day is over).
+const eventDay = (iso) => (isToday(iso) ? 'Today' : iso === new Date(Date.parse(todayIso()) - 864e5).toISOString().slice(0, 10) ? 'Yesterday' : `${wdShort(iso)} ${mdShort(iso)}`);
 // One entry of the new-terrain log. `withResort`: say which resort (Outlook); the resort page already says.
 function terrainEvent(e, withResort) {
   const name = resortName(e.id), opened = kindCounts(e.on), closed = kindCounts(e.cn);
-  const when = h('span', { class: 'tev-when' }, fmtRun(e.t), ' · ', ago(Date.now() / 1000 - e.t));
+  const when = h('span', { class: 'tev-when' }, eventDay(e.day));
   return h('a', { class: 'tev', href: `/resort/${e.id}?tab=terrain` },
     h('span', { class: 'tev-top' }, withResort ? h('b', { class: 'tev-name' }, name) : null,
       e.first ? h('span', { class: 'tev-badge' }, 'First runs open') : null,
