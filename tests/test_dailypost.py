@@ -2,10 +2,13 @@
 the build's wiring. No browser, encoder or network is used."""
 from __future__ import annotations
 
+import base64
 import importlib.util
 import io
 import json
+import math
 import re
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -238,7 +241,7 @@ def test_every_frame_gets_a_solid_base_with_a_flat_floor():
             ran.append(js)
 
     mdp.clear_the_page(Page())
-    assert ran == [mdp.CLEAR_JS, mdp.FLOOR_JS]                             # the floor wraps the frame the flash has wrapped
+    assert ran == [mdp.CLEAR_JS, mdp.FLOOR_JS]                             # the floor wraps the frame the camera move has wrapped
     assert "clipPath" in mdp.FLOOR_JS and "z-index:-1" in mdp.FLOOR_JS and mdp.WALL in mdp.FLOOR_JS and "__WALL__" not in mdp.FLOOR_JS
     library = (ROOT / "static/vendor/maplibre/maplibre-gl.js").read_text(encoding="utf-8")
     assert "getMeshFrameDelta" in library and f"Object.getPrototypeOf(map.terrain).getMeshFrameDelta = () => {mdp.SKIRT};" in mdp.CLEAR_JS    # shallow tile skirts
@@ -247,6 +250,66 @@ def test_every_frame_gets_a_solid_base_with_a_flat_floor():
         assert re.search(rf"\b{name} = ", js) and name in mdp.HANDLES_JS
     assert "field: TISL.field" in js and "return { at, sd, dh, rect, k," in js
     assert "return tiPercentile(on.length ? on : all, 0.05)" in js and "p === 0.05 ? 0 : p" in mdp.HANDLES_JS       # the lower base
+
+
+def test_the_frame_wait_is_the_pages_own_without_the_hidden_names():
+    js = (ROOT / "static/js/terrain.js").read_text(encoding="utf-8")
+    rebuild = "T3.setTerrain({ source: 'dem', exaggeration: T3EXAG });"
+    assert "async function tshareSettle()" in js and rebuild in js and "TSHERR" in js
+    assert "tshareSettle = async () => {" in mdp.HANDLES_JS and rebuild in mdp.HANDLES_JS and "tlabelsLayout" not in mdp.HANDLES_JS
+
+
+def test_a_swinging_lap_has_every_angle_twice():
+    frames = mdp.LAP_FRAMES
+    taken = [mdp.twin(i, frames) for i in range(frames)]
+    assert len(set(taken)) == frames // 2 + 1 and all(t <= i and taken[t] == t for i, t in enumerate(taken))
+    for i, t in enumerate(taken):
+        assert math.sin(2 * math.pi * i / frames) == pytest.approx(math.sin(2 * math.pi * t / frames), abs=1e-9)
+    assert [mdp.twin(i, 25) for i in range(25)] == list(range(25))             # an odd lap has no pairs
+
+
+def test_a_swing_takes_each_angle_once_with_the_quick_screenshot(monkeypatch, tmp_path):
+    from types import ModuleType, SimpleNamespace
+    turned, shots = [], []
+
+    class Session:
+        def send(self, method, params=None):
+            if method != "Page.captureScreenshot":
+                return {}
+            assert params["optimizeForSpeed"] and params["clip"] == {"x": 0, "y": 0, "width": 540, "height": 675, "scale": 2.6}
+            shots.append(turned[-1])
+            return {"data": base64.b64encode(str(turned[-1]).encode()).decode()}
+
+    class Page:
+        viewport_size = {"width": 540, "height": 675}
+        set_default_timeout = on = goto = wait_for_function = lambda self, *a, **k: None
+
+        def evaluate(self, js, arg=None):
+            if arg is not None:
+                turned.append(arg)
+            if js == "window.__share.info":
+                return {"resort": "Copper", "rows": [], "zoom": 12.0, "bearing": 0}
+            return "a GPU" if "getContext" in js else None
+
+    page = Page()
+    context = SimpleNamespace(new_page=lambda: page, new_cdp_session=lambda p: Session())
+    browser = SimpleNamespace(new_context=lambda **k: context, close=lambda: None)
+
+    class Playwright:
+        chromium = SimpleNamespace(launch=lambda **k: browser)
+        __enter__ = lambda self: self
+        __exit__ = lambda self, *a: False
+
+    fake = ModuleType("playwright.sync_api")
+    fake.sync_playwright = Playwright
+    monkeypatch.setitem(sys.modules, "playwright", ModuleType("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", fake)
+    a = SimpleNamespace(base="http://x", resort="copper", size=1080, height=1350, frames=24, browser="msedge", software=False, dpr=2.6,
+                        transparent=True, quick=True, twin=lambda i: mdp.twin(i, 24))
+    mdp.ms.capture(a, tmp_path)
+    assert len(list(tmp_path.glob("f*.png"))) == 24 and len(shots) == 13
+    for i in range(24):
+        assert (tmp_path / f"f{i:04d}.png").read_bytes() == (tmp_path / f"f{mdp.twin(i, 24):04d}.png").read_bytes()
 
 
 def test_on_the_map_there_are_no_names_and_a_new_lift_is_a_brighter_red():
@@ -258,14 +321,15 @@ def test_on_the_map_there_are_no_names_and_a_new_lift_is_a_brighter_red():
     assert "say('t3-lift-closed', 'line-color'" in mdp.CLEAR_JS and "['t3-wait', 't3-lift-wait']" in mdp.CLEAR_JS
 
 
-def test_a_new_run_flashes_white_and_the_ticket_says_so():
+def test_a_new_run_lies_on_a_steady_white_band_and_the_ticket_says_so():
     under, _ = dc.ticket_layers(row(), [])
     assert "New run</span>" in under and dc.NEW_EDGE in under
     old, _ = dc.ticket_layers(row(windows=[window("yesterday", [])]), [])
     assert "New run" not in old
     assert "'daily-new'" in mdp.CLEAR_JS and "['get', 'fresh']" in mdp.CLEAR_JS and "window.__share.frame = " in mdp.CLEAR_JS
+    assert "say(id, 'line-opacity'" not in mdp.CLEAR_JS                  # steady: repainting it every frame slowed the render
     js = (ROOT / "static/js/terrain.js").read_text(encoding="utf-8")
-    assert "fresh" in js and "frame: tshareFrame" in js                     # what the flash hangs on
+    assert "fresh" in js and "frame: tshareFrame" in js                     # what the band hangs on
 
 
 def test_the_pass_is_named_in_words_and_picks_the_resorts():
@@ -417,7 +481,7 @@ def test_the_build_leaves_one_video_with_the_mountains_in_the_tickets_order(monk
     captured = []
 
     def capture(a, frames, on_ready=None, on_page=None):
-        assert a.transparent and a.dpr > 2 and a.frames == mdp.LAP_FRAMES and on_ready and on_page is mdp.open_the_map
+        assert a.transparent and a.quick and a.dpr > 2 and a.frames == mdp.LAP_FRAMES and on_ready and on_page is mdp.open_the_map
         captured.append(a.resort)
         (frames / "f0000.png").write_bytes(b"png")
 

@@ -61,7 +61,9 @@ def load_config(rid: str) -> dict:
     """{"bbox": [s, w, n, e], "feed": {"kind": ..., ...}, "map": {url, width, map_x1, credit, page} (optional),
     "tz": IANA time zone of the resort (optional, default America/Denver),
     "lifts_only": true when the resort's feed lists lifts and no runs (optional; the page then says run status is not published),
-    "snowline_m": elevation the 3D view's painted snow starts at (optional, see `snowline_m`)}"""
+    "snowline_m": elevation the 3D view's painted snow starts at (optional, see `snowline_m`),
+    "osm_area": the resort's OpenStreetMap ski-area boundary, "way/<id>" or "relation/<id>" (see `foreign_ids`),
+    "osm_area_ignore": boundaries that must not take lines from it (optional)}"""
     return json.loads((CONFIG_DIR / f"{rid}.json").read_text(encoding="utf-8"))
 
 _WORDS_DROPPED = {"trail", "run", "the", "ski", "way", "lift"}
@@ -428,6 +430,43 @@ def detached_ids(feats: list[dict], matched: set, gap_m: float = DETACH_GAP_M) -
     return {f["properties"]["id"] for i, f in enumerate(feats) if find(i) not in good}
 
 
+# Resorts that touch (Utah's, Killington and Pico) sit inside each other's boxes and their lines connect, so distance cannot tell them
+# apart. OSM's ski-area boundaries (landuse=winter_sports) can.
+def foreign_ids(feats: list[dict], own: list, others: list[list]) -> set:
+    """Ids of the features that belong to another ski area: more than half of the line is inside one of `others` and more of it is
+    there than inside `own`. An area is a list of rings of [lon, lat]. A line outside every boundary stays, so a boundary drawn
+    tight never cuts a resort's own runs."""
+    import numpy as np
+
+    def shape(area):
+        rings = [np.asarray(r, float) for r in area if len(r) > 2]
+        a = np.concatenate([np.stack([r, np.roll(r, -1, axis=0)], axis=1) for r in rings])      # every edge: (n, 2 ends, lon/lat)
+        return a[:, 0], a[:, 1], a.min(axis=(0, 1)), a.max(axis=(0, 1))
+
+    def share(pts, s):
+        p, q, lo, hi = s
+        if (pts.max(axis=0) < lo).any() or (pts.min(axis=0) > hi).any():
+            return 0.0
+        x, y = pts[:, 0:1], pts[:, 1:2]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            hit = ((p[:, 1] > y) != (q[:, 1] > y)) & (x < (q[:, 0] - p[:, 0]) * (y - p[:, 1]) / (q[:, 1] - p[:, 1]) + p[:, 0])
+        return float((hit.sum(axis=1) % 2 == 1).mean())
+
+    mine, theirs = shape(own), [shape(a) for a in others if any(len(r) > 2 for r in a)]
+    out = set()
+    for f in feats:
+        c, kind = f["geometry"]["coordinates"], f["geometry"]["type"]
+        if kind not in ("LineString", "Polygon"):
+            continue
+        c = np.asarray(c if kind == "LineString" else c[0], float)
+        t = np.linspace(0, 1, 8, endpoint=False)[:, None]                  # points along the line: a lift may have only its two ends
+        pts = np.concatenate([a + (b - a) * t for a, b in zip(c[:-1], c[1:])] + [c[-1:]])
+        there = max((share(pts, s) for s in theirs), default=0.0)
+        if there > 0.5 and there > share(pts, mine):
+            out.add(f["properties"]["id"])
+    return out
+
+
 _ORDER = {"open": 0, "hold": 1, "scheduled": 2, "closed": 3}
 
 
@@ -610,7 +649,8 @@ def day_delta(doc: dict, bases: dict[str, dict | None]) -> tuple[dict[str, list[
 
 
 # ---------- the digest (Outlook, Resorts, the resort page's strip) and the log of new terrain ----------
-# terrain/summary   {resort id: {"trail": [open, total], "lift": [open, total], "checked": ts}}: one small read for every resort
+# terrain/summary   {resort id: {"trail": [open, total], "lift": [open, total], "checked": ts, "since": first day on record}}: one
+#                   small read for every resort
 # terrain/events    {"v": 3, "events": [...], "done": {resort id: last day whose closures are in}}. One entry per resort and day,
 #                   newest day first: what is open that day and was not on the day it is compared with (`day_base`). Today's entry
 #                   holds openings only, because a run or lift not open yet may still open; the day's closures are added by the first
@@ -653,10 +693,11 @@ def record_poll(archive, rid: str, items: list[dict], today: str, doc: dict, sum
     to compare with, so a new resort never announces its whole map. Reads the comparison day (about 5 KB) and the log."""
     best = _best(items)
     got = archive.kv_get(SUMMARY_KEY) or {"v": 1, "resorts": {}}
-    got["resorts"][rid] = {"trail": _counts(best["trail"]), "lift": _counts(best["lift"]), "checked": now}
+    days = summary["days"]
+    got["resorts"][rid] = {"trail": _counts(best["trail"]), "lift": _counts(best["lift"]), "checked": now,
+                           "since": min(days)}        # the first day on record: a page must not call a short record "nothing new"
     archive.kv_set(SUMMARY_KEY, got)
 
-    days = summary["days"]
     log = archive.kv_get(EVENTS_KEY)
     if not log or log.get("v") != EVENTS_V:           # entries worked out by an earlier rule are wrong: start again
         log = {"v": EVENTS_V, "events": [], "done": {}}

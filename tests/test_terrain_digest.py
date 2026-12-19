@@ -217,3 +217,12 @@ def test_the_pages_carry_the_new_names():
         assert label in nav, label
     assert "setTitle('Overview'" in _js("outlook.js")
     assert "<title>Rope Drop Report" in (ROOT / "static" / "pages" / "outlook.html").read_text(encoding="utf-8")
+
+
+def test_the_digest_says_since_when_a_resort_has_been_recorded(tmp_path):
+    """So a page can say a record is only starting instead of "nothing has opened or closed"."""
+    a = Archive(tmp_path / "a.db")
+    poll(a, RID, [item("A")], D(0))
+    assert terrain.digest(a, now=D(0))["resorts"][0]["since"] == "2025-12-06"
+    poll(a, RID, [item("A")], D(3))
+    assert terrain.digest(a, now=D(3))["resorts"][0]["since"] == "2025-12-06"

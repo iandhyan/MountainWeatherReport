@@ -3,6 +3,7 @@
  "bbox": [44.055, -71.26, 44.092, -71.2],
  "tz": "America/New_York",
  "snowline_m": 100,
+ "osm_area": "way/256024127",
  "feed": {
   "kind": "skirun_dataset",
   "resort": "attitash"

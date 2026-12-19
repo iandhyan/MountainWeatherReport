@@ -3,6 +3,7 @@
  "bbox": [44.02, -71.665, 44.068, -71.59],
  "tz": "America/New_York",
  "snowline_m": 100,
+ "osm_area": "way/334246239",
  "feed": {
   "kind": "reportpal",
   "url": "https://www.loonmtn.com/api/reportpal",

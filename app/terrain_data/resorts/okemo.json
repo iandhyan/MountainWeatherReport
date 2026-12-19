@@ -3,6 +3,7 @@
  "bbox": [43.38, -72.765, 43.425, -72.7],
  "tz": "America/New_York",
  "snowline_m": 100,
+ "osm_area": "way/1236284348",
  "feed": {
   "kind": "skirun_dataset",
   "resort": "okemo"

@@ -15,6 +15,7 @@ The relief map only: the resorts' own published trail-map images are never used 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import re
 import shutil
@@ -129,10 +130,20 @@ def viewport(size: int, height: int | None = None) -> dict:
     return {"width": size // 2, "height": (height or size) // 2}
 
 
+def _quick_shot(ctx, page, transparent: bool, dpr: float):
+    """Chrome's own screenshot, told to favour speed over file size: the same pixels as `page.screenshot` in about half the time."""
+    session = ctx.new_cdp_session(page)
+    if transparent:
+        session.send("Emulation.setDefaultBackgroundColorOverride", {"color": {"r": 0, "g": 0, "b": 0, "a": 0}})
+    ask = {"format": "png", "optimizeForSpeed": True, "clip": {"x": 0, "y": 0, **page.viewport_size, "scale": dpr}}
+    return lambda path: path.write_bytes(base64.b64decode(session.send("Page.captureScreenshot", ask)["data"]))
+
+
 def capture(a, frames_dir: Path, on_ready=None, on_page=None) -> dict:
     """Open the share page, take a warm-up lap (tiles cached), then one screenshot per frame. Returns the page's `info`.
     For the daily post: `on_page(page)` runs before the page is loaded, `on_ready(page)` once it is ready and before the first frame,
-    `a.dpr` is the device pixels per CSS pixel (2) and `a.transparent` keeps the see-through parts of the page see-through."""
+    `a.dpr` is the device pixels per CSS pixel (2) and `a.transparent` keeps the see-through parts of the page see-through; `a.quick`
+    takes the screenshots the faster way, and `a.twin(i)` names an earlier frame with the same picture, which is copied instead."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -167,9 +178,19 @@ def capture(a, frames_dir: Path, on_ready=None, on_page=None) -> dict:
                 on_ready(page)
             for b in bearings(info["bearing"], 36) * 2:                    # warm-up, twice round: every tile of the lap is in memory before the first frame
                 page.evaluate("b => window.__share.frame(b)", b)
+            see_through = getattr(a, "transparent", False)
+            if getattr(a, "quick", False):
+                shoot = _quick_shot(ctx, page, see_through, getattr(a, "dpr", 2))
+            else:
+                shoot = lambda path: page.screenshot(path=str(path), type="png", omit_background=see_through)
+            twin = getattr(a, "twin", None)
             for i, b in enumerate(bearings(info["bearing"], a.frames)):
-                page.evaluate("b => window.__share.frame(b)", b)
-                page.screenshot(path=str(frames_dir / f"f{i:04d}.png"), type="png", omit_background=getattr(a, "transparent", False))
+                target, same = frames_dir / f"f{i:04d}.png", twin(i) if twin else i
+                if same < i:
+                    shutil.copyfile(frames_dir / f"f{same:04d}.png", target)          # the camera has been here: the same picture
+                else:
+                    page.evaluate("b => window.__share.frame(b)", b)
+                    shoot(target)
                 if i % 20 == 0:
                     print(f"  frame {i + 1}/{a.frames}")
             bad = page.evaluate("window.__share.errors ? window.__share.errors() : 0")

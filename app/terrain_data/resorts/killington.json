@@ -3,6 +3,7 @@
  "bbox": [43.588, -72.842, 43.652, -72.77],
  "tz": "America/New_York",
  "snowline_m": 100,
+ "osm_area": "way/1228774360",
  "feed": {
   "kind": "dor_html",
   "url": "https://www.killington.com/lifts-and-trails-status"

@@ -3,6 +3,8 @@
  "bbox": [45.008, -70.345, 45.062, -70.27],
  "tz": "America/New_York",
  "snowline_m": 100,
+ "osm_area": "relation/18484946",
+ "osm_area_ignore": ["way/1233552673"],
  "feed": {
   "kind": "reportpal",
   "url": "https://www.sugarloaf.com/api/reportpal",

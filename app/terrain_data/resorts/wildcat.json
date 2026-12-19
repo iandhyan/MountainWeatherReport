@@ -3,6 +3,7 @@
  "bbox": [44.245, -71.25, 44.278, -71.195],
  "tz": "America/New_York",
  "snowline_m": 100,
+ "osm_area": "way/251260219",
  "feed": {
   "kind": "skirun_dataset",
   "resort": "wildcat"

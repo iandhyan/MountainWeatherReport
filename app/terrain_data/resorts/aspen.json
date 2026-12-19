@@ -7,6 +7,7 @@
   -106.79
  ],
  "lifts_only": true,
+ "osm_area": "way/530531925",
  "feed": {
   "kind": "aspen_lifts",
   "mountain": "AspenMountain"

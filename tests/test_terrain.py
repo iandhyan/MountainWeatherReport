@@ -1,5 +1,7 @@
 """Terrain status: name matching, storage, the joined view, and the geometry files. Network-free."""
+import collections
 import json
+import re
 import sys
 import subprocess
 import shutil
@@ -327,6 +329,28 @@ def test_detached_lines_the_feed_does_not_know_are_dropped():
 def _line(i, name, coords):
     return {"type": "Feature", "properties": {"id": i, "name": name, "kind": "trail", "difficulty": "easy"},
             "geometry": {"type": "LineString", "coordinates": coords}}
+
+
+def test_lines_inside_a_neighbouring_ski_area_are_not_the_resorts():
+    own = [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]
+    other = [[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]
+    feats = [_line(1, "Ours", [[1, 1], [2, 2]]),
+             _line(2, "Theirs", [[12, 1], [13, 2]]),
+             _line(3, "Mostly ours", [[4, 5], [12, 5]]),            # crosses the boundary, three quarters on our side
+             _line(4, "Mostly theirs", [[8, 5], [18, 5]]),          # two ends only: the points along the line decide
+             _line(5, "Outside every area", [[4, 30], [5, 30]])]    # a boundary drawn tight never cuts a run
+    assert terrain.foreign_ids(feats, own, [other]) == {2, 4}
+    assert terrain.foreign_ids(feats, own, []) == set()
+    assert terrain.foreign_ids(feats, own, [own]) == set()          # two areas that overlap: a line in both stays
+
+
+def test_no_openstreetmap_line_is_drawn_for_two_resorts():
+    seen = {}
+    for rid in terrain.RESORT_IDS:
+        for f in terrain.load_geo(rid)["features"]:
+            seen.setdefault(f["properties"]["id"], []).append(rid)
+    shared = collections.Counter(tuple(r) for r in seen.values() if len(r) > 1)
+    assert not shared, f"run scripts/build_terrain_geo.py --areas-only: {dict(shared)}"
 
 
 def test_apply_cuts_splits_a_line_at_the_vertex_and_is_idempotent():
@@ -877,6 +901,7 @@ def test_resort_settings_are_complete(rid):
     assert s_ < BY_ID[rid]["lat"] < n and w < BY_ID[rid]["lon"] < e, "the map area must contain the resort"
     assert 0 < n - s_ < 0.3 and 0 < e - w < 0.3
     terrain.make_adapter(c["feed"])                                        # the feed kind exists (built in or app/terrain_feeds/)
+    assert re.fullmatch(r"(way|relation)/\d+", c["osm_area"]), "the resort's ski-area boundary, so a neighbour's lines are dropped"
     assert (terrain.GEO_DIR / f"{rid}.geojson").exists()
     assert (terrain.ALIAS_DIR / f"{rid}_aliases.json").exists()
     if "map" in c:

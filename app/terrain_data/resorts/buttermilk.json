@@ -7,6 +7,7 @@
   -106.855
  ],
  "lifts_only": true,
+ "osm_area": "way/530538581",
  "feed": {
   "kind": "aspen_lifts",
   "mountain": "Buttermilk"

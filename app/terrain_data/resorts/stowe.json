@@ -3,6 +3,7 @@
  "bbox": [44.495, -72.815, 44.555, -72.755],
  "tz": "America/New_York",
  "snowline_m": 100,
+ "osm_area": "way/620836496",
  "feed": {
   "kind": "skirun_dataset",
   "resort": "stowe"

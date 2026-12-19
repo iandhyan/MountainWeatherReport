@@ -434,6 +434,10 @@ async function terrainDigest() {
     return null;
   }
 }
+// A resort whose status we began recording fewer than `days` days ago: there is not enough record to say "nothing new" about it.
+// `since` comes from the digest; a resort without it (stored by an older job) counts as established.
+const justStarted = (row, days) => !!row.since && Date.parse(todayIso()) - Date.parse(row.since) < days * 864e5;
+const sinceDay = (iso) => (isToday(iso) ? 'today' : `on ${mdShort(iso)}`);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 // "3 runs and 1 lift" from {trail: 3, lift: 1}
 function kindCounts(c) {

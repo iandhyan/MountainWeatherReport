@@ -6,6 +6,7 @@
   39.51,
   -106.11
  ],
+ "osm_area": "way/531005986",
  "feed": {
   "kind": "powdr",
   "api": "https://api.coppercolorado.com/api/v1"

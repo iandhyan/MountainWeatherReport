@@ -3,6 +3,7 @@
  "bbox": [42.94, -72.945, 42.99, -72.885],
  "tz": "America/New_York",
  "snowline_m": 100,
+ "osm_area": "way/860260235",
  "feed": {
   "kind": "skirun_dataset",
   "resort": "mountsnow"

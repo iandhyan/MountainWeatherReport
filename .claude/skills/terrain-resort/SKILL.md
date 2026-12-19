@@ -84,12 +84,14 @@ Write `app/terrain_data/resorts/<id>.json`:
 {
  "_note": "<Resort> (<owner group>). Terrain page setup for this resort; see .claude/skills/terrain-resort/SKILL.md",
  "bbox": [south, west, north, east],
+ "osm_area": "way/<id>",
  "tz": "America/Denver",
  "feed": {"kind": "...", "...": "..."},
  "map": {"url": "<PDF url>", "width": 3000, "map_x1": 1.0, "credit": "Trail map (c) <Resort>", "page": "<the resort page that links the PDF>"}
 }
 ```
 
+- `osm_area` is the resort's ski-area boundary in OpenStreetMap (`way/<id>` or `relation/<id>` with `landuse=winter_sports`; search the resort's name on openstreetmap.org). The build drops every line inside another ski area's boundary, so neighbours that sit in the box stay off the map (`terrain.foreign_ids`); it writes nothing if the boundary is not in the box.
 - `bbox` must contain every run and lift but stay under 0.3 degrees each way. Start from the resort's lat/lon in `app/resorts.py`,
   about ±0.04, and widen it if lifts are cut off.
 - `tz` is the resort's IANA time zone (America/Denver for Colorado, Utah, Wyoming and Montana; America/Los_Angeles for California;

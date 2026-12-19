@@ -7,6 +7,7 @@
   -106.9
  ],
  "lifts_only": true,
+ "osm_area": "way/1144096092",
  "feed": {
   "kind": "aspen_lifts",
   "mountain": "Snowmass"

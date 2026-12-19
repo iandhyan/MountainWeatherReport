@@ -3,6 +3,7 @@
  "bbox": [44.445, -70.915, 44.495, -70.835],
  "tz": "America/New_York",
  "snowline_m": 100,
+ "osm_area": "relation/14637842",
  "feed": {
   "kind": "reportpal",
   "url": "https://www.sundayriver.com/api/reportpal",

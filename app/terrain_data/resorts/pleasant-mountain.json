@@ -3,6 +3,7 @@
  "bbox": [44.035, -70.845, 44.075, -70.805],
  "tz": "America/New_York",
  "snowline_m": 100,
+ "osm_area": "way/1228623824",
  "feed": {
   "kind": "reportpal",
   "url": "https://www.pleasantmountain.com/api/reportpal",

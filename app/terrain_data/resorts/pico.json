@@ -3,6 +3,7 @@
  "bbox": [43.642, -72.875, 43.672, -72.828],
  "tz": "America/New_York",
  "snowline_m": 100,
+ "osm_area": "way/1094586461",
  "feed": {
   "kind": "dor_html",
   "url": "https://www.picomountain.com/lifts-and-trails-status"

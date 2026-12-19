@@ -50,9 +50,8 @@ CLEAR_CSS = ("html,body,main,#body,.terrain-wrap,#terrain-map,.maplibregl-map{ba
 WALL = "#d6d7d2"                             # the grey of the block's side
 SKIRT = 250                                  # metres (after the map's height stretch) a terrain tile's edge hangs down
 LIFT_SHUT = "#8c9a98"                        # closed lifts are grey: open ones are red, light or bright (app/dailycover.py)
-PULSES = 6                                   # white flashes under the newly opened runs in one turn (about one every 1.2 s)
 # the background is turned off; "on hold" is drawn as "expected"; an open lift is bright red if it opened in the windows; a run
-# that opened in them flashes white, in step with the turn so the lap still loops
+# that opened in them lies on a steady white band (a flashing one made every line redraw on every frame: owner, render time)
 CLEAR_JS = f"""() => {{
   const map = window.__T3(), say = (layer, key, value) => {{ if (map.getLayer(layer)) map.setPaintProperty(layer, key, value); }};
   say('bg', 'background-opacity', 0);
@@ -66,23 +65,27 @@ CLEAR_JS = f"""() => {{
   say('t3-lift-open', 'line-color', ['case', ['==', ['get', 'dim'], 1], '{dailycover.OPEN_LIFT}', '{dailycover.NEW_LIFT}']);
   say('t3-lift-open', 'line-opacity', 1);
   say('t3-lift-closed', 'line-color', '{LIFT_SHUT}');
-  const flash = [['daily-new-edge', '{dailycover.NEW_EDGE}', 12], ['daily-new', '#ffffff', 9]];
-  for (const [id, color, width] of flash) {{
+  for (const [id, color, width] of [['daily-new-edge', '{dailycover.NEW_EDGE}', 12], ['daily-new', '#ffffff', 9]]) {{
     map.addLayer({{ id, type: 'line', source: 'trails', filter: ['all', ['==', ['get', 'cls'], 'open'], ['!=', ['get', 'fresh'], '']],
       layout: {{ 'line-cap': 'round', 'line-join': 'round' }},
-      paint: {{ 'line-color': color, 'line-width': ['case', ['==', ['get', 'dbl'], 1], width + 1.5, width], 'line-opacity': 0,
-               'line-opacity-transition': {{ duration: 0 }} }} }}, 't3-open');
+      paint: {{ 'line-color': color, 'line-width': ['case', ['==', ['get', 'dbl'], 1], width + 1.5, width] }} }}, 't3-open');
   }}
   const turn = window.__share.frame, home = window.__share.info.bearing;
   const view = window.__view || {{ front: home, half: null }};      // how the camera moves (scripts/camera_plan.py)
   window.__share.frame = (bearing, options) => {{
     const lap = (bearing - home) / 360;                             // where in the loop: the page is asked for one plain turn
-    const on = 0.5 - 0.5 * Math.cos(2 * Math.PI * {PULSES} * lap);
-    for (const [id] of flash) say(id, 'line-opacity', on);
     const at = view.half ? view.front + view.half * Math.sin(2 * Math.PI * lap) : view.front + 360 * lap;
     return turn(at, options);
   }};
 }}"""
+
+
+def twin(i: int, frames: int) -> int:
+    """The first frame of a swinging lap with the camera where it is at frame `i`. The swing is a sine, so it passes every angle
+    twice, and nothing on the map moves by itself: only one of the two has to be taken."""
+    return min(i, (frames // 2 - i) % frames) if frames % 2 == 0 else i
+
+
 # A floor under the block. The map's mesh leaves its grey wall ragged (it stops partway down). So each frame gets a plain wall from the edge of the drawn ground down to base height, behind the map (it shows
 # only through the gaps), and everything lower than the lowest point of that base outline is cut off.
 FLOOR_JS = """() => {
@@ -92,17 +95,22 @@ FLOOR_JS = """() => {
   const west = rect[0] - ti.out / (111320 * k), south = rect[1] - ti.out / 110574;
   const nx = Math.ceil((rect[2] - rect[0] + 2 * (rect[0] - west)) / dx) + 1, ny = Math.ceil((rect[3] - rect[1] + 2 * (rect[1] - south)) / dy) + 1;
   const solid = (i, j) => { const x = west + i * dx, y = south + j * dy; return i >= 0 && j >= 0 && i < nx && j < ny && sd(x, y) <= ti.out && dh(x, y) <= ti.reach; };
-  const edge = [];                                       // the outline of the ground the map draws, as short sides of grid cells with the way into the hill; found once
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    if (!solid(i, j)) continue;
-    const x0 = west + (i - 0.5) * dx, x1 = x0 + dx, y0 = south + (j - 0.5) * dy, y1 = y0 + dy;
-    if (!solid(i - 1, j)) edge.push([[x0, y0], [x0, y1], 1, 0]);
-    if (!solid(i + 1, j)) edge.push([[x1, y0], [x1, y1], -1, 0]);
-    if (!solid(i, j - 1)) edge.push([[x0, y0], [x1, y0], 0, 1]);
-    if (!solid(i, j + 1)) edge.push([[x0, y1], [x1, y1], 0, -1]);
-  }
   const at = (p, height) => map.transform.locationToScreenPoint(p, { getElevationForLngLat: () => height });
   const ground = (p) => Math.max(ti.base, map.terrain.getElevationForLngLat({ lng: p[0], lat: p[1], wrap() { return this; } }, map.transform));
+  const outline = () => {                                // the sides of the grid cells round the drawn ground, each with its wall tops
+    const sides = [], add = (from, to, ix, iy) => sides.push([from, to, INSETS.map((inset) =>   // a top is on the surface a little way in,
+      [from, to].map((p) => [p[0] + (ix * inset) / (111320 * k), p[1] + (iy * inset) / 110574]).map((p) => [p, ground(p)]))]);   // so it meets the drawn edge and stays inside the hill
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      if (!solid(i, j)) continue;
+      const x0 = west + (i - 0.5) * dx, x1 = x0 + dx, y0 = south + (j - 0.5) * dy, y1 = y0 + dy;
+      if (!solid(i - 1, j)) add([x0, y0], [x0, y1], 1, 0);
+      if (!solid(i + 1, j)) add([x1, y0], [x1, y1], -1, 0);
+      if (!solid(i, j - 1)) add([x0, y0], [x1, y0], 0, 1);
+      if (!solid(i, j + 1)) add([x0, y1], [x1, y1], 0, -1);
+    }
+    return sides;
+  };
+  let edge = null;                                       // found once, on the first frame: only the camera turns after that
   const box = map.getContainer(), wall = document.createElement('canvas'), ratio = window.devicePixelRatio;
   wall.width = box.clientWidth * ratio; wall.height = box.clientHeight * ratio;
   wall.style.cssText = `position:absolute;left:0;top:0;width:${box.clientWidth}px;height:${box.clientHeight}px;z-index:-1`;
@@ -111,17 +119,21 @@ FLOOR_JS = """() => {
     const wide = box.clientWidth, low = new Array(Math.ceil(wide / BIN)).fill(null), pen = wall.getContext('2d');
     pen.setTransform(ratio, 0, 0, ratio, 0, 0); pen.clearRect(0, 0, wide, box.clientHeight);
     pen.fillStyle = pen.strokeStyle = '__WALL__'; pen.lineWidth = 0.8;
-    for (const [from, to, ix, iy] of edge) {
+    pen.beginPath();                                     // one shape for the whole wall, painted once
+    for (const [from, to, tops] of edge || (edge = outline())) {
       const a = at(from, ti.base), b = at(to, ti.base);
-      for (const inset of INSETS) {                      // the top is on the surface a little way in, so it meets the drawn edge and stays inside the hill
-        const [c, d] = [from, to].map((p) => [p[0] + (ix * inset) / (111320 * k), p[1] + (iy * inset) / 110574]).map((p) => at(p, ground(p)));
-        pen.beginPath(); pen.moveTo(a.x, a.y); pen.lineTo(b.x, b.y); pen.lineTo(d.x, d.y); pen.lineTo(c.x, c.y); pen.closePath(); pen.fill(); pen.stroke();
+      for (const [top0, top1] of tops) {
+        const c = at(...top0), d = at(...top1);
+        // every piece is wound the same way, or two that overlap would cancel each other out of the one fill
+        const ring = (d.x - a.x) * (c.y - b.y) - (c.x - b.x) * (d.y - a.y) > 0 ? [a, b, d, c] : [a, c, d, b];
+        pen.moveTo(ring[0].x, ring[0].y); for (let n = 1; n < 4; n++) pen.lineTo(ring[n].x, ring[n].y); pen.closePath();
       }
       for (const q of [a, b]) {
         const col = Math.min(low.length - 1, Math.max(0, Math.floor(q.x / BIN)));
         if (low[col] === null || q.y > low[col]) low[col] = q.y;
       }
     }
+    pen.fill(); pen.stroke();
     const seen = low.map((y, c) => [c, y]).filter((p) => p[1] !== null);
     if (!seen.length) return;
     const floor = low.map((y, c) => {                    // columns the outline skips, and those past its ends, follow their neighbours
@@ -140,7 +152,12 @@ FLOOR_JS = """() => {
 # would cut those low village runs off
 HANDLES_JS = ("\nwindow.__T3 = () => T3;\nwindow.__TC = () => ({ scheduled: SCHED, hold: WAIT });\n"
               "window.__TI = () => (TI ? { field: TI.field, base: TI.base * T3EXAG, out: TI_OUT, reach: TI_KEEP + TI_FADE } : {});\n"
-              "{ const pick = tiPercentile; tiPercentile = (a, p) => pick(a, p === 0.05 ? 0 : p); }\n")
+              "{ const pick = tiPercentile; tiPercentile = (a, p) => pick(a, p === 0.05 ? 0 : p); }\n"
+              # the page's wait for a finished frame also places its names, which the video hides: the same wait without that step
+              "tshareSettle = async () => {\n"
+              "  const idle = () => new Promise((ok) => { const t = setTimeout(() => { TSHERR++; ok(); }, 20000);"
+              " T3.once('idle', () => { clearTimeout(t); ok(); }); T3.triggerRepaint(); });\n"
+              "  await idle();\n  T3.setTerrain({ source: 'dem', exaggeration: T3EXAG });\n  await idle();\n};\n")
 LAP_FRAMES = 216                             # one swing or turn; with the 0.8 s hop, 8 s a resort at 30 fps
 MAP_TRIES = 3                                # the 3D map now and then fails to draw on a busy machine: don't lose the video to it
 
@@ -253,13 +270,15 @@ def capture_mountains(a, ranked: list[dict], frames_root: Path, views: dict | No
     out = []
     for i, row in enumerate(ranked):
         started = time.time()
+        view = (views or {}).get(row["id"])
         shot = SimpleNamespace(base=a.base, resort=row["id"], size=WIDTH, height=HEIGHT, frames=a.frames, browser=a.browser,
-                               software=a.software, dpr=DPR, transparent=True)
+                               software=a.software, dpr=DPR, transparent=True, quick=True,
+                               twin=(lambda i: twin(i, a.frames)) if view and view["half"] else None)
         frames = frames_root / f"r{i:02d}"
         frames.mkdir()
         colours: dict = {}
 
-        def ready(page, found=colours, view=(views or {}).get(row["id"])):
+        def ready(page, found=colours, view=view):
             if view:
                 page.evaluate("v => { window.__view = v; }", view)
             clear_the_page(page)

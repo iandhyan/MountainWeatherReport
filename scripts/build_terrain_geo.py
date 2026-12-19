@@ -5,11 +5,15 @@ One-time (re-run now and then) script, never run by the app or the data job:
     python scripts/build_terrain_geo.py                # every resort with a settings file
     python scripts/build_terrain_geo.py winter-park    # one resort
     python scripts/build_terrain_geo.py --cuts-only copper   # no download: cut the committed file's runs again
+    python scripts/build_terrain_geo.py --areas-only alta    # committed lines kept as they are, only the neighbours' dropped
     python scripts/build_terrain_geo.py --no-prune copper    # keep lines the resort's feed knows nothing about (see below)
 
 Each trail drawn uphill (its end higher than its start, by the elevation tiles) is stamped `top: end`.
 
-After the cuts, lines that belong to a neighbouring area are dropped: a group of lines 500 m or more from every other line that none
+After the cuts, lines inside another resort's OSM ski-area boundary (`landuse=winter_sports`) are dropped (`terrain.foreign_ids`;
+the resort's own boundary is `osm_area` in its settings file). Nothing is written if that boundary is not in the answer.
+
+Then more lines of a neighbouring area are dropped: a group of lines 500 m or more from every other line that none
 of the resort's live status rows matched (`terrain.detached_ids`; Copper's box takes in Vail Pass's Serenity Bowl). It reads the
 resort's feed once; if the feed is down nothing is dropped and the script says so.
 
@@ -57,16 +61,64 @@ def query(bbox: tuple[float, float, float, float]) -> str:
         # downhill only: cross-country loops have no status in the lift feeds and only cluttered the map
         f'way["piste:type"="downhill"]{box};'
         f'way["aerialway"]["aerialway"!~"^(station|pylon|zip_line)$"]{box};'
-        ");out geom tags;"
+        f"{areas_query(box)}"
+        ");out body geom;"
     )
 
 
-def fetch(bbox, contact: str = "snow-outlook terrain script", tries: int = 4) -> dict:
+def areas_query(box: str) -> str:
+    """Every ski area's boundary that reaches into the box: the resort's own and its neighbours'."""
+    return f'way["landuse"="winter_sports"]{box};relation["landuse"="winter_sports"]{box};'
+
+
+def areas(osm: dict) -> dict[str, list]:
+    """"way/<id>" or "relation/<id>" -> the outer rings of each ski area in an Overpass answer. A relation's outline comes in
+    pieces, which are joined end to end."""
+    out: dict[str, list] = {}
+    for el in osm.get("elements", []):
+        if el.get("tags", {}).get("landuse") != "winter_sports":
+            continue
+        if el["type"] == "way":
+            segs = [el.get("geometry") or []]
+        else:
+            segs = [m["geometry"] for m in el.get("members", []) if m.get("role") != "inner" and m.get("geometry")]
+        segs = [[(p["lon"], p["lat"]) for p in s] for s in segs if s]
+        rings = []
+        while segs:
+            ring = segs.pop()
+            while ring[0] != ring[-1]:
+                for k, s in enumerate(segs):
+                    if ring[-1] in (s[0], s[-1]):
+                        ring += (s if s[0] == ring[-1] else s[::-1])[1:]
+                        segs.pop(k)
+                        break
+                else:
+                    break
+            rings.append(ring)
+        out[f'{el["type"]}/{el["id"]}'] = rings
+    return out
+
+
+def drop_foreign(rid: str, gj: dict, found: dict[str, list]) -> dict:
+    """`gj` without the lines inside a neighbouring ski area (`terrain.foreign_ids`)."""
+    cfg = terrain.load_config(rid)
+    own = cfg.get("osm_area")
+    if not found.get(own):
+        raise RuntimeError(f"{rid}: ski-area boundary {own!r} (osm_area) is not in the answer; found: {', '.join(found) or 'none'}")
+    skip = {own, *cfg.get("osm_area_ignore", [])}
+    gone = terrain.foreign_ids(gj["features"], found[own], [r for k, r in found.items() if k not in skip])
+    if gone:
+        names = sorted({f["properties"].get("name") or "(unnamed)" for f in gj["features"] if f["properties"]["id"] in gone})
+        print(f"{rid}: dropped {len(gone)} lines of neighbouring areas: {', '.join(names)[:200]}")
+    return {**gj, "features": [f for f in gj["features"] if f["properties"]["id"] not in gone]}
+
+
+def fetch(bbox, contact: str = "snow-outlook terrain script", tries: int = 4, q: str | None = None) -> dict:
     """POST the query; the public Overpass servers often answer 502/504 when busy."""
     for attempt in range(tries):
         r = requests.post(
             OVERPASS,
-            data={"data": query(bbox)},
+            data={"data": q or query(bbox)},
             headers={"User-Agent": contact},
             timeout=90,
         )
@@ -82,7 +134,7 @@ def to_geojson(osm: dict) -> dict:
     """Overpass `out geom` JSON -> a compact GeoJSON FeatureCollection."""
     feats = []
     for el in osm.get("elements", []):
-        if el.get("type") != "way" or not el.get("geometry"):
+        if el.get("type") != "way" or not el.get("geometry") or el.get("tags", {}).get("landuse") == "winter_sports":
             continue
         tags = el.get("tags", {})
         if "piste:type" in tags and tags["piste:type"] != "downhill" and "aerialway" not in tags:
@@ -153,24 +205,33 @@ def stamp_tops(rid: str, gj: dict) -> dict:
 
 def main(argv: list[str]) -> int:
     cuts_only = "--cuts-only" in argv
+    areas_only = "--areas-only" in argv
     prune = "--no-prune" not in argv
-    argv = [a for a in argv if a not in ("--cuts-only", "--no-prune")]
+    argv = [a for a in argv if a not in ("--cuts-only", "--areas-only", "--no-prune")]
     ids = argv or list(BBOXES)
     OUT.mkdir(parents=True, exist_ok=True)
     for i, rid in enumerate(ids):
         if rid not in BBOXES:
             print(f"unknown resort {rid!r}; known: {', '.join(BBOXES)}")
             return 2
-        if cuts_only:
+        if i and not cuts_only:
+            time.sleep(5)  # be polite to the public Overpass instance
+        found = None
+        if cuts_only or areas_only:
             gj = json.loads((OUT / f"{rid}.geojson").read_text(encoding="utf-8"))
+            if areas_only:
+                box = "({},{},{},{})".format(*BBOXES[rid])
+                found = areas(fetch(BBOXES[rid], q=f"[out:json][timeout:60];({areas_query(box)});out body geom;"))
         else:
-            if i:
-                time.sleep(5)  # be polite to the public Overpass instance
-            gj = to_geojson(fetch(BBOXES[rid]))
+            osm = fetch(BBOXES[rid])
+            gj, found = to_geojson(osm), areas(osm)
         gj = terrain.apply_cuts(gj, terrain.load_cuts(rid))
-        if prune:
+        if found is not None:
+            gj = drop_foreign(rid, gj, found)
+        if prune and not areas_only:
             gj = prune_detached(rid, gj)
-        gj = stamp_tops(rid, gj)
+        if not areas_only:
+            gj = stamp_tops(rid, gj)
         (OUT / f"{rid}.geojson").write_text(
             json.dumps(gj, separators=(",", ":")), encoding="utf-8")
         report(rid, gj)

@@ -956,6 +956,11 @@ async function tload3d() {
   }
   const cam = x0 < x1 ? T3.cameraForBounds([[x0, y0], [x1, y1]], { bearing, padding: 40 }) : null;
   if (cam) { T3HOME = { center: cam.center, zoom: Math.max(11, cam.zoom + 0.15) }; T3.jumpTo({ ...T3HOME, bearing, pitch: T3PITCH }); }
+  if (cam && !TSHARE) {                                   // once the heights are in, and unless the visitor has already moved the map
+    let moved = false;
+    T3.on('movestart', (ev) => { if (ev.originalEvent) moved = true; });
+    T3.once('idle', () => { if (!moved) tfit(geo, bearing); });
+  }
   tlabelsBuild();
   tdraw3d();
   t3ui();
@@ -968,6 +973,18 @@ async function tload3d() {
   });
   T3.on('mouseleave', 't3-hit', () => { T3.getCanvas().style.cursor = ''; thover(null); });
   if (TSHARE) await tshareReady(geo, view);
+}
+
+/* cameraForBounds measures the ground as flat, so a small, high resort (Alta) opens far too close. Step out until every run and lift is in
+   the picture (`project` reads the terrain's height); the Recenter button goes back to what this found. */
+function tfit(geo, bearing) {
+  const pts = geo.features.flatMap((f) => (f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates));
+  const el = T3.getContainer(), w = el.clientWidth, hgt = el.clientHeight;
+  const seen = () => pts.every((p) => { const q = T3.project(p); return q.x >= 0 && q.x <= w && q.y >= 0 && q.y <= hgt; });
+  for (let i = 0; i < 15 && T3HOME.zoom > 11 && !seen(); i++) {
+    T3HOME = { ...T3HOME, zoom: Math.max(11, T3HOME.zoom - 0.2) };
+    T3.jumpTo({ ...T3HOME, bearing, pitch: T3PITCH });
+  }
 }
 
 // ---------- share clips (?share=1) ----------

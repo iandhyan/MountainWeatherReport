@@ -240,6 +240,21 @@ function heroEl(outlook) {
 
 // Open terrain: what newly opened (left) and how much is open at each chosen resort (right). From the terrain job's stored digest.
 const NEW_DAYS = 3, ALERTS_SHOWN = 6, ROWS_SHOWN = 8;
+// What to say under "New terrain" besides the entries: that nothing changed, or that we have not been recording long enough to know.
+function newTerrainNotes(rows, shown) {
+  const fresh = rows.filter((r) => justStarted(r, NEW_DAYS));
+  const none = (where) => `No run or lift has opened or closed at ${where} in the last ${NEW_DAYS} days.`;
+  if (!fresh.length) return shown ? [] : [none('the chosen resorts')];
+  const who = fresh.length <= 2 ? fresh.map((r) => r.name).join(' and ') : `${fresh.length} of the chosen resorts`;
+  if (fresh.length < rows.length) return [...(shown ? [] : [none('the other chosen resorts')]),
+    `We’ve only just started recording run and lift status at ${who}, so changes there may not show yet.`];
+  const where = rows.length === 1 ? 'this resort' : 'these resorts';
+  if (shown) return [`We’ve only just started recording run and lift status at ${where}, so this list is still filling in.`];
+  const first = fresh.map((r) => r.since).sort()[0];
+  return [isToday(first) ? `We’ve only just started recording run and lift status at ${where}. New openings and closures will show from tomorrow.`
+    : `We only started recording run and lift status at ${where} ${sinceDay(first)}. No openings or closures recorded since then.`];
+}
+
 function drawTerrain(dg) {
   if (!dg) return null;
   const rows = dg.resorts.filter((r) => inScope(r.id));
@@ -257,8 +272,8 @@ function drawTerrain(dg) {
     ...(shown.length ? shown.map(rowEl) : [h('p', { class: 'small muted' }, 'No run or lift is open yet at the chosen resorts.')]),
     rest.length ? h('details', { class: 'small' }, h('summary', {}, `${shown.length ? 'The other' : 'All'} ${rest.length} ${rest.length === 1 ? 'resort' : 'resorts'}`), ...rest.map(rowEl)) : null);
   const alerts = h('div', { class: 'to-new' },
-    ...(events.length ? events.slice(0, ALERTS_SHOWN).map((e) => terrainEvent(e, true))
-      : [h('p', { class: 'small muted' }, `No run or lift has opened or closed at the chosen resorts in the last ${NEW_DAYS} days.`)]),
+    ...(events.length ? events.slice(0, ALERTS_SHOWN).map((e) => terrainEvent(e, true)) : []),
+    ...newTerrainNotes(rows, events.length).map((t) => h('p', { class: 'small muted' }, t)),
     events.length > ALERTS_SHOWN ? h('p', { class: 'small muted' }, `${events.length - ALERTS_SHOWN} older changes not shown.`) : null);
   return h('section', { class: 'panel open-panel', 'aria-label': 'Open terrain' },
     h('div', { class: 'panel-head' }, h('h2', {}, 'Open terrain'),

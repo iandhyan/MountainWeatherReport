@@ -6,6 +6,7 @@
   39.977,
   -105.543
  ],
+ "osm_area": "way/427517284",
  "feed": {
   "kind": "powdr",
   "api": "https://api.eldora.com/api/v1"

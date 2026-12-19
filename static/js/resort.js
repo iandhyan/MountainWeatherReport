@@ -57,7 +57,9 @@ function drawTerrainNow(dg, name) {
   const tiles = [
     lo ? null : tile('Runs open', `${row.trail[0]} of ${row.trail[1]}`, row.trail[0] ? 'Open now' : 'None open'),
     tile('Lifts open', `${row.lift[0]} of ${row.lift[1]}`, row.lift[0] ? 'Open now' : 'None open'),
-    tile('Last opened', lastUp ? kindCounts(lastUp.on) : 'Nothing new', lastUp ? eventDay(lastUp.day) : `In the last ${TERRAIN_NEW_DAYS} days`)].filter(Boolean);
+    lastUp ? tile('Last opened', kindCounts(lastUp.on), eventDay(lastUp.day))
+      : justStarted(row, TERRAIN_NEW_DAYS) ? tile('Last opened', 'Not known yet', `Status recording started ${sinceDay(row.since)}`)
+        : tile('Last opened', 'Nothing new', `In the last ${TERRAIN_NEW_DAYS} days`)].filter(Boolean);
   return h('section', { class: 'reported terrain-now', 'aria-label': `Open terrain at ${name}` },
     h('div', { class: 'rep-head' }, h('h2', {}, 'Open terrain'), h('span', { class: 'small muted' }, `Checked ${ago(now - row.checked)}${lo ? ' · lift status only, the resort publishes no run status' : ''}`),
       h('a', { class: 'small', href: `/resort/${RID}?tab=terrain` }, 'Map and history')),
@@ -148,7 +150,9 @@ async function drawTerrainTab(host, name) {
   host.append(h('h3', { style: 'margin:18px 0 6px' }, hist.previous ? `${wdMd(hist.latest)} compared with ${wdMd(hist.previous)}` : 'Since the day before'),
     hist.previous
       ? kvRows([['Opened', names(hist.opened)], ['Closed', hist.complete ? names(hist.closed) : 'Listed once the day is over']])
-      : h('p', { class: 'small muted' }, 'Shown once two days have been stored.'),
+      : h('p', { class: 'small muted' }, hist.days.length === 1
+        ? `We started recording this resort’s status ${sinceDay(hist.days[0].day)}. The comparison shows from the second day.`
+        : 'Shown once two days have been stored.'),
     h('details', { class: 'small', style: 'margin-top:12px' }, h('summary', {}, 'Table'),
       h('div', { class: 'tbl-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Day'), lo ? null : h('th', {}, 'Runs open'), h('th', {}, 'Lifts open'), h('th', {}, 'Status checks'))),
         h('tbody', {}, ...hist.days.slice().reverse().map((d) => h('tr', {}, h('td', {}, wdMd(d.day)), lo ? null : h('td', {}, `${d.trail[0]} of ${d.trail[1]}`), h('td', {}, d.lift[1] ? `${d.lift[0]} of ${d.lift[1]}` : '–'), h('td', {}, String(d.polls)))))))));

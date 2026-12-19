@@ -300,7 +300,7 @@ EXPECTED = ("scheduled", "hold")                         # map statuses drawn as
 EXPECTED_COLOUR = "#d6248f"                              # SCHED in static/js/terrain.js, if the page does not say
 NEW_LIFT = "#d62828"                                     # the map's red, for lifts that opened in the windows
 OPEN_LIFT = "#ee8f8f"                                    # light red: lifts that were already open (owner: grey read as black)
-NEW_EDGE = "#0b1532"                                     # round the white flash under a newly opened run, so it reads on snow
+NEW_EDGE = "#0b1532"                                     # round the white band under a newly opened run, so it reads on snow
 CODE_W = 472                                             # the barcode's width on the enlarged ticket
 _BIG = """
 .fold.big{height:34px;font-size:23px;justify-content:space-between;padding:0 16px}
@@ -382,7 +382,7 @@ def ticket_layers(row: dict, fonts: list[tuple[str, int, str]], statuses=(), col
         marks += f'<span><i class="solid" style="border-color:{OPEN_LIFT}"></i>Open lift</span>'
     if lift["yesterday"] + lift["sunday"]:
         marks += f'<span><i class="solid" style="border-color:{NEW_LIFT}"></i>New lift</span>'
-    if run["yesterday"] + run["sunday"]:                 # the white flash on the map (scripts/make_daily_post.py)
+    if run["yesterday"] + run["sunday"]:                 # the white band on the map (scripts/make_daily_post.py)
         marks += f'<span><i class="flash" style="border-color:{NEW_EDGE}"></i>New run</span>'
     when = f"{html.escape(pass_name.upper())} PASS" if pass_name else "TODAY"
     total = (f'{run["open"]} {"RUN" if run["open"] == 1 else "RUNS"}<br>{lift["open"]} {"LIFT" if lift["open"] == 1 else "LIFTS"}<br>OPEN')

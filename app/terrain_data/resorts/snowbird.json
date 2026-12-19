@@ -6,6 +6,7 @@
   40.61,
   -111.62
  ],
+ "osm_area": "way/1023308078",
  "feed": {
   "kind": "powdr",
   "api": "https://api.snowbird.com/api/v1"

@@ -6,6 +6,7 @@
   40.61,
   -111.60
  ],
+ "osm_area": "way/1023308077",
  "feed": {
   "kind": "alta_status",
   "url": "https://www.alta.com/lift-terrain-status"
