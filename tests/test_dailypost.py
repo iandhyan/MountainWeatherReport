@@ -185,10 +185,6 @@ def test_the_style_is_flat_and_every_state_keeps_its_own_colours():
             assert "text-shadow" not in text and "Slab" not in text and "ripstop" not in text
             assert f'style="background:{dc.SHELLS[state][0]}"' in text                            # the band across every ticket
             assert all(f"background:{colour}" in text for colour in dc.STRIPES[state])
-    css = (ROOT / "static/css/app.css").read_text(encoding="utf-8")
-    for state in ("CO", "UT", "CA"):                                                            # the site's tabs wear the same two
-        a, b = dc.STRIPES[state]
-        assert re.search(rf'\[data-state="{state}"\]\s*{{\s*--s1:\s*{a};\s*--s2:\s*{b};', css)
 
 
 # ---------- the mountain screens ----------

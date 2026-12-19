@@ -158,7 +158,7 @@ async function drawTerrainTab(host, name) {
 let RSW_OFF = null;                                        // removes the last switcher's document listeners (the page re-renders often)
 function resortSwitcher(h1, pool) {
   const tab = getParam('tab'), href = (id) => `/resort/${id}${tab ? '?tab=' + encodeURIComponent(tab) : ''}`, stateOf = (r) => r.state || 'CO';
-  const btn = h('button', { type: 'button', class: 'rsw-btn', 'aria-expanded': 'false', 'aria-controls': 'rsw-pop', 'aria-label': `${h1.textContent}: choose another resort` }, h1.textContent);
+  const btn = h('button', { type: 'button', class: 'rsw-btn', 'aria-expanded': 'false', 'aria-controls': 'rsw-pop', 'aria-label': `${h1.textContent}: choose another resort` }, stateTab(RID), h1.textContent);
   const find = h('input', { type: 'search', class: 'rsw-find', placeholder: 'Find a resort', 'aria-label': 'Find a resort', autocomplete: 'off' });
   const body = h('div');
   const pop = h('div', { class: 'rsw-pop', id: 'rsw-pop', hidden: true }, find, body);
@@ -206,7 +206,6 @@ start({
     if (stale(my)) return;
     const o = data.summary, r = data.resort, ch = data.change;
     CLOCK_TZ = r.tz || TZ;                   // times on this page are the resort's own
-    markState(resortState(RID));             // its state's stripe under the app bar
     updateChip();
     const tids = await terrainIds();
     if (stale(my)) return;

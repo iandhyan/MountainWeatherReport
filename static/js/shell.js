@@ -216,7 +216,6 @@ function updateScopeChip() {
   c.hidden = false;
   clear(c).append(h('span', { class: 'pre' }, 'Resorts: '), h('b', {}, scopeText()), h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'));
   c.title = scopeIsAll() ? 'Showing every resort. Click to change.' : `Showing: ${scopedResorts().map((r) => r.name).join(', ')}. Click to change.`;
-  markState();
 }
 function openScopeDialog() {
   const old = $('#scope-dlg'); if (old) old.remove();
@@ -266,17 +265,9 @@ const fmtClock = (unix) => new Date(unix * 1000).toLocaleString('en-US', { timeZ
 const fmtDay = (unix) => new Date(unix * 1000).toLocaleString('en-US', { timeZone: CLOCK_TZ, weekday: 'short', hour: 'numeric' });
 const ago = (sec) => (sec < 90 ? 'just now' : sec < 5400 ? `${Math.round(sec / 60)} min ago` : sec < 172800 ? `${Math.round(sec / 3600)} h ago` : `${Math.round(sec / 86400)} days ago`);
 const resortName = (id) => (META.resorts.find((r) => r.id === id) || {}).name || id;
-// ---------- state accents: the two stripes on the state's video ticket (colors in app.css) ----------
+// ---------- the state's emblem beside a resort's name (static/img/states) ----------
 const resortState = (id) => { const r = ROSTER && ROSTER.resorts.find((x) => x.id === id); return r ? r.state || 'CO' : null; };
-const stateTab = (id) => { const st = resortState(id); return st ? h('i', { class: 'stab', 'data-state': st, 'aria-hidden': 'true' }) : null; };
-let PAGE_STATE = null;                            // a page about one resort sets its state; otherwise the choice of resorts decides
-// The stripe under the app bar, only while one state is in view; no attribute (plain ink) otherwise.
-function markState(own) {
-  if (own !== undefined) PAGE_STATE = own;
-  const chosen = Array.isArray(S.resorts) ? new Set(S.resorts.map(resortState).filter(Boolean)) : null;
-  const st = PAGE_STATE || (chosen && chosen.size === 1 ? [...chosen][0] : null);
-  if (st) document.body.setAttribute('data-state', st); else document.body.removeAttribute('data-state');
-}
+const stateTab = (id) => { const st = resortState(id); return st ? h('img', { class: 'stab', src: `/static/img/states/${st.toLowerCase()}.svg`, alt: '', title: st }) : null; };
 const metricFmt = (m, v) => (m === 'p_total_ge' || m === 'p_any_ge' ? pct(v) : inch(v));
 const dates = () => META.dates;
 const nDays = () => Math.min(S.end, META.horizon) - S.start + 1;

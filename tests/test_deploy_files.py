@@ -180,3 +180,10 @@ def test_woff2_is_served_with_the_right_type_on_every_platform():
     import mimetypes
     import app                                                           # noqa: F401  (registers the type on import)
     assert mimetypes.guess_type("publicsans-latin.woff2")[0] == "font/woff2"
+
+
+def test_every_state_with_a_resort_has_an_emblem():
+    from app.resorts import RESORTS
+    for state in {r["state"] for r in RESORTS}:
+        svg = ROOT / f"static/img/states/{state.lower()}.svg"
+        assert svg.read_text(encoding="utf-8").startswith("<svg "), state

@@ -6,8 +6,7 @@
    Colors: cool pale ground, white panels, blue-black ink. --ui = interface (selected, primary), --amt (lake blue) = how much snow,
    --when (larch gold) = when it starts, --new-today (green) and --new-week (gold) = newly opened terrain, as in the video. Page titles
    and big numerals use --font-display (Barlow Condensed, one heavy weight), everything else --font (Public Sans).
-   State colors (--s1, --s2 on [data-state]) are only small accents: a tab beside a resort's name, a stripe under the app bar when one
-   state is in view. They are the two stripes on that state's video ticket (STRIPES in app/dailycover.py). */
+   A state shows only as its emblem beside a resort's name (.stab, static/img/states). */
 
 /* ---------- 1. tokens ---------- */
 :root {
@@ -56,14 +55,6 @@
   --shadow-panel: 0 2px 8px rgba(23, 33, 61, .09);
   --shadow-pop: 0 12px 32px rgba(23, 33, 61, .22), 0 0 0 1px var(--hair);
 }
-[data-state="CO"] { --s1: #bf0a30; --s2: #ffd100; }
-[data-state="UT"] { --s1: #b30838; --s2: #ffb71b; }
-[data-state="WY"] { --s1: #002868; --s2: #bf0a30; }
-[data-state="MT"] { --s1: #0b2d6b; --s2: #ffd100; }
-[data-state="CA"] { --s1: #b71234; --s2: #00843d; }
-[data-state="VT"] { --s1: #154734; --s2: #ffc72c; }
-[data-state="NH"] { --s1: #00205b; --s2: #c8102e; }
-[data-state="ME"] { --s1: #1c4f9c; --s2: #2e7d32; }
 
 /* ---------- 2. base ---------- */
 * { box-sizing: border-box; }
@@ -94,9 +85,7 @@ a { color: inherit; }
 .nav a, .nav-btn { display: flex; align-items: center; height: 36px; padding: 0 13px; border-radius: var(--radius); color: var(--ink-2); text-decoration: none; font-size: var(--fs-4); white-space: nowrap; }
 .nav a:hover, .nav-btn:hover, .nav-btn[aria-expanded="true"] { color: var(--ink); background: var(--band); }
 .nav a[aria-current="page"], .nav-btn[aria-current="page"] { color: var(--ui); font-weight: 650; background: var(--ui-soft); }
-/* one state in view (a resort page, or a choice made inside one state): its two stripes over the bar's ink edge */
-body[data-state] .appbar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; background: linear-gradient(var(--s1) 50%, var(--s2) 50%); pointer-events: none; }
-.stab { display: inline-block; width: 5px; height: .95em; margin-right: 8px; border-radius: 1px; vertical-align: -.1em; background: linear-gradient(var(--s1) 50%, var(--s2) 50%); }
+.stab { display: inline-block; width: 1.15em; height: 1.15em; margin-right: 7px; vertical-align: -.22em; }   /* the state's emblem */
 .nav-menu { display: flex; align-items: center; }
 .nav-btn { gap: 7px; border: 0; background: transparent; font-family: inherit; cursor: pointer; }
 .nav-btn::after { content: ''; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); opacity: .7; }
@@ -375,7 +364,8 @@ dialog .foot { display: flex; justify-content: space-between; align-items: cente
 .hero-t { display: grid; gap: 2px; padding-bottom: 4px; min-width: 0; }
 .hero-k { font-size: var(--fs-3); color: var(--muted); }
 .hero-n { font: 800 46px/1.05 var(--font-display); text-transform: uppercase; }
-.hero-n .stab { width: 7px; margin-right: 12px; height: .8em; vertical-align: -.02em; }
+.hero-n .stab { width: .95em; height: .95em; margin-right: 12px; vertical-align: -.08em; }
+.rsw-btn .stab { width: .8em; height: .8em; margin-right: 0; }
 .hero-r { font-size: var(--fs-3); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .hero:hover .hero-n { text-decoration: underline; text-decoration-color: var(--amt); text-underline-offset: 5px; text-decoration-thickness: 2px; }
 
