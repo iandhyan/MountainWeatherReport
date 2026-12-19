@@ -585,8 +585,12 @@ def _record_day(archive, rid: str, items: list[dict], now: float | None, live: b
 def day_base(days: dict, day: str, kind: str) -> str | None:
     """The day `day` is compared with, for runs or lifts (`kind`): the last earlier polled day with anything of that kind open, so
     a day the resort was shut (or no poll found a lift running) does not make the next one "all new". Before the first opening it
-    is the last earlier day that listed the kind. Days that are copies (see `fill_gaps`) are not used. None = nothing earlier."""
-    listed = [d for d, e in days.items() if d < day and e[kind][1] and not e.get("filled_from")]
+    is the last earlier day that listed the kind. Days that are copies (see `fill_gaps`) are not used, nor is a day with nothing
+    open and no lift reading (where the feed lists lifts): it was only checked at night, when some feeds shut every run.
+    None = nothing earlier."""
+    has_lifts = any(e["lift"][1] for e in days.values())
+    listed = [d for d, e in days.items()
+              if d < day and e[kind][1] and not e.get("filled_from") and (e[kind][0] or e["lift"][1] or not has_lifts)]
     return max((d for d in listed if days[d][kind][0]), default=max(listed, default=None))
 
 
@@ -607,13 +611,13 @@ def day_delta(doc: dict, bases: dict[str, dict | None]) -> tuple[dict[str, list[
 
 # ---------- the digest (Outlook, Resorts, the resort page's strip) and the log of new terrain ----------
 # terrain/summary   {resort id: {"trail": [open, total], "lift": [open, total], "checked": ts}}: one small read for every resort
-# terrain/events    {"v": 2, "events": [...], "done": {resort id: last day whose closures are in}}. One entry per resort and day,
+# terrain/events    {"v": 3, "events": [...], "done": {resort id: last day whose closures are in}}. One entry per resort and day,
 #                   newest day first: what is open that day and was not on the day it is compared with (`day_base`). Today's entry
 #                   holds openings only, because a run or lift not open yet may still open; the day's closures are added by the first
 #                   poll of a later day. Capped (EVENTS_MAX entries, EVENTS_DAYS days, EVENT_NAMES names per list).
 SUMMARY_KEY = KV_PREFIX + "summary"
 EVENTS_KEY = KV_PREFIX + "events"
-EVENTS_V = 2
+EVENTS_V = 3
 EVENTS_MAX, EVENTS_DAYS, EVENT_NAMES = 160, 7, 8
 
 
@@ -654,7 +658,7 @@ def record_poll(archive, rid: str, items: list[dict], today: str, doc: dict, sum
 
     days = summary["days"]
     log = archive.kv_get(EVENTS_KEY)
-    if not log or log.get("v") != EVENTS_V:           # entries of the old poll-to-poll log are wrong: start again
+    if not log or log.get("v") != EVENTS_V:           # entries worked out by an earlier rule are wrong: start again
         log = {"v": EVENTS_V, "events": [], "done": {}}
     log["events"] = [e for e in log["events"] if "day" in e]      # a job still running the old code adds entries without one
     done = log["done"].get(rid, "")

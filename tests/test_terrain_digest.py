@@ -110,6 +110,16 @@ def test_a_day_of_night_polls_only_does_not_make_every_lift_new(tmp_path):
     assert terrain.history(a, RID, now=D(2, 11))["opened"] == []
 
 
+def test_a_first_record_made_only_at_night_does_not_make_every_run_new(tmp_path):
+    """Alta, first recorded by one night check with its feed showing every run shut, then 92 runs "opened" the next morning."""
+    night = {"trail": [0, 116], "lift": [0, 0], "polls": 1}
+    morning = {"trail": [0, 116], "lift": [0, 5], "polls": 3}
+    opened = {"trail": [92, 116], "lift": [5, 5], "polls": 4}
+    assert terrain.day_base({"2026-12-14": night, "2026-12-15": opened}, "2026-12-15", "trail") is None
+    # a daytime check that found it shut is a real comparison: the next openings are news
+    assert terrain.day_base({"2026-12-14": morning, "2026-12-15": opened}, "2026-12-15", "trail") == "2026-12-14"
+
+
 def test_the_resort_history_holds_closures_back_until_the_day_is_over(tmp_path):
     a = Archive(tmp_path / "a.db")
     poll(a, RID, [item("A"), item("B")], D(0))
