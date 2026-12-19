@@ -1,20 +1,18 @@
-"""The mountain on a ticket of the daily post's cover (scripts/make_daily_post.py): a flat, cartoon block of the resort's own ground,
-the footprint within 260 m of its runs and lifts with smoothed real elevation, a few solid tones, inked edges, little pines (made
-up) and the runs that are open. Returns a transparent PNG. Reads only static/data/terrain (OpenStreetMap lines, USGS elevation)."""
+"""The mountain on a ticket of the daily post's cover (scripts/make_daily_post.py): a block of the resort's own ground, the
+footprint within 260 m of its runs and lifts with real elevation, lightly smoothed and shaded in cool greys and white, a thin edge,
+and the runs that are open. Returns a transparent PNG. Reads only static/data/terrain (OpenStreetMap lines, USGS elevation)."""
 import io
 import json
 import math
-import random
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage
 
 INK = (23, 33, 61)
 TIERS = {"old": (23, 33, 61), "week": (242, 159, 5), "today": (18, 168, 79)}
-TONES = np.array([(120, 152, 204), (163, 196, 234), (211, 231, 250), (255, 255, 255)])        # snow, shade to light
-PINES = ((38, 128, 98), (27, 102, 82))
+SNOW = np.array([(146, 161, 185), (252, 253, 255)])                                            # in shade and in full light
 SS = 3
 
 
@@ -85,7 +83,7 @@ def render(repo: Path, rid: str, status: dict, today_ids: set, week_ids: set, be
     mask = ndimage.binary_fill_holes(mask) & ~np.isnan(Z)
     mask = ndimage.gaussian_filter(mask.astype(float), 2.0) > 0.5            # a rounder outline
     Z = np.nan_to_num(Z, nan=float(np.nanmin(Z)))
-    Z = ndimage.gaussian_filter(Z, 85 / cell)                                # big simple shapes, no gullies
+    Z = ndimage.gaussian_filter(Z, 48 / cell)                                # big simple shapes, no gullies
     zlo, zhi = float(Z[mask].min()), float(Z[mask].max())
     base = zlo - 0.14 * (zhi - zlo)
 
@@ -99,36 +97,18 @@ def render(repo: Path, rid: str, status: dict, today_ids: set, week_ids: set, be
     oy = (H - scale * (ys.max() - ys.min())) / 2 - scale * ys.min() - 2 * SS
     X, Y, F = sx * scale + ox, sy * scale + oy, floor * scale + oy
 
-    # four solid tones from a smoothed light: cel shading
+    # a smooth shade from dark to light slopes
     dv, du = np.gradient(Z, cell)
     nx_, ny_, nz_ = -du * 2.0, -dv * 2.0, np.ones_like(Z)
     light = (-0.66 * nx_ - 0.22 * ny_ + 0.72 * nz_) / np.sqrt(nx_ ** 2 + ny_ ** 2 + nz_ ** 2)
     light = ndimage.gaussian_filter(light, 1.6)
-    tone = np.digitize(light, [0.28, 0.55, 0.8])
-    colour = TONES[tone]
+    t = np.clip((light - 0.12) / 0.8, 0, 1)[..., None]
+    colour = (SNOW[0] * (1 - t) + SNOW[1] * t).astype(int)
 
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     depth = Image.new("I", (W, H), 0)                        # which row each pixel is: a jump is a ridge to ink
     ddraw = ImageDraw.Draw(depth)
-
-    # pines below the tree line, away from the open runs
-    opened = Image.new("1", (nu, nv), 0)
-    od = ImageDraw.Draw(opened)
-    for props, p in uv:
-        if props["kind"] == "trail" and status.get(props["id"]) == "open":
-            od.line([tuple(q) for q in (p - lo) / cell], fill=1, width=1)
-    clear = ndimage.distance_transform_edt(~np.array(opened, bool)) * scale * cell / SS
-    inside = ndimage.binary_erosion(mask, iterations=3)
-    rng = random.Random(rid)
-    step = max(int(11 * SS / (scale * cell)), 2)
-    pines = [[] for _ in range(nv)]
-    for j in range(2, nv - 2, step):
-        for i in range(2, nu - 2, step):
-            a, b = i + rng.randint(-step // 2, step // 2), j + rng.randint(-step // 2, step // 2)
-            a, b = min(max(a, 0), nu - 1), min(max(b, 0), nv - 1)
-            if inside[b, a] and Z[b, a] < zlo + (zhi - zlo) * (0.5 + rng.uniform(-0.12, 0.1)) and clear[b, a] > 6:
-                pines[b].append((X[b, a], Y[b, a], rng.uniform(0.8, 1.25), rng.randrange(2)))
 
     bins = [[] for _ in range(nv)]
     order_of = {"old": 0, "week": 1, "today": 2}
@@ -167,26 +147,11 @@ def render(repo: Path, rid: str, status: dict, today_ids: set, week_ids: set, be
             ddraw.polygon(quad, fill=j + 1)
             if j == 0 or not (mask[j - 1, i] and mask[j - 1, i + 1]):
                 wall(j, i)
-        for x, y, s, shade in pines[j]:
-            tw, th = 4.2 * SS * s, 11 * SS * s
-            tree = [(x, y - th), (x + tw, y), (x - tw, y)]
-            draw.polygon(tree, fill=PINES[shade] + (255,))
-            draw.line(tree + [tree[0]], fill=INK + (255,), width=SS - 1)
-    # ink: ridges where the depth jumps, then a thick outline round the block and a hard shadow under it
     a = np.array(img)
     dep = np.array(depth)
-    jump = np.zeros(dep.shape, bool)
-    for axis in (0, 1):
-        diff = np.abs(np.diff(dep, axis=axis)) > 7
-        solid = (dep > 0) & (np.roll(dep, -1, axis) > 0)
-        pad = [(0, 0), (0, 0)]
-        pad[axis] = (0, 1)
-        jump |= np.pad(diff, pad) & solid
-    jump = ndimage.binary_dilation(jump, iterations=2) & (a[..., 3] > 0)
-    a[jump] = INK + (255,)
     body = a[..., 3] > 0
-    ring = ndimage.binary_dilation(body, iterations=int(2.6 * SS)) & ~body
-    a[ring] = INK + (255,)
+    ring = ndimage.binary_dilation(body, iterations=SS) & ~body
+    a[ring] = (23, 33, 61, 140)
     block = Image.fromarray(a)
     # the runs last, whole and on top, but only where no nearer ground hides them
     draw = ImageDraw.Draw(block)
@@ -198,17 +163,17 @@ def render(repo: Path, rid: str, status: dict, today_ids: set, week_ids: set, be
                 segs.append((rank_, tier, p0, p1))
     segs.sort(key=lambda s: s[0])
     for _, _, p0, p1 in segs:                                  # a white casing first, so every run reads on any tone
-        draw.line([p0, p1], fill=(255, 255, 255, 255), width=round(5.6 * SS))
+        draw.line([p0, p1], fill=(255, 255, 255, 255), width=round(4.6 * SS))
         for p in (p0, p1):
-            dot(p, 2.8 * SS, (255, 255, 255, 255))
+            dot(p, 2.3 * SS, (255, 255, 255, 255))
     for _, tier, p0, p1 in segs:
-        draw.line([p0, p1], fill=TIERS[tier] + (255,), width=round(2.8 * SS))
+        draw.line([p0, p1], fill=TIERS[tier] + (255,), width=round(2.5 * SS))
         for p in (p0, p1):
-            dot(p, 1.4 * SS, TIERS[tier] + (255,))
+            dot(p, 1.25 * SS, TIERS[tier] + (255,))
     out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     shadow = Image.new("RGBA", (W, H), INK + (0,))
-    shadow.putalpha(block.getchannel("A").point(lambda v: 70 if v else 0))
-    out.alpha_composite(shadow, (0, 7 * SS))
+    shadow.putalpha(block.getchannel("A").point(lambda v: 55 if v else 0))
+    out.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(3 * SS)), (0, 5 * SS))
     out.alpha_composite(block)
 
     buf = io.BytesIO()

@@ -206,6 +206,7 @@ start({
     if (stale(my)) return;
     const o = data.summary, r = data.resort, ch = data.change;
     CLOCK_TZ = r.tz || TZ;                   // times on this page are the resort's own
+    markState(resortState(RID));             // its state's stripe under the app bar
     updateChip();
     const tids = await terrainIds();
     if (stale(my)) return;

@@ -21,7 +21,7 @@ start({
     const terrainText = (t) => (t.lifts_only ? `${plural(t.lift[0], 'lift')} open` : `${t.trail[0]} of ${plural(t.trail[1], 'run')} open`);
     const rainText = (x) => `${pct(x.p)} chance of rain or mix${x.p50 >= 0.1 ? `, median ${x.p50.toFixed(1)}${IN}` : ''}`;
     const rowEl = ({ id, r, m }) =>h('a', { class: 'rl-row', href: `/resort/${id}` },
-      h('span', { class: 'rl-nm' }, m.name, fresh.has(id) ? h('span', { class: 'rl-new', title: 'Terrain opened in the last 24 hours' }, 'New terrain') : null,
+      h('span', { class: 'rl-nm' }, stateTab(id), m.name, fresh.has(id) ? h('span', { class: 'rl-new nbadge today', title: 'Terrain opened in the last 24 hours' }, 'New terrain') : null,
         h('small', {}, `${m.elev_ft.toLocaleString()} ft`, tb[id] ? h('span', { class: 'rl-t' }, ` · ${terrainText(tb[id])}`) : null, r.rain && r.rain.p >= 0.2 ? h('span', { class: 'rl-t' }, ` · ${rainText(r.rain)}`) : null)),
       h('span', { class: 'rl-sp' }, sparkline(r.spark.slice(0, META.horizon), 120, 30)),
       h('span', { class: 'rl-v' }, inch(r.total.p50)),

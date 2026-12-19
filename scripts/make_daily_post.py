@@ -39,7 +39,7 @@ EXIT_NOT_FIT, EXIT_NO_DATA = 5, 7
 WIDTH, HEIGHT = 1080, 1350                   # 4:5
 VIDEO = "daily_{}.mp4"                       # by pass, so one does not overwrite the other
 FONT_DIR = ROOT / "scripts" / "daily_post_fonts"
-FONTS = (("Barlow", 600, "BarlowCondensed-SemiBold.ttf"), ("Barlow", 800, "BarlowCondensed-ExtraBold.ttf"), ("Slab", 400, "AlfaSlabOne-Regular.ttf"))
+FONTS = (("Barlow", 600, "BarlowCondensed-SemiBold.ttf"), ("Barlow", 800, "BarlowCondensed-ExtraBold.ttf"))
 SCROLL_HOLD_S, SCROLL_PX_S = 2.0, 140        # a long cover rests, rolls down at this many CSS pixels a second (on average), rests
 DPR = 2.6                                    # device pixels per CSS pixel of the captured mountain, which is shown larger than it is drawn
 # everything round the mountain on the share page is made see-through: its own title and legend are replaced by the resort's ticket.
@@ -181,7 +181,7 @@ def draw_mountains(base: str, ranked: list[dict], inputs: dict[str, dict]) -> di
     import ticket_art
     bearings = {r["id"]: r.get("bearing") or 0 for r in ms.fetch_json(f"{base}/api/terrain").get("resorts", [])}
     return {r["id"]: ticket_art.render(ROOT, r["id"], bearing=bearings.get(r["id"], 0), w=dailycover.ART_W, h=dailycover.ART_H,
-                                       side=dailycover.wall(i), **inputs[r["id"]]) for i, r in enumerate(ranked)}
+                                       side=dailycover.wall(r["id"]), **inputs[r["id"]]) for r in ranked}
 
 
 def load_fonts() -> list[tuple[str, int, str]]:
@@ -288,7 +288,7 @@ def make_video(a, ranked: list[dict], inputs: dict, fonts: list, covers: list[Pa
     layers = {"back.png": dailycover.backdrop_html(fonts, state), "foot.png": dailycover.backdrop_html(fonts, state, hem=True)}
     for i, (row, (colours, _)) in enumerate(zip(ranked, taken)):
         statuses = set(inputs[row["id"]]["status"].values())
-        layers[f"under{i:02d}.png"], layers[f"over{i:02d}.png"] = dailycover.ticket_layers(row, i, fonts, statuses, colours, pass_name)
+        layers[f"under{i:02d}.png"], layers[f"over{i:02d}.png"] = dailycover.ticket_layers(row, fonts, statuses, colours, pass_name)
     shoot_layers(layers, stage, a.browser)
     resorts = []
     for i, (row, (_, frames)) in enumerate(zip(ranked, taken)):

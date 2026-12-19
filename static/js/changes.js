@@ -24,7 +24,7 @@ start({
     const tb = h('tbody');
     for (const [id, c] of rows) {
       const sp = data.spark[id] || [];
-      tb.append(h('tr', {}, h('td', {}, h('a', { href: `/resort/${id}?tab=changes` }, resortName(id))),
+      tb.append(h('tr', {}, h('td', {}, h('a', { href: `/resort/${id}?tab=changes` }, stateTab(id), resortName(id))),
         h('td', {}, inch(c.now.p50)), h('td', {}, inch(c.before.p50)), h('td', {}, deltaEl(c.delta.p50)),
         h('td', {}, pct(c.now.p_total_ge), ' ', h('span', { class: 'small' }, c.delta.p_total_ge == null ? '' : signed(c.delta.p_total_ge * 100, ' pts'))),
         h('td', { style: 'width:140px' }, sparkline(sp.map((x) => x.p50), 130, 26))));

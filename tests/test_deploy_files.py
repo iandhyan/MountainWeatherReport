@@ -120,21 +120,21 @@ def test_no_page_asks_google_for_fonts_and_every_page_loads_the_local_ones():
         t = p.read_text(encoding="utf-8")
         assert "fonts.googleapis.com" not in t and "fonts.gstatic.com" not in t, p.name
         assert '<link rel="stylesheet" href="/static/css/fonts.css">' in t, p.name
-        assert t.count('rel="preload"') == 2 and "sourceserif-latin.woff2" in t and "publicsans-latin.woff2" in t
+        assert t.count('rel="preload"') == 2 and "barlowcondensed-800.woff" in t and "publicsans-latin.woff2" in t
 
 
-def test_font_css_points_at_real_woff2_files_and_the_license_ships_with_them():
+def test_font_css_points_at_real_web_font_files_and_the_license_ships_with_them():
     css = read("static", "css", "fonts.css")
     urls = re.findall(r"url\(/static/(vendor/fonts/[\w.-]+)\)", css)
-    assert len(urls) == 4 and len(set(urls)) == 4
+    assert len(urls) == 3 and len(set(urls)) == 3
     for u in urls:
         data = (ROOT / "static" / u).read_bytes()
-        assert data[:4] == b"wOF2" and 5_000 < len(data) < 80_000, u
-    assert css.count("@font-face") == 4 and css.count("font-display: swap") == 4
-    assert "Source Serif 4" in css and "Public Sans" in css and "Open Font License" in css
+        assert data[:4] == (b"wOF2" if u.endswith("woff2") else b"wOFF") and 5_000 < len(data) < 80_000, u
+    assert css.count("@font-face") == 3 and css.count("font-display: swap") == 3
+    assert "Barlow Condensed" in css and "Public Sans" in css and "Open Font License" in css
     lic = read("static", "vendor", "fonts", "OFL.txt")
     assert "SIL OPEN FONT LICENSE Version 1.1" in lic
-    assert "Source Serif Project Authors" in lic and "Public Sans Project Authors" in lic
+    assert "Barlow Project Authors" in lic and "Public Sans Project Authors" in lic
 
 
 FOOTER_LINKS = {"open-meteo.com", "avalanche.org", "www.weather.gov"}      # credits a visitor can click; nothing is fetched from them

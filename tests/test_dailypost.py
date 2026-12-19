@@ -117,7 +117,7 @@ def test_the_tickets_hang_most_open_first_with_the_date():
 @pytest.mark.parametrize("count", [1, 3, 4, 6])
 def test_nothing_on_the_video_speaks_of_slides_or_swiping(count):
     page, band, _ = cover(ranked(*[f"r{i}" for i in range(count)]))
-    for text in (page, band, *dc.ticket_layers(row(), 0, [], {"scheduled", "hold"})):
+    for text in (page, band, *dc.ticket_layers(row(), [], {"scheduled", "hold"})):
         assert not re.search(r"(?i)swipe|SLIDE \d|class=\"slide\"", text)
 
 
@@ -158,7 +158,7 @@ def test_the_shell_is_the_states_flag_and_only_colorado_wears_the_c():
 def test_the_fonts_are_in_the_repo_with_their_licences():
     for _, _, name in mdp.FONTS:
         assert (mdp.FONT_DIR / name).read_bytes()[:4] == b"\x00\x01\x00\x00"       # a TrueType file
-    for licence in ("OFL-AlfaSlabOne.txt", "OFL-BarlowCondensed.txt"):
+    for licence in ("OFL-BarlowCondensed.txt",):
         assert "SIL OPEN FONT LICENSE" in (mdp.FONT_DIR / licence).read_text(encoding="utf-8")
 
 
@@ -177,6 +177,20 @@ def test_the_mountain_is_drawn_from_the_resorts_own_map_data():
     assert greens > 100
 
 
+def test_the_style_is_flat_and_every_state_keeps_its_own_colours():
+    for rid, state in (("copper", "CO"), ("alta", "UT")):
+        page, _, _ = cover([row(rid, rid.title())])
+        under, _ = dc.ticket_layers(row(rid, rid.title()), [])
+        for text in (page, under):
+            assert "text-shadow" not in text and "Slab" not in text and "ripstop" not in text
+            assert f'style="background:{dc.SHELLS[state][0]}"' in text                            # the band across every ticket
+            assert all(f"background:{colour}" in text for colour in dc.STRIPES[state])
+    css = (ROOT / "static/css/app.css").read_text(encoding="utf-8")
+    for state in ("CO", "UT", "CA"):                                                            # the site's tabs wear the same two
+        a, b = dc.STRIPES[state]
+        assert re.search(rf'\[data-state="{state}"\]\s*{{\s*--s1:\s*{a};\s*--s2:\s*{b};', css)
+
+
 # ---------- the mountain screens ----------
 def test_each_resort_is_eight_seconds_at_the_default_speed():
     a = mdp.parse(["--base", "http://x"])
@@ -185,12 +199,12 @@ def test_each_resort_is_eight_seconds_at_the_default_speed():
 
 
 def test_a_resorts_ticket_has_a_greyscale_foot_with_brackets_under_what_is_new():
-    under, over = dc.ticket_layers(row(), 1, [("Barlow", 800, "QUJD")], {"open", "scheduled"})
+    under, over = dc.ticket_layers(row(), [("Barlow", 800, "QUJD")], {"open", "scheduled"})
     for words in (">Copper</h2>", "FRI DEC 18", "52 RUNS<br>13 LIFTS<br>OPEN", ">2 runs since yesterday</text>",
                   ">3 runs and 1 lift since Sunday</text>", "snow by elevation"):
         assert words in under
     assert "run difficulty" not in under                              # the owner had the blurb taken out
-    assert f"background:{dc.STOCK[1][0]}" in under                    # second on the cover: the second ticket colour
+    assert f'class="fold big" style="background:{dc.SHELLS["CO"][0]}"' in under     # the jacket's colour across the top
     bars = re.findall(r'<rect x="[\d.]+" y="0" width="[\d.]+" height="26" fill="(#\w+)"/>', under)
     assert [bars.count(dc.GREYS[k]) for k in ("already", "sunday", "yesterday")] == [47, 3, 2]
     assert all(c[1:3] == c[3:5] == c[5:7] for c in dc.GREYS.values())              # greys only
@@ -201,15 +215,15 @@ def test_a_resorts_ticket_has_a_greyscale_foot_with_brackets_under_what_is_new()
 
 def test_expected_is_the_one_dashed_key_in_the_maps_own_colour():
     quiet = row(windows=[window("yesterday")])
-    none, _ = dc.ticket_layers(quiet, 0, [], {"open", "closed"})
+    none, _ = dc.ticket_layers(quiet, [], {"open", "closed"})
     assert "Expected to open" not in none and "New lift" not in none
     for statuses in ({"scheduled"}, {"hold"}, {"scheduled", "hold"}):
-        under, _ = dc.ticket_layers(quiet, 0, [], statuses)
+        under, _ = dc.ticket_layers(quiet, [], statuses)
         assert under.count("Expected to open") == 1 and dc.EXPECTED_COLOUR in under
         assert "On hold" not in under and "Scheduled" not in under          # only open, closed, expected
-    changed, _ = dc.ticket_layers(quiet, 0, [], {"hold"}, {"scheduled": "#c2185b", "hold": "#d98e04"})
+    changed, _ = dc.ticket_layers(quiet, [], {"hold"}, {"scheduled": "#c2185b", "hold": "#d98e04"})
     assert "#c2185b" in changed and "#d98e04" not in changed
-    lift, _ = dc.ticket_layers(row(), 0, [])                                # row() has a lift opened since Sunday
+    lift, _ = dc.ticket_layers(row(), [])                                # row() has a lift opened since Sunday
     assert "New lift" in lift and dc.NEW_LIFT in lift
     js = (ROOT / "static/js/terrain.js").read_text(encoding="utf-8")
     assert re.search(r"\bWAIT = '#", js) and re.search(r"\bSCHED = '#", js)                      # what HANDLES_JS reads
@@ -243,15 +257,15 @@ def test_on_the_map_there_are_no_names_and_a_new_lift_is_a_brighter_red():
     assert ".tlabel{display:none!important}" in mdp.CLEAR_CSS
     assert f"['case', ['==', ['get', 'dim'], 1], '{dc.OPEN_LIFT}', '{dc.NEW_LIFT}']" in mdp.CLEAR_JS
     assert len({dc.OPEN_LIFT, dc.NEW_LIFT, mdp.LIFT_SHUT}) == 3
-    under, _ = dc.ticket_layers(row(), 0, [])
+    under, _ = dc.ticket_layers(row(), [])
     assert "Open lift" in under and dc.OPEN_LIFT in under
     assert "say('t3-lift-closed', 'line-color'" in mdp.CLEAR_JS and "['t3-wait', 't3-lift-wait']" in mdp.CLEAR_JS
 
 
 def test_a_new_run_flashes_white_and_the_ticket_says_so():
-    under, _ = dc.ticket_layers(row(), 0, [])
+    under, _ = dc.ticket_layers(row(), [])
     assert "New run</span>" in under and dc.NEW_EDGE in under
-    old, _ = dc.ticket_layers(row(windows=[window("yesterday", [])]), 0, [])
+    old, _ = dc.ticket_layers(row(windows=[window("yesterday", [])]), [])
     assert "New run" not in old
     assert "'daily-new'" in mdp.CLEAR_JS and "['get', 'fresh']" in mdp.CLEAR_JS and "window.__share.frame = " in mdp.CLEAR_JS
     js = (ROOT / "static/js/terrain.js").read_text(encoding="utf-8")
@@ -268,7 +282,7 @@ def test_the_pass_is_named_in_words_and_picks_the_resorts():
         for rid in ids:
             assert (ROOT / f"static/data/terrain/{rid}.geojson").exists()
     page, _, _ = dc.cover_html([row()], {"copper": b"png"}, [], "Ikon")
-    under, over = dc.ticket_layers(row(), 0, [], pass_name="Ikon")
+    under, over = dc.ticket_layers(row(), [], pass_name="Ikon")
     assert "Open on Ikon" in page and "IKON PASS" in under
     for sewn in (page, over):                                              # a patch on the jacket, on the cover and every ticket
         assert sewn.count('class="passpatch"') == 1 and ">IKON</text>" in sewn and ">PASS</text>" not in sewn
@@ -285,13 +299,13 @@ def test_every_ticket_on_the_cover_can_swing_and_the_hem_waits_for_the_foot():
 
 
 def test_a_day_with_nothing_new_since_yesterday_has_one_bracket():
-    under, _ = dc.ticket_layers(row(windows=[window("yesterday"), window("sunday", [item("D")])]), 0, [])
+    under, _ = dc.ticket_layers(row(windows=[window("yesterday"), window("sunday", [item("D")])]), [])
     assert under.count(" V29") == 1 and "since yesterday" not in under
 
 
 def test_a_ticket_escapes_what_the_site_sends():
     odd = row("zz", '<b onload=1>', windows=[window("yesterday", [item("A")], label="<img src=x>")])
-    under, _ = dc.ticket_layers(odd, 0, [], {"hold"}, {"hold": '"><script>'})
+    under, _ = dc.ticket_layers(odd, [], {"hold"}, {"hold": '"><script>'})
     assert "<img src=x>" not in under and "<b onload" not in under and "<script>" not in under and "&lt;img src=x&gt;" in under
 
 

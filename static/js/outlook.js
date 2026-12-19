@@ -216,7 +216,7 @@ function drawRank(host, outlook) {
       onpointermove: (e) => showTip(e.clientX, e.clientY, meta.name, [['Median total', inch(r.total.p50)], ['Mean total', inch(r.total.mean)], ['10–90% range', `${f1(r.total.p10)} to ${inch(r.total.p90)}`], [`Chance of ${S.TT}${IN} or more`, pct(r.p_total_ge)], [`Chance of a ${S.T}${IN}+ day`, pct(r.p_any_ge)]]),
       onpointerleave: hideTip,
     },
-    h('span', { class: 'nm' }, meta.name, h('small', {}, `${meta.elev_ft.toLocaleString()} ft${meta.state && meta.state !== 'CO' ? ' · ' + meta.state : ''}`)),
+    h('span', { class: 'nm' }, stateTab(id), meta.name, h('small', {}, `${meta.elev_ft.toLocaleString()} ft${meta.state && meta.state !== 'CO' ? ' · ' + meta.state : ''}`)),
     h('span', { class: 'rb' }, h('i', { class: 'range', style: `left:${L}%;width:${Math.max(W, 1.2)}%` }), h('i', { class: 'dot', style: `left:${M}%` })),
     h('span', { class: 'v big' }, inch(r.total.p50)),
     h('span', { class: 'v' }, pct(r.p_total_ge)),
@@ -234,7 +234,7 @@ function heroEl(outlook) {
     h('span', { class: 'hero-v' }, f1(r.total.p50), h('i', {}, '″')),
     h('span', { class: 'hero-t' },
       h('span', { class: 'hero-k' }, `${rs.length > 1 ? 'Most snow in the window' : 'Median snowfall'}, ${span}`),
-      h('span', { class: 'hero-n' }, resortName(id)),
+      h('span', { class: 'hero-n' }, stateTab(id), resortName(id)),
       h('span', { class: 'hero-r' }, `10–90% range ${f1(r.total.p10)} to ${f1(r.total.p90)}″`)));
 }
 
@@ -249,7 +249,7 @@ function drawTerrain(dg) {
   rows.sort((a, b) => open(b) - open(a) || b.lift[0] - a.lift[0] || a.name.localeCompare(b.name));
   const opened = rows.filter((r) => r.trail[0] || r.lift[0]), shut = rows.filter((r) => !r.trail[0] && !r.lift[0]);
   const rowEl = (r) => h('a', { class: 'to-row', href: `/resort/${r.id}?tab=terrain` },
-    h('span', { class: 'to-nm' }, r.name),
+    h('span', { class: 'to-nm' }, stateTab(r.id), r.name),
     h('span', { class: 'to-v' }, r.lifts_only ? h('span', { class: 'muted' }, 'lifts only') : h('span', {}, h('b', {}, r.trail[0]), ` of ${r.trail[1]} runs`)),
     h('span', { class: 'to-v' }, h('b', {}, r.lift[0]), ` of ${r.lift[1]} lifts`));
   const shown = opened.slice(0, ROWS_SHOWN), rest = [...opened.slice(ROWS_SHOWN), ...shut];

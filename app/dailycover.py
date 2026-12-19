@@ -1,6 +1,8 @@
 """The cover of the daily "what's open" video: a ski shell in the state's flag colours, and one lift ticket per resort hanging from
 its zipper pull on a wire. Pure: resort rows (app/dailypost.py), drawn mountains and font bytes in, self-contained HTML out. The
-colours here are the post's own artwork (the owner approved this design); the website's tokens do not apply to it.
+jacket's colours are the post's own artwork, different for each state (the owner approved this design). The style is shared with the
+website (app.css): Barlow Condensed, the ink colour, white cards, gold for new this week and green for new today, no texture and
+no shadow on text. Tickets are white with the jacket's colour across the top.
 
 The page is 540 CSS pixels wide, photographed with two device pixels each. Up to six tickets fit one 675 pixel (4:5) frame; with
 more the page is taller and scripts/make_daily_post.py scrolls down it, the title band pinned."""
@@ -24,9 +26,6 @@ STATES = {r["id"]: r["state"] for r in _ALL}
 
 # the three parts of what is open: CSS colour of its bars and dots, and the words in the key
 TIERS = (("already", "#17213d", "Already open"), ("sunday", "#f29f05", "New this week"), ("yesterday", "#12a84f", "New today"))
-# each ticket's sky, sun and the side wall of its mountain, in turn down the zipper
-STOCK = (("#ff8c42", "#ffd36b", (150, 52, 58)), ("#46a8f0", "#bfe6ff", (26, 68, 128)), ("#9b72d9", "#dcc4f7", (78, 46, 130)),
-         ("#f4718f", "#ffc2d1", (140, 40, 82)), ("#2fb5a8", "#b9efe4", (12, 98, 98)))
 # a shell per state, in its flag's colours: body, upper stripe, lower stripe, piping
 SHELLS = {"CO": ("#002868", "#ffffff", "#bf0a30", "#ffd100"),
           "UT": ("#0b2349", "#ffffff", "#b30838", "#ffb71b"),
@@ -34,6 +33,10 @@ SHELLS = {"CO": ("#002868", "#ffffff", "#bf0a30", "#ffd100"),
           "MT": ("#0b2d6b", "#ffd100", "#ffffff", "#ffd100"),
           "CA": ("#4a2c1d", "#ffffff", "#b71234", "#00843d")}
 CHEST = {"CO": ("#bf0a30", "#ffd100", "#ffffff")}     # chest stripes and their borders, where they differ from the hem's colours
+# the state's two stripes on its white tickets (the website's state tabs use the same, app.css); white would not show there
+STRIPES = {"CO": ("#bf0a30", "#ffd100"), "UT": ("#b30838", "#ffb71b"), "WY": ("#bf0a30", "#8fa3c7"),
+           "MT": ("#ffd100", "#8fa3c7"), "CA": ("#b71234", "#00843d")}
+INK = "#17213d"                                      # the lettering, on the site too
 SHORT_NAMES = {"copper": "Copper", "arapahoe-basin": "A-Basin", "breckenridge": "Breck", "aspen-highlands": "Highlands",
                "palisades-tahoe": "Palisades", "mammoth": "Mammoth"}
 
@@ -42,9 +45,26 @@ def short_name(row: dict) -> str:
     return SHORT_NAMES.get(row["id"], row["name"])
 
 
-def wall(position: int) -> tuple[int, int, int]:
-    """The colour of the mountain's side on the ticket in `position` (0 = most open)."""
-    return STOCK[position % len(STOCK)][2]
+def mix(colour: str, other: str, part: float) -> tuple[int, int, int]:
+    """`colour` moved `part` of the way to `other` (both #rrggbb)."""
+    a, b = ([int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in (colour, other))
+    return tuple(round(x + (y - x) * part) for x, y in zip(a, b))
+
+
+def shell(state: str) -> tuple[str, str, str, str]:
+    return SHELLS.get(state, SHELLS["CO"])
+
+
+def wall(rid: str) -> tuple[int, int, int]:
+    """The colour of the side of a resort's mountain: its jacket, greyed."""
+    return mix(shell(STATES.get(rid, "CO"))[0], "#8b96a8", .45)
+
+
+def _band(rid: str) -> str:
+    """The top of a ticket: the jacket's colour and the state's two stripes, as (style of the band, the stripe element)."""
+    state = STATES.get(rid, "CO")
+    upper, lower = STRIPES.get(state, STRIPES["CO"])
+    return shell(state)[0], f'<div class="stripe"><i style="background:{upper}"></i><i style="background:{lower}"></i></div>'
 
 
 # ---------- where the tickets hang ----------
@@ -80,10 +100,10 @@ def page_height(count: int) -> int:
 
 
 # ---------- the pieces ----------
-def _ticket(row: dict, n: int, place: tuple, size: int, top: int, art: bytes, day: date) -> str:
+def _ticket(row: dict, place: tuple, size: int, top: int, art: bytes, day: date) -> str:
     """One card: the mountain, the number of open runs, a dot per open lift and a barcode with a bar per open run."""
     cx, cy, deg = place
-    sky, sun, _ = STOCK[n % len(STOCK)]
+    body, stripe = _band(row["id"])
     run, lift = row["runs"], row["lifts"]
     step = 214 / max(top, 1)
     bars = [colour for key, colour, _ in TIERS for _ in range(run[key])]
@@ -91,23 +111,22 @@ def _ticket(row: dict, n: int, place: tuple, size: int, top: int, art: bytes, da
                    for i, c in enumerate(bars))
     dots = "".join(f'<u style="background:{colour}"></u>' for key, colour, _ in TIERS for _ in range(lift[key]))
     name = short_name(row)
-    font = 30 if len(name) < 11 else (26 if len(name) < 14 else 22)
+    font = 34 if len(name) < 11 else (29 if len(name) < 14 else 25)
     return (f'<div class="hung"><article data-id="{html.escape(row["id"])}" style="left:{cx:.1f}px;top:{cy:.1f}px;'
             f'transform:rotate({deg:.2f}deg) scale({size / 240:.4f}) translate(-120px,-120px)">'
-            f'<div class="fold"><span>{day.strftime("%b").upper()} {day.day}</span></div>'
-            f'<div class="art" style="background:{sky}"><i class="sun" style="background:{sun}"></i>'
-            f'<h2 style="font-size:{font}px">{html.escape(name)}</h2><img src="data:image/png;base64,{base64.b64encode(art).decode("ascii")}"></div>'
+            f'<div class="fold" style="background:{body}"><span>{day.strftime("%b").upper()} {day.day}</span></div>{stripe}'
+            f'<div class="art"><h2 style="font-size:{font}px">{html.escape(name)}</h2>'
+            f'<img src="data:image/png;base64,{base64.b64encode(art).decode("ascii")}"></div>'
             f'<div class="count"><b>{run["open"]}</b><em>{"run" if run["open"] == 1 else "runs"}<br>open</em>'
             f'<div class="lifts"><strong>{lift["open"]} {"lift" if lift["open"] == 1 else "lifts"}</strong><div>{dots}</div></div></div>'
             f'<div class="code">{code}</div></article></div>')
 
 
 def _metal(d: str) -> str:
-    """A stiff wire: its shadow, a dark edge so one reads as lying over another, the steel, a glint."""
-    return (f'<path d="{d}" fill="none" stroke="rgba(0,20,16,.3)" stroke-width="3.4" stroke-linecap="round" transform="translate(2.5,4.5)"/>'
-            f'<path d="{d}" fill="none" stroke="#17213d" stroke-width="3.9" stroke-linecap="round"/>'
-            f'<path d="{d}" fill="none" stroke="#c3ced6" stroke-width="2.2" stroke-linecap="round"/>'
-            f'<path d="{d}" fill="none" stroke="#fff" stroke-width=".7" stroke-linecap="round" transform="translate(-.4,-.5)"/>')
+    """A thin wire: its shadow, a dark edge so one reads as lying over another, the steel."""
+    return (f'<path d="{d}" fill="none" stroke="rgba(0,0,0,.18)" stroke-width="2.6" stroke-linecap="round" transform="translate(1.5,3)"/>'
+            f'<path d="{d}" fill="none" stroke="{INK}" stroke-width="2.6" stroke-linecap="round"/>'
+            f'<path d="{d}" fill="none" stroke="#dbe2e8" stroke-width="1.3" stroke-linecap="round"/>')
 
 
 def _wicket(place: tuple, size: int, jitter: float) -> tuple[str, str, str]:
@@ -131,56 +150,45 @@ def _wicket(place: tuple, size: int, jitter: float) -> tuple[str, str, str]:
 
 
 def _crest(cx: int, cy: int, r: int) -> str:
-    """The Colorado flag's C: a red ring open to the right, the gold disc filling it, sewn on a white patch."""
+    """The Colorado flag's C: a red ring open to the right, the gold disc filling it, on a white patch."""
     a = math.radians(38)
 
     def at(radius, sign):
         return f"{cx + radius * math.cos(a):.1f},{cy + sign * radius * math.sin(a):.1f}"
 
     ring = f"M{at(r, -1)} A{r},{r} 0 1 0 {at(r, 1)} L{at(r / 2, 1)} A{r / 2},{r / 2} 0 1 1 {at(r / 2, -1)} Z"
-    return (f'<g class="crest"><circle cx="{cx + 2}" cy="{cy + 4}" r="{r + 9}" fill="#000" opacity=".25"/>'
-            f'<circle cx="{cx}" cy="{cy}" r="{r + 9}" fill="#fff"/>'
-            f'<circle cx="{cx}" cy="{cy}" r="{r + 5}" fill="none" stroke="#002868" stroke-width="1.4" stroke-dasharray="4 3"/>'
+    return (f'<g class="crest"><circle cx="{cx}" cy="{cy}" r="{r + 7}" fill="#fff"/>'
             f'<circle cx="{cx}" cy="{cy}" r="{r / 2}" fill="#ffd100"/><path d="{ring}" fill="#bf0a30"/></g>')
 
 
-def _pass_patch(cx: float, cy: float, w: int, h: int, name: str, turn: float) -> str:
-    """The pass's name on a sewn patch, the flag patch's partner. Our own lettering: not the company's logo."""
-    x, y, size = cx - w / 2, cy - h / 2, w * .28
+def _pass_patch(cx: float, cy: float, w: int, h: int, name: str, turn: float, colour: str) -> str:
+    """The pass's name on a patch, the flag patch's partner, lettered in the jacket's `colour`. Our own lettering: not the
+    company's logo."""
+    size = w * .37
     return (f'<g class="passpatch" transform="rotate({turn:.1f} {cx} {cy:.1f})">'
-            f'<rect x="{x + 2}" y="{y + 4:.1f}" width="{w}" height="{h}" rx="9" fill="#000" opacity=".25"/>'
-            f'<rect x="{x}" y="{y:.1f}" width="{w}" height="{h}" rx="9" fill="#fff"/>'
-            f'<rect x="{x + 4}" y="{y + 4:.1f}" width="{w - 8}" height="{h - 8}" rx="6" fill="none" stroke="#002868" stroke-width="1.4" stroke-dasharray="4 3"/>'
-            f'<text x="{cx}" y="{cy + size * .36:.1f}" text-anchor="middle" font-family="Slab" font-size="{size:.1f}" fill="#002868">'
-            f'{html.escape(name.upper())}</text></g>')
+            f'<rect x="{cx - w / 2}" y="{cy - h / 2:.1f}" width="{w}" height="{h}" rx="4" fill="#fff"/>'
+            f'<text x="{cx}" y="{cy + size * .36:.1f}" text-anchor="middle" font-family="Barlow" font-weight="800" '
+            f'font-size="{size:.1f}" fill="{colour}">{html.escape(name.upper())}</text></g>')
 
 
 def _jacket(height: int, state: str, hem: bool = True, patch: bool = True, pass_name: str = "") -> str:
-    """A classic shell: ripstop body, a chest chevron that dips to the zipper, a ribbed hem, Colorado's patch and the pass's."""
-    body, stripe, accent, piping = SHELLS.get(state, SHELLS["CO"])
+    """A classic shell: flat body, a chest chevron that dips to the zipper, a hem, Colorado's patch and the pass's."""
+    body, stripe, accent, piping = shell(state)
     upper, lower, edge = CHEST.get(state, (stripe, accent, piping))
 
     def band(top, thick, colour):                    # a V across the chest, its point on the zipper
         return f'<path d="M-10,{top} L270,{top + 62} L550,{top} L550,{top + thick} L270,{top + 62 + thick} L-10,{top + thick} Z" fill="{colour}"/>'
 
-    def stitch(y):
-        return f'<path d="M-10,{y} L270,{y + 62} L550,{y}" fill="none" stroke="#fff" stroke-width="1" stroke-dasharray="5 4" opacity=".4"/>'
-
     foot = ""
     if hem:
-        ribs = "".join(f'<rect x="{x}" y="{height - 15}" width="3" height="15" fill="#000" opacity=".22"/>' for x in range(2, W, 9))
         foot = (f'<rect y="{height - 21}" width="{W}" height="6" fill="{piping}"/>'
-                f'<rect y="{height - 15}" width="{W}" height="15" fill="{accent}"/>{ribs}')
+                f'<rect y="{height - 15}" width="{W}" height="15" fill="{accent}"/>')
     sewn = _crest(456, 212, 40) if patch and state == "CO" else ""
     if patch and pass_name:
         # across the zipper from the flag, inside the red and yellow stripes and lying along them, clear of the first ticket
-        sewn += _pass_patch(58, 204 + 62 * (58 + 10) / 280, 72, 52, pass_name, math.degrees(math.atan2(62, 280)))
-    return (f'<svg width="{W}" height="{height}" viewBox="0 0 {W} {height}"><defs>'
-            '<pattern id="ripstop" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
-            '<path d="M0,0 H9 M0,0 V9" stroke="#fff" stroke-width="1" opacity=".07"/></pattern></defs>'
-            f'<rect width="{W}" height="{height}" fill="{body}"/>'
-            f'{band(150, 8, edge)}{band(164, 46, upper)}{band(210, 34, lower)}{band(250, 8, edge)}'
-            f'<rect width="{W}" height="{height}" fill="url(#ripstop)"/>{stitch(143)}{stitch(265)}{foot}{sewn}</svg>')
+        sewn += _pass_patch(58, 204 + 62 * (58 + 10) / 280, 72, 46, pass_name, math.degrees(math.atan2(62, 280)), body)
+    return (f'<svg width="{W}" height="{height}" viewBox="0 0 {W} {height}"><rect width="{W}" height="{height}" fill="{body}"/>'
+            f'{band(158, 3, edge)}{band(166, 44, upper)}{band(210, 32, lower)}{band(247, 3, edge)}{foot}{sewn}</svg>')
 
 
 def _zipper(height: int, top: int = 100) -> str:
@@ -208,16 +216,16 @@ _CSS = """
 *{box-sizing:border-box;margin:0;padding:0}
 body{width:540px;overflow:hidden;position:relative;font-family:Barlow;font-weight:600;color:#17213d;-webkit-font-smoothing:antialiased}
 svg{display:block;position:absolute;left:0;top:0;overflow:visible}
-article{position:absolute;width:240px;height:240px;transform-origin:0 0;background:#fffaf0;border-radius:10px;overflow:hidden;box-shadow:0 0 2px rgba(0,0,0,.45)}
-.hung{position:absolute;left:0;top:0;width:0;height:0;filter:drop-shadow(0 11px 9px rgba(0,20,16,.42))}
+article{position:absolute;width:240px;height:240px;transform-origin:0 0;background:#fff;border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px rgba(23,33,61,.25)}
+.hung{position:absolute;left:0;top:0;width:0;height:0;filter:drop-shadow(0 6px 8px rgba(0,0,0,.28))}
 div.sway{position:absolute;left:0;top:0;width:0;height:0;transform-origin:270px 171px}
-.fold{height:26px;display:flex;align-items:center;padding:0 9px;font:800 18px Barlow;border-bottom:2px dashed #a9a08c}
-.art{position:relative;height:142px}
+.fold{height:28px;display:flex;align-items:center;padding:0 11px;font:800 18px Barlow;letter-spacing:.06em;color:#fff}
+.stripe{height:5px}.stripe i{display:block;height:2.5px}
+.art{position:relative;height:143px;background:linear-gradient(#fff 20%,#edf1f6)}
 .art h2{position:relative;z-index:2}
-.art img{display:block;position:relative;z-index:1;width:240px;height:118px;margin-top:-6px}
-.sun{position:absolute;right:16px;top:30px;width:34px;height:34px;border-radius:50%}
-h2{height:30px;padding:0 10px;font-family:Slab;font-weight:400;line-height:32px;color:#fff;white-space:nowrap;text-shadow:2px 2px 0 #17213d}
-.count{display:flex;align-items:center;gap:6px;padding:0 12px;height:48px}
+.art img{display:block;position:relative;z-index:1;width:240px;height:118px;margin-top:-5px}
+h2{height:36px;padding:0 11px;font:800 34px/38px Barlow;text-transform:uppercase;white-space:nowrap}
+.count{display:flex;align-items:center;gap:6px;padding:0 12px;height:44px}
 .count b{font:800 52px/1 Barlow}
 .count em{font:800 16px/.95 Barlow;font-style:normal;text-transform:uppercase}
 .lifts{margin-left:auto;text-align:right}
@@ -228,9 +236,8 @@ h2{height:30px;padding:0 10px;font-family:Slab;font-weight:400;line-height:32px;
 .code i,.code b{display:block;height:100%}
 header{position:absolute;left:0;top:0;width:540px;height:102px;padding:2px 19px 0;color:#fff;z-index:5}
 .t{display:flex;justify-content:space-between;align-items:baseline}
-h1{font:400 52px/1.2 Slab;text-shadow:0 4px 0 rgba(0,0,0,.25)}
-h1.pass{font-size:44px;line-height:62px}
-.t span{font:800 32px Barlow;color:#ffd23f}
+h1{font:800 62px/62px Barlow;text-transform:uppercase;letter-spacing:.005em}
+.t span{font:800 30px Barlow;text-transform:uppercase;color:#ffd23f}
 .key{display:flex;gap:18px;font:800 19px Barlow;margin-top:2px}
 .key i{display:inline-block;width:10px;height:19px;border:2px solid #fff;border-radius:2px;margin-right:6px;vertical-align:-4px}
 footer{position:absolute;right:19px;top:66px;width:136px;text-align:right;line-height:1.25;font-size:10px;color:#cdd9f5}
@@ -266,14 +273,14 @@ def cover_html(ranked: list[dict], art: dict[str, bytes], fonts: list[tuple[str,
     hung, over = "", ""
     for n in reversed(range(count)):                 # the ticket with the least open hangs at the back
         behind, front, holes = _wicket(spots[n], size, (n - (count - 1) / 2) * min(2.0, 9 / count))
-        card = _ticket(ranked[n], n, spots[n], size, top, art[ranked[n]["id"]], day) + svg(holes + _metal(behind) + _metal(front))
+        card = _ticket(ranked[n], spots[n], size, top, art[ranked[n]["id"]], day) + svg(holes + _metal(behind) + _metal(front))
         hung += f'<div class="sway" data-n="{n}">{card}</div>'           # a ticket swings with its wire, about the pull's hole
         over += f'<g class="sway" data-n="{n}">{_metal(front)}</g>'
     # the part of each near leg that crosses the pull is drawn again over it, so the wire is threaded through the hole
     threaded = svg(f'<defs><clipPath id="atpull"><rect x="220" y="100" width="100" height="{HY - 100 + 34}"/></clipPath></defs>'
                    f'<g clip-path="url(#atpull)">{over}</g>')
     key = "".join(f'<span><i style="background:{colour}"></i>{text}</span>' for _, colour, text in TIERS)
-    head_line = f'<h1 class="pass">Open on {html.escape(pass_name)}</h1>' if pass_name else "<h1>Open today</h1>"
+    head_line = f'<h1>Open on {html.escape(pass_name)}</h1>' if pass_name else "<h1>Open today</h1>"
     title = (f'<header><div class="t">{head_line}<span>{day.strftime("%a %b")} {day.day}</span></div><div class="key">{key}</div>'
              f'<footer>Resort status feeds. USGS<br>elevation, OpenStreetMap runs.</footer></header>')
     band = f'<div style="position:absolute;left:0;top:0;height:{HEAD}px;width:{W}px;overflow:hidden">{_jacket(HEAD, state, hem=False)}</div>'
@@ -297,15 +304,16 @@ NEW_EDGE = "#0b1532"                                     # round the white flash
 CODE_W = 472                                             # the barcode's width on the enlarged ticket
 _BIG = """
 .fold.big{height:34px;font-size:23px;justify-content:space-between;padding:0 16px}
-.sky{position:relative;height:420px}
-.sky h2{font-size:58px;height:76px;line-height:80px;padding:0 18px}
+.stripe.big{height:8px}.stripe.big i{height:4px}
+.sky{position:relative;height:412px}
+.sky h2{font-size:66px;height:76px;line-height:80px;padding:0 18px}
 .sky .sum{position:absolute;right:20px;top:14px;text-align:right;font:800 30px/1.05 Barlow}
 .marks{display:flex;justify-content:center;white-space:nowrap;gap:16px;height:28px;padding-top:5px;font:800 18px/22px Barlow;color:#111}
 .marks i{display:inline-block;width:28px;margin-right:6px;vertical-align:middle;border-top:5px dashed}
 .marks i.solid{border-top-style:solid}
 .marks i.flash{width:26px;height:11px;border:2px solid;border-radius:7px;background:#fff}
 article svg{position:relative;margin:2px auto 0}
-.src{font:600 8.5px Barlow;color:#a29b8a;text-align:center;padding-top:14px}
+.src{font:600 8.5px Barlow;color:#8a93a8;text-align:center;padding-top:14px}
 """
 
 
@@ -355,12 +363,14 @@ def bracketed_code(row: dict) -> str:
     return f'<svg width="{CODE_W}" height="58" viewBox="0 0 {CODE_W} 58">{out}</svg>'
 
 
-def ticket_layers(row: dict, n: int, fonts: list[tuple[str, int, str]], statuses=(), colours: dict | None = None,
+def ticket_layers(row: dict, fonts: list[tuple[str, int, str]], statuses=(), colours: dict | None = None,
                   pass_name: str = "") -> tuple[str, str]:
-    """(the ticket, the wicket and zipper pull over it) as two see-through pages; the 3D mountain goes between them. `n` is the
-    resort's place (it picks the ticket's colour, as on the cover), `statuses` those on its map (expected gets a key) and
-    `colours` the map's own colour for each, where the page says it."""
-    sky = STOCK[n % len(STOCK)][0]
+    """(the ticket, the wicket and zipper pull over it) as two see-through pages; the 3D mountain goes between them. `statuses`
+    are those on its map (expected gets a key) and `colours` the map's own colour for each, where the page says it."""
+    body, stripe = _band(row["id"])
+    # the sky behind the mountain: the jacket, very pale, so a snowy hill still stands out of it
+    sky = "#%02x%02x%02x" % mix(body, "#ffffff", .80)
+    pale = "#%02x%02x%02x" % mix(body, "#ffffff", .93)
     run, lift = row["runs"], row["lifts"]
     day = date.fromisoformat(row["day"])
     name = short_name(row)
@@ -377,9 +387,9 @@ def ticket_layers(row: dict, n: int, fonts: list[tuple[str, int, str]], statuses
     when = f"{html.escape(pass_name.upper())} PASS" if pass_name else "TODAY"
     total = (f'{run["open"]} {"RUN" if run["open"] == 1 else "RUNS"}<br>{lift["open"]} {"LIFT" if lift["open"] == 1 else "LIFTS"}<br>OPEN')
     ticket = (f'<article data-id="{html.escape(row["id"])}" style="left:14px;top:76px;width:512px;height:586px">'
-              f'<div class="fold big"><span>{day.strftime("%a %b").upper()} {day.day}</span><span>{when}</span></div>'
-              f'<div class="sky" style="background:{sky}">'
-              f'<h2 style="font-size:{58 if len(name) < 9 else 48}px">{html.escape(name)}</h2><div class="sum">{total}</div></div>'
+              f'<div class="fold big" style="background:{body}"><span>{day.strftime("%a %b").upper()} {day.day}</span><span>{when}</span></div>'
+              f'{stripe.replace("stripe", "stripe big")}<div class="sky" style="background:linear-gradient({pale},{sky})">'
+              f'<h2 style="font-size:{66 if len(name) < 9 else 56}px">{html.escape(name)}</h2><div class="sum">{total}</div></div>'
               f'<div class="marks">{marks}</div>{bracketed_code(row)}'
               f'<div class="src">{CREDIT}</div></article>')
     a, b, hy = (214, 93), (326, 93), 39                  # the two holes in the ticket, and the pull's hole
@@ -388,6 +398,6 @@ def ticket_layers(row: dict, n: int, fonts: list[tuple[str, int, str]], statuses
             + _metal(f"M268,{hy} C265,{hy - 15} 275,{hy - 15} 272,{hy + 2}"))
     patch = _crest(490, 36, 20) if STATES.get(row["id"], "CO") == "CO" else ""
     if pass_name:
-        patch += _pass_patch(46, 36, 56, 36, pass_name, -5)
+        patch += _pass_patch(46, 36, 56, 36, pass_name, -5, shell(STATES.get(row["id"], "CO"))[0])
     over = f'<g transform="translate(0,{hy - HY})">{_pull()}</g>{holes}{wire}{patch}'
     return _page(fonts, ticket), _page(fonts, _sheet(over))
