@@ -13,10 +13,9 @@ W, H = 1080, 1350
 SLIDE_S = 0.8                      # one ticket leaving and the next arriving
 SWING, TILT = 430, 11              # how far to the side a hopping ticket starts or leaves, in pixels, and how far it leans, in degrees
 BOUNCE = 0.8                       # how far the arriving ticket winds up and overshoots
-BOX_W, BOX_H = 1012, 672           # the mountain is sized to this, facing the front
-MAX_CUT = 60                       # unless that runs further than this past a side at its widest: then sized to the widest angle
-MIDDLE_Y = 722                     # its middle then, in the ticket's sky
-TOP, BOTTOM = 380, 1060            # the sky under the resort's name and over the legend: it never rises past TOP, and is cut at BOTTOM
+SIDE = 40                          # at every angle of the turn the mountain stays this far inside the sides of the video
+TOP, BOTTOM = 380, 1060            # and between these: the sky under the resort's name and over the legend
+FOOT = 12                          # room left over the legend for the mountain's shadow
 SOLID = 40                         # alpha above this counts as mountain when measuring it
 THREADS = 4
 
@@ -41,18 +40,17 @@ def lap_index(i: int, lap: int) -> int:
     return i % lap
 
 
-def fit(boxes: list[tuple[int, int, int, int]], size: tuple[int, int]) -> tuple[float, int, int, int]:
-    """Where a resort's mountain goes: (scale, x, y, pixels cut off a side at its widest). `boxes` are the solid parts of the lap's
-    frames (the first is the front) in the captured picture of `size`. One scale and one place for the whole lap, so nothing wobbles;
-    the camera turns about the picture's middle, which is put in the middle of the video. A long resort, far wider at some angle
-    than facing the front, is made smaller until it runs no more than MAX_CUT past a side."""
-    front, middle = boxes[0], size[0] / 2
+def fit(boxes: list[tuple[int, int, int, int]], size: tuple[int, int]) -> tuple[float, int, int]:
+    """Where a resort's mountain goes: (scale, x, y). `boxes` are the solid parts of the lap's frames in the captured picture of
+    `size`. One scale and one place for the whole lap, so nothing wobbles, and small enough that no angle is cut: not by the
+    video's sides, not by the legend. The camera turns about the picture's middle, which is put in the middle of the video."""
+    middle = size[0] / 2
     widest = max(max(middle - b[0], b[2] - middle) for b in boxes)
-    scale = min(BOX_W / (front[2] - front[0]), BOX_H / (front[3] - front[1]), (W / 2 + MAX_CUT) / widest)
+    high, low = min(b[1] for b in boxes), max(b[3] for b in boxes)
+    scale = min((W / 2 - SIDE) / widest, (BOTTOM - FOOT - TOP) / (low - high))
     x = round(W / 2 - scale * size[0] / 2)
-    y = round(max(MIDDLE_Y - scale * (front[1] + front[3]) / 2, TOP - scale * min(b[1] for b in boxes)))
-    cut = max(max(-(x + scale * b[0]), x + scale * b[2] - W) for b in boxes)
-    return scale, x, y, max(0, round(cut))
+    y = round((TOP + BOTTOM - FOOT - scale * (high + low)) / 2)
+    return scale, x, y
 
 
 def _solid(path: Path) -> tuple[tuple[int, int, int, int], tuple[int, int], int]:
@@ -75,7 +73,7 @@ class Resort:
             raise ValueError("a frame of the mountain is empty")
         if found[0][2]:
             raise ValueError("the map's background did not come out see-through")
-        self.scale, self.x, self.y, self.cut = fit([box for box, _, _ in found], found[0][1])
+        self.scale, self.x, self.y = fit([box for box, _, _ in found], found[0][1])
 
     def layer(self, i: int) -> Image.Image:
         """The ticket with lap frame `i` on it, see-through round the edges: shadow, mountain, then the wicket."""
@@ -90,7 +88,7 @@ class Resort:
         shadow = Image.new("RGBA", (W, H), (0, 10, 30, 0))
         shadow.paste((0, 10, 30, 255), (0, 32), shade)
         for piece in (shadow, mountain):
-            piece.paste((0, 0, 0, 0), (0, BOTTOM, W, H))               # the legend is never covered
+            piece.paste((0, 0, 0, 0), (0, BOTTOM, W, H))               # the shadow never falls on the legend
         out = self.under.copy()
         for piece in (shadow, mountain, self.over):
             out.alpha_composite(piece)

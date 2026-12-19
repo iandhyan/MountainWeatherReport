@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import camera_plan                           # noqa: E402
 import make_share as ms                      # noqa: E402  (the capture of the 3D map is the share clips' own)
 from app import dailycover, dailypost        # noqa: E402
 
@@ -46,6 +47,8 @@ DPR = 2.6                                    # device pixels per CSS pixel of th
 CLEAR_CSS = ("html,body,main,#body,.terrain-wrap,#terrain-map,.maplibregl-map{background:transparent!important;border:0!important;"
              "box-shadow:none!important}.sh-top,.sh-legend,.sh-credit,header,footer,nav,.appbar{visibility:hidden!important}"
              ".tlabel{display:none!important}")
+WALL = "#d6d7d2"                             # the grey of the block's side
+SKIRT = 250                                  # metres (after the map's height stretch) a terrain tile's edge hangs down
 LIFT_SHUT = "#8c9a98"                        # closed lifts are grey: open ones are red, light or bright (app/dailycover.py)
 PULSES = 6                                   # white flashes under the newly opened runs in one turn (about one every 1.2 s)
 # the background is turned off; "on hold" is drawn as "expected"; an open lift is bright red if it opened in the windows; a run
@@ -53,6 +56,10 @@ PULSES = 6                                   # white flashes under the newly ope
 CLEAR_JS = f"""() => {{
   const map = window.__T3(), say = (layer, key, value) => {{ if (map.getLayer(layer)) map.setPaintProperty(layer, key, value); }};
   say('bg', 'background-opacity', 0);
+  // the map library hangs a "skirt" some 2 km deep under every terrain tile edge to hide seams; on a free-standing block that
+  // shows as long spikes and patches of smeared run lines under the hill. A shallow one still covers the seams (none at all left
+  // slits across the mountain). Set on the type: the page rebuilds the terrain every frame
+  if (map.terrain) Object.getPrototypeOf(map.terrain).getMeshFrameDelta = () => {SKIRT};
   for (const layer of ['t3-wait', 't3-lift-wait']) {{
     say(layer, 'line-color', window.__TC().scheduled); say(layer, 'line-width', 3.5); say(layer, 'line-opacity', 1);
   }}
@@ -67,15 +74,75 @@ CLEAR_JS = f"""() => {{
                'line-opacity-transition': {{ duration: 0 }} }} }}, 't3-open');
   }}
   const turn = window.__share.frame, home = window.__share.info.bearing;
+  const view = window.__view || {{ front: home, half: null }};      // how the camera moves (scripts/camera_plan.py)
   window.__share.frame = (bearing, options) => {{
-    const on = 0.5 - 0.5 * Math.cos(2 * Math.PI * {PULSES} * (bearing - home) / 360);
+    const lap = (bearing - home) / 360;                             // where in the loop: the page is asked for one plain turn
+    const on = 0.5 - 0.5 * Math.cos(2 * Math.PI * {PULSES} * lap);
     for (const [id] of flash) say(id, 'line-opacity', on);
-    return turn(bearing, options);
+    const at = view.half ? view.front + view.half * Math.sin(2 * Math.PI * lap) : view.front + 360 * lap;
+    return turn(at, options);
   }};
 }}"""
-# added to the page's own script: the map, and the colours it draws scheduled and held lines in (the ticket's key uses them)
-HANDLES_JS = "\nwindow.__T3 = () => T3;\nwindow.__TC = () => ({ scheduled: SCHED, hold: WAIT });\n"
-LAP_FRAMES = 216                             # one turn; with the 0.8 s ride up the zipper, 8 s a resort at 30 fps
+# A floor under the block. The map's mesh leaves its grey wall ragged (it stops partway down). So each frame gets a plain wall from the edge of the drawn ground down to base height, behind the map (it shows
+# only through the gaps), and everything lower than the lowest point of that base outline is cut off.
+FLOOR_JS = """() => {
+  const map = window.__T3(), ti = window.__TI();
+  if (!ti.field) return;
+  const { rect, k, sd, dh } = ti.field, STEP = 25, BIN = 4, INSETS = [0, 60, 130], dx = STEP / (111320 * k), dy = STEP / 110574;
+  const west = rect[0] - ti.out / (111320 * k), south = rect[1] - ti.out / 110574;
+  const nx = Math.ceil((rect[2] - rect[0] + 2 * (rect[0] - west)) / dx) + 1, ny = Math.ceil((rect[3] - rect[1] + 2 * (rect[1] - south)) / dy) + 1;
+  const solid = (i, j) => { const x = west + i * dx, y = south + j * dy; return i >= 0 && j >= 0 && i < nx && j < ny && sd(x, y) <= ti.out && dh(x, y) <= ti.reach; };
+  const edge = [];                                       // the outline of the ground the map draws, as short sides of grid cells with the way into the hill; found once
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    if (!solid(i, j)) continue;
+    const x0 = west + (i - 0.5) * dx, x1 = x0 + dx, y0 = south + (j - 0.5) * dy, y1 = y0 + dy;
+    if (!solid(i - 1, j)) edge.push([[x0, y0], [x0, y1], 1, 0]);
+    if (!solid(i + 1, j)) edge.push([[x1, y0], [x1, y1], -1, 0]);
+    if (!solid(i, j - 1)) edge.push([[x0, y0], [x1, y0], 0, 1]);
+    if (!solid(i, j + 1)) edge.push([[x0, y1], [x1, y1], 0, -1]);
+  }
+  const at = (p, height) => map.transform.locationToScreenPoint(p, { getElevationForLngLat: () => height });
+  const ground = (p) => Math.max(ti.base, map.terrain.getElevationForLngLat({ lng: p[0], lat: p[1], wrap() { return this; } }, map.transform));
+  const box = map.getContainer(), wall = document.createElement('canvas'), ratio = window.devicePixelRatio;
+  wall.width = box.clientWidth * ratio; wall.height = box.clientHeight * ratio;
+  wall.style.cssText = `position:absolute;left:0;top:0;width:${box.clientWidth}px;height:${box.clientHeight}px;z-index:-1`;
+  box.prepend(wall);
+  const draw = () => {
+    const wide = box.clientWidth, low = new Array(Math.ceil(wide / BIN)).fill(null), pen = wall.getContext('2d');
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0); pen.clearRect(0, 0, wide, box.clientHeight);
+    pen.fillStyle = pen.strokeStyle = '__WALL__'; pen.lineWidth = 0.8;
+    for (const [from, to, ix, iy] of edge) {
+      const a = at(from, ti.base), b = at(to, ti.base);
+      for (const inset of INSETS) {                      // the top is on the surface a little way in, so it meets the drawn edge and stays inside the hill
+        const [c, d] = [from, to].map((p) => [p[0] + (ix * inset) / (111320 * k), p[1] + (iy * inset) / 110574]).map((p) => at(p, ground(p)));
+        pen.beginPath(); pen.moveTo(a.x, a.y); pen.lineTo(b.x, b.y); pen.lineTo(d.x, d.y); pen.lineTo(c.x, c.y); pen.closePath(); pen.fill(); pen.stroke();
+      }
+      for (const q of [a, b]) {
+        const col = Math.min(low.length - 1, Math.max(0, Math.floor(q.x / BIN)));
+        if (low[col] === null || q.y > low[col]) low[col] = q.y;
+      }
+    }
+    const seen = low.map((y, c) => [c, y]).filter((p) => p[1] !== null);
+    if (!seen.length) return;
+    const floor = low.map((y, c) => {                    // columns the outline skips, and those past its ends, follow their neighbours
+      if (y !== null) return y;
+      const a = seen.filter((p) => p[0] < c).pop(), b = seen.find((p) => p[0] > c);
+      return a && b ? a[1] + ((b[1] - a[1]) * (c - a[0])) / (b[0] - a[0]) : (a || b)[1];
+    });
+    const line = [[0, floor[0]], ...floor.map((y, c) => [(c + 0.5) * BIN, y]), [wide, floor[floor.length - 1]]];
+    box.style.clipPath = `polygon(0px 0px, ${wide}px 0px, ${line.reverse().map(([x, y]) => `${x.toFixed(1)}px ${(y + 1).toFixed(1)}px`).join(', ')})`;
+  };
+  const turn = window.__share.frame;
+  window.__share.frame = async (bearing, options) => { const out = await turn(bearing, options); draw(); return out; };
+}""".replace("__WALL__", WALL)
+# added to the page's own script: the map, the colours it draws scheduled and held lines in (the ticket's key uses them), the
+# block's shape and base height (for the floor), and a lower base: the page puts it above the lowest 5% of the resort, and the floor
+# would cut those low village runs off
+HANDLES_JS = ("\nwindow.__T3 = () => T3;\nwindow.__TC = () => ({ scheduled: SCHED, hold: WAIT });\n"
+              "window.__TI = () => (TI ? { field: TI.field, base: TI.base * T3EXAG, out: TI_OUT, reach: TI_KEEP + TI_FADE } : {});\n"
+              "{ const pick = tiPercentile; tiPercentile = (a, p) => pick(a, p === 0.05 ? 0 : p); }\n")
+LAP_FRAMES = 216                             # one swing or turn; with the 0.8 s hop, 8 s a resort at 30 fps
+MAP_TRIES = 3                                # the 3D map now and then fails to draw on a busy machine: don't lose the video to it
 
 
 def scroll_seconds(height: int) -> float:
@@ -95,6 +162,7 @@ def open_the_map(page) -> None:
 def clear_the_page(page) -> None:
     page.add_style_tag(content=CLEAR_CSS)
     page.evaluate(CLEAR_JS)
+    page.evaluate(FLOOR_JS)
 
 
 def read_rows(base: str, resorts: list[str]) -> tuple[list[dict], dict[str, dict]]:
@@ -168,8 +236,19 @@ def shoot_layers(layers: dict[str, str], stage: Path, browser_name: str) -> None
             browser.close()
 
 
-def capture_mountains(a, ranked: list[dict], frames_root: Path) -> list[tuple[dict, list[Path]]]:
-    """For each resort in the order the tickets hang: one see-through picture of the turning mountain per frame, and the map's own
+def camera_views(base: str, ranked: list[dict]) -> dict[str, dict]:
+    """How the camera moves round each resort: the front it faces, and how far it swings to each side (None: all the way round)."""
+    published = {r["id"]: r.get("bearing") or 0 for r in ms.fetch_json(f"{base}/api/terrain").get("resorts", [])}
+    views = {}
+    for row in ranked:
+        front, half, hidden = camera_plan.plan_resort(ROOT, row["id"], published.get(row["id"], 0))
+        print(f"  {row['name']}: {'swings side to side' if half else 'full turn'} ({hidden:.0%} of its run length is hidden from the front)")
+        views[row["id"]] = {"front": front, "half": half}
+    return views
+
+
+def capture_mountains(a, ranked: list[dict], frames_root: Path, views: dict | None = None) -> list[tuple[dict, list[Path]]]:
+    """For each resort in the order the tickets hang: one see-through picture of the moving mountain per frame, and the map's own
     colours for scheduled and held lines."""
     out = []
     for i, row in enumerate(ranked):
@@ -180,11 +259,20 @@ def capture_mountains(a, ranked: list[dict], frames_root: Path) -> list[tuple[di
         frames.mkdir()
         colours: dict = {}
 
-        def ready(page, found=colours):
+        def ready(page, found=colours, view=(views or {}).get(row["id"])):
+            if view:
+                page.evaluate("v => { window.__view = v; }", view)
             clear_the_page(page)
             found.update(page.evaluate("() => window.__TC()") or {})
 
-        ms.capture(shot, frames, on_ready=ready, on_page=open_the_map)
+        for attempt in range(1, MAP_TRIES + 1):
+            try:
+                ms.capture(shot, frames, on_ready=ready, on_page=open_the_map)
+                break
+            except SystemExit as e:
+                if attempt == MAP_TRIES or not str(e).startswith(str(ms.EXIT_NO_3D)):
+                    raise
+                print(f"  {row['name']}: {e}. Trying again")
         print(f"  {row['name']}: mountain captured in {time.time() - started:.0f} s")
         out.append((colours, sorted(frames.glob("f*.png"))))
     return out
@@ -194,7 +282,7 @@ def make_video(a, ranked: list[dict], inputs: dict, fonts: list, covers: list[Pa
                ffmpeg: str) -> None:
     """The video in `stage`, from the photographed cover and the captured mountains."""
     import daily_frames
-    taken = capture_mountains(a, ranked, frames_root)
+    taken = capture_mountains(a, ranked, frames_root, camera_views(a.base, ranked))
     state = dailycover.STATES.get(ranked[0]["id"], "CO")
     pass_name = dailypost.PASSES[a.ski_pass][0]
     layers = {"back.png": dailycover.backdrop_html(fonts, state), "foot.png": dailycover.backdrop_html(fonts, state, hem=True)}
@@ -205,8 +293,6 @@ def make_video(a, ranked: list[dict], inputs: dict, fonts: list, covers: list[Pa
     resorts = []
     for i, (row, (_, frames)) in enumerate(zip(ranked, taken)):
         resorts.append(daily_frames.Resort(stage / f"under{i:02d}.png", stage / f"over{i:02d}.png", frames))
-        if resorts[-1].cut:
-            print(f"  {row['name']}: at its widest the mountain runs {resorts[-1].cut} of {WIDTH} pixels past a side")
     cover = daily_frames.cover_frames(covers, stage / "band.png", SCROLL_HOLD_S, scroll_seconds(height) - SCROLL_HOLD_S * 2, a.fps)
     print("putting the video together")
     screens = (stage / "back.png", stage / "foot.png")

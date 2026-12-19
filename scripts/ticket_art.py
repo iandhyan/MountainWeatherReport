@@ -18,13 +18,9 @@ PINES = ((38, 128, 98), (27, 102, 82))
 SS = 3
 
 
-def render(repo: Path, rid: str, status: dict, today_ids: set, week_ids: set, bearing: float, w: int, h: int, side=(52, 36, 66)) -> bytes:
-    geo = json.loads((repo / "static/data/terrain" / f"{rid}.geojson").read_text(encoding="utf-8"))["features"]
-    lines = [(f["properties"], np.array(f["geometry"]["coordinates"], float)[:, :2]) for f in geo if f["geometry"]["type"] == "LineString"]
-    every = np.vstack([p for _, p in lines])
-    lon0, lat0 = every.mean(axis=0)
-    mx, my = 111320 * math.cos(math.radians(lat0)), 110574
-    dem, z, tiles = repo / "static/data/terrain/dem" / rid, 13, {}
+def heights(dem: Path, z: int = 13):
+    """A sampler of a resort's elevation tiles: height(lon, lat) of arrays -> metres, bilinear, NaN where there is no tile."""
+    tiles = {}
 
     def height(lon, lat):
         n = 2 ** z
@@ -48,6 +44,17 @@ def render(repo: Path, rid: str, status: dict, today_ids: set, week_ids: set, be
 
         return (px(x0, y0) * (1 - fx) * (1 - fy) + px(x0 + 1, y0) * fx * (1 - fy)
                 + px(x0, y0 + 1) * (1 - fx) * fy + px(x0 + 1, y0 + 1) * fx * fy)
+
+    return height
+
+
+def render(repo: Path, rid: str, status: dict, today_ids: set, week_ids: set, bearing: float, w: int, h: int, side=(52, 36, 66)) -> bytes:
+    geo = json.loads((repo / "static/data/terrain" / f"{rid}.geojson").read_text(encoding="utf-8"))["features"]
+    lines = [(f["properties"], np.array(f["geometry"]["coordinates"], float)[:, :2]) for f in geo if f["geometry"]["type"] == "LineString"]
+    every = np.vstack([p for _, p in lines])
+    lon0, lat0 = every.mean(axis=0)
+    mx, my = 111320 * math.cos(math.radians(lat0)), 110574
+    height = heights(repo / "static/data/terrain/dem" / rid)
 
     if bearing:
         fx, fy = math.sin(math.radians(bearing)), math.cos(math.radians(bearing))

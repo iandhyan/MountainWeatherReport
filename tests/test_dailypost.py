@@ -217,6 +217,28 @@ def test_expected_is_the_one_dashed_key_in_the_maps_own_colour():
         assert name in js                                                   # what CLEAR_JS and CLEAR_CSS restyle
 
 
+def test_every_frame_gets_a_solid_base_with_a_flat_floor():
+    ran = []
+
+    class Page:
+        def add_style_tag(self, content):
+            pass
+
+        def evaluate(self, js):
+            ran.append(js)
+
+    mdp.clear_the_page(Page())
+    assert ran == [mdp.CLEAR_JS, mdp.FLOOR_JS]                             # the floor wraps the frame the flash has wrapped
+    assert "clipPath" in mdp.FLOOR_JS and "z-index:-1" in mdp.FLOOR_JS and mdp.WALL in mdp.FLOOR_JS and "__WALL__" not in mdp.FLOOR_JS
+    library = (ROOT / "static/vendor/maplibre/maplibre-gl.js").read_text(encoding="utf-8")
+    assert "getMeshFrameDelta" in library and f"Object.getPrototypeOf(map.terrain).getMeshFrameDelta = () => {mdp.SKIRT};" in mdp.CLEAR_JS    # shallow tile skirts
+    js = (ROOT / "static/js/terrain.js").read_text(encoding="utf-8")
+    for name in ("TI_OUT", "TI_KEEP", "TI_FADE", "T3EXAG"):                # what HANDLES_JS reads for the block's outline and height
+        assert re.search(rf"\b{name} = ", js) and name in mdp.HANDLES_JS
+    assert "field: TISL.field" in js and "return { at, sd, dh, rect, k," in js
+    assert "return tiPercentile(on.length ? on : all, 0.05)" in js and "p === 0.05 ? 0 : p" in mdp.HANDLES_JS       # the lower base
+
+
 def test_on_the_map_there_are_no_names_and_a_new_lift_is_a_brighter_red():
     assert ".tlabel{display:none!important}" in mdp.CLEAR_CSS
     assert f"['case', ['==', ['get', 'dim'], 1], '{dc.OPEN_LIFT}', '{dc.NEW_LIFT}']" in mdp.CLEAR_JS
@@ -281,19 +303,17 @@ def frames_module():
     return mod
 
 
-def test_one_scale_and_place_for_the_whole_turn():
+def test_one_scale_and_place_for_the_whole_turn_and_no_angle_is_cut():
     df = frames_module()
-    boxes = [(420, 400, 920, 700), (420, 380, 980, 720)]              # facing the front, then side on
-    scale, x, y, cut = df.fit(boxes, (1404, 1755))
-    assert scale == pytest.approx(min(df.BOX_W / 500, df.BOX_H / 300))              # sized facing the front
-    assert x + scale * 702 == pytest.approx(df.W / 2, abs=1)          # the camera turns about the middle of the picture
-    assert y + scale * 380 == pytest.approx(df.TOP, abs=1)            # the tallest angle stays under the resort's name
-    assert cut == pytest.approx(scale * (702 - 420) - df.W / 2, abs=2)
-    assert df.fit([(452, 400, 952, 700)], (1404, 1755))[3] == 0      # centred on the axis: nothing runs off
-    long = [(400, 400, 900, 700), (100, 380, 1300, 720)]              # far wider side on than facing the front
-    scale, x, y, cut = df.fit(long, (1404, 1755))
-    assert cut == df.MAX_CUT                                          # smaller, so it barely leaves the frame
-    assert scale == pytest.approx((df.W / 2 + df.MAX_CUT) / (702 - 100))
+    front, side, tall = (420, 400, 920, 700), (100, 420, 1300, 720), (450, 150, 950, 900)
+    for boxes in ([front], [front, side], [front, tall], [front, side, tall]):
+        scale, x, y = df.fit(boxes, (1404, 1755))
+        for left, top, right, bottom in boxes:
+            assert df.SIDE - 1 <= x + scale * left and x + scale * right <= df.W - df.SIDE + 1
+            assert df.TOP - 1 <= y + scale * top and y + scale * bottom <= df.BOTTOM - df.FOOT + 1
+        assert x + scale * 702 == pytest.approx(df.W / 2, abs=1)         # the camera turns about the middle of the picture
+    assert df.fit([front, side], (1404, 1755))[0] == pytest.approx((df.W / 2 - df.SIDE) / (702 - 100))   # as large as the widest angle allows
+    assert df.fit([front, tall], (1404, 1755))[0] == pytest.approx((df.BOTTOM - df.FOOT - df.TOP) / 750)  # or the tallest
 
 
 def mountain_png(path, shift=0, clear=True):
@@ -320,7 +340,7 @@ def test_down_the_jacket_to_each_ticket_and_every_mountain_makes_a_full_turn(tmp
     assert out[0].getpixel((5, 5)) == (255, 0, 0) and out[-1].getpixel((5, 5)) == (0, 90, 40)     # the last screen has the hem
     assert out[3 + 4].getpixel((5, 5)) == (0, 40, 100)
     assert df.hop(0) == 0 and df.hop(1) == pytest.approx(1) and max(df.hop(i / 50) for i in range(51)) > 1.01       # it bounces
-    assert out[-1].getpixel((df.W // 2, df.MIDDLE_Y))[0] > 150        # the mountain is in the ticket's sky
+    assert out[-1].getpixel((df.W // 2, (df.TOP + df.BOTTOM - df.FOOT) // 2))[0] > 150   # the mountain is in the ticket's sky
     assert df.lap_index(-1, 360) == 359 and df.lap_index(360, 360) == 0
     assert df.ease(0) == 0 and df.ease(1) == 1 and df.ease(0.5) == pytest.approx(0.5)
 
@@ -427,3 +447,45 @@ def test_a_video_open_in_a_player_is_not_lost(tmp_path, monkeypatch):
     assert md.place(built, out).name == "daily_ikon_2.mp4"
     assert (out / "daily_ikon_2.mp4").read_bytes() == b"new"
     assert (out / "daily_ikon.mp4").read_bytes() == b"old"
+
+
+def test_the_camera_swings_unless_runs_are_hidden_from_the_front():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    frames_module()                                                       # puts scripts/ on the path
+    import camera_plan as cp
+
+    def ridge(steep):                                                     # east to west at 39.5 N, falling away both sides
+        return lambda lon, lat: 3000 - np.abs(lat - 39.5) * 110574 * steep
+
+    def run(a, b):
+        return {"properties": {"kind": "trail"}, "geometry": {"type": "LineString", "coordinates": [[-106, a], [-106, b]]}}
+
+    south, north = run(39.499, 39.49), run(39.501, 39.51)
+    assert cp.plan([south, south], ridge(0.6)) == (0, cp.SWING_DEG, 0.0)  # looking north, the way the runs climb
+    front, half, hidden = cp.plan([south, south, south, north], ridge(0.6))                  # a steep back side is out of sight
+    assert (front, half) == (0, None) and hidden == pytest.approx(0.25, abs=0.01)
+    assert cp.plan([south, south, south, north], ridge(0.3)) == (0, cp.SWING_DEG, 0.0)       # a gentle one is still seen
+    front, half, hidden = cp.plan([south] * 19 + [north], ridge(0.6))                        # a small one is not worth a turn
+    assert half == cp.SWING_DEG and hidden == pytest.approx(0.05, abs=0.01)
+    front, half, hidden = cp.plan([south, south, south, north], ridge(0.6), published=180)   # the published map's angle wins
+    assert (front, half) == (180, None) and hidden == pytest.approx(0.75, abs=0.01)
+    page = (ROOT / "static/js/terrain.js").read_text(encoding="utf-8")                  # the camera the page really uses
+    assert f"TSHARE_PITCH = {90 - cp.ELEV_DEG}," in page and f"T3EXAG = {cp.EXAG}," in page
+    assert "window.__view" in mdp.CLEAR_JS and "view.half * Math.sin" in mdp.CLEAR_JS and "view.front + 360 * lap" in mdp.CLEAR_JS
+
+
+def test_a_map_that_fails_to_draw_is_tried_again(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    calls = []
+
+    def capture(a, frames, on_ready=None, on_page=None):
+        calls.append(a.resort)
+        if len(calls) < mdp.MAP_TRIES:
+            raise SystemExit(f"{mdp.ms.EXIT_NO_3D}: the page could not draw the 3D map")
+        (frames / "f0000.png").write_bytes(b"png")
+
+    monkeypatch.setattr(mdp.ms, "capture", capture)
+    a = SimpleNamespace(base="http://x", frames=24, browser="msedge", software=False)
+    (_, frames), = mdp.capture_mountains(a, [{"id": "copper", "name": "Copper"}], tmp_path)
+    assert calls == ["copper"] * mdp.MAP_TRIES and len(frames) == 1
